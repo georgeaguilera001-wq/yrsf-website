@@ -170,13 +170,15 @@ window.openNewBookingModal = async function(prefill = {}) {
     if (assignRepEl && typeof supabase !== 'undefined') {
       const { data: staffData } = await supabase.from('staff_users').select('*').order('name');
       if (staffData) window.staffUsersCache = staffData;
-      assignRepEl.innerHTML = '<option value="">-- No Rep (Unassigned) --</option>' + 
-        (staffData || []).map(s => `<option value="${s.id}">${s.name} ${s.pay_type==='commission' ? '(Comm.)' : ''}</option>`).join('');
+      assignRepEl.innerHTML =
+        '<option value="owner_george">George Aguilera (Owner)</option>' +
+        (staffData || []).map(s => `<option value="${s.id}">${s.name} ${s.pay_type==='commission' ? '(Comm.)' : ''}</option>`).join('') +
+        '<option value="">-- Unassigned --</option>';
       
-      if (window.currentStaffUser) {
+      if (window.currentStaffUser && window.currentStaffUser.id) {
          assignRepEl.value = window.currentStaffUser.id;
       } else {
-         assignRepEl.value = '';
+         assignRepEl.value = 'owner_george';
       }
     }
   } catch (e) {
@@ -384,6 +386,7 @@ return; // Redirect in progress
       if (staffUsers) window.staffUsersCache = staffUsers;
       const staffUser = (staffUsers || []).find(s => s.email && s.email.trim().toLowerCase() === userEmailClean);
       window.currentStaffUser = staffUser;
+      window.currentAdminDisplayName = (staffUser && staffUser.name) ? staffUser.name : 'George Aguilera';
 
       const isStaffAdminRole = staffUser && (
         (staffUser.role || '').toLowerCase() === 'admin' || 
@@ -5600,20 +5603,25 @@ EXTRACTION RULES:
 
     function getBookingRepName(b) {
       const notesStr = b?.special_requests || '';
-      if (!notesStr) return '';
-      const repMatch = notesStr.match(/\[AssignedRep:([^\]|]+)(?:\|([^\]]*))?\]/i);
-      if (repMatch) {
-        const repId = (repMatch[1] || '').trim();
-        const savedName = (repMatch[2] || '').trim();
-        const pool = (staffUsersCache && staffUsersCache.length > 0) ? staffUsersCache : (window.staffUsersCache || []);
-        const found = pool.find(s => String(s.id) === repId);
-        if (found && found.name) return found.name.trim();
-        if (savedName) return savedName;
-        return '';
+      if (notesStr) {
+        const repMatch = notesStr.match(/\[AssignedRep:([^\]|]+)(?:\|([^\]]*))?\]/i);
+        if (repMatch) {
+          const repId = (repMatch[1] || '').trim();
+          const savedName = (repMatch[2] || '').trim();
+          if (repId === 'owner_george') return 'George Aguilera';
+          const pool = (staffUsersCache && staffUsersCache.length > 0) ? staffUsersCache : (window.staffUsersCache || []);
+          const found = pool.find(s => String(s.id) === repId);
+          if (found && found.name) return found.name.trim();
+          if (savedName) return savedName;
+          return '';
+        }
+        const staffMatch = notesStr.match(/\[Booked By Staff:\s*([^\]]+)\]/i);
+        if (staffMatch && staffMatch[1]) {
+          return staffMatch[1].trim();
+        }
       }
-      const staffMatch = notesStr.match(/\[Booked By Staff:\s*([^\]]+)\]/i);
-      if (staffMatch && staffMatch[1]) {
-        return staffMatch[1].trim();
+      if (b && b.status !== 'inquiry' && b.lead_source !== 'web') {
+        return 'George Aguilera';
       }
       return '';
     }
@@ -5774,6 +5782,8 @@ EXTRACTION RULES:
       const reqNotes = b.special_requests || '';
       if (!settlement && reqNotes) {
         const v2Match = reqNotes.match(/\[OwnerPayout:\s*(SETTLED|DEP_SENT|PENDING)\s*\|\s*W:\$([0-9.]+)\s*\|\s*Dep:\$([0-9.]+):([a-z_]+)\s*\|\s*Comm:\$([0-9.]+):([a-z_]+)\]/i);
+        const v1StdMatch = reqNotes.match(/\[OwnerPayout:\s*(SETTLED|DEP_SENT|PENDING)\s*\|\s*STD\s*\|\s*Dep\s*\$([0-9.]+)\s*\(([^)]+)\)\s*\|\s*Comm\s*\$([0-9.]+)\s*\(([^)]+)\)\]/i);
+        const v1WhlMatch = reqNotes.match(/\[OwnerPayout:\s*(SETTLED|DEP_SENT|PENDING)\s*\|\s*WHOLESALE\s*\|\s*\$([0-9.]+)\s*\|\s*([^\]]+)\]/i);
         if (v2Match) {
           settlement = {
             booking_id: b.id,
@@ -5786,6 +5796,37 @@ EXTRACTION RULES:
             commission_status: v2Match[6] || 'pending_dock',
             is_settled: v2Match[1].toUpperCase() === 'SETTLED',
             status: v2Match[1].toUpperCase() === 'SETTLED' ? 'paid' : 'pending'
+          };
+          ownerSettlementsCache[b.id] = settlement;
+        } else if (v1StdMatch) {
+          const depAmt = parseFloat(v1StdMatch[2]) || 0;
+          const commAmt = parseFloat(v1StdMatch[4]) || 0;
+          settlement = {
+            booking_id: b.id,
+            mode: 'standard',
+            owner_name: ownerName,
+            wholesale_rate: roundCent((depAmt + dockBalanceAmount) - commAmt),
+            owner_deposit_amount: depAmt,
+            owner_deposit_status: (v1StdMatch[3] || '').trim(),
+            dock_balance_amount: dockBalanceAmount,
+            commission_due_amount: commAmt,
+            commission_status: (v1StdMatch[5] || '').trim(),
+            is_settled: v1StdMatch[1].toUpperCase() === 'SETTLED',
+            status: v1StdMatch[1].toUpperCase() === 'SETTLED' ? 'paid' : 'pending'
+          };
+          ownerSettlementsCache[b.id] = settlement;
+        } else if (v1WhlMatch) {
+          const whlAmt = parseFloat(v1WhlMatch[2]) || 0;
+          const whlStat = (v1WhlMatch[3] || '').trim();
+          const isWhlPaid = v1WhlMatch[1].toUpperCase() === 'SETTLED' || whlStat === 'paid';
+          settlement = {
+            booking_id: b.id,
+            mode: 'paid_in_full',
+            owner_name: ownerName,
+            wholesale_amount: whlAmt,
+            wholesale_status: isWhlPaid ? 'paid' : 'pending',
+            is_settled: isWhlPaid,
+            status: isWhlPaid ? 'paid' : 'pending'
           };
           ownerSettlementsCache[b.id] = settlement;
         } else {
@@ -8622,19 +8663,21 @@ EXTRACTION RULES:
 
         // Resolve assigned rep name from staff cache or dropdown option
         const assignRepSelectEl = document.getElementById('book-assigned-rep');
+        const isOwnerGeorgeSelected = assignedRepId === 'owner_george';
+        const effectiveStaffRepId = (assignedRepId && !isOwnerGeorgeSelected) ? assignedRepId : null;
         let assignedRepName = '';
-        if (assignedRepId) {
+        if (effectiveStaffRepId) {
           const staffPool = (staffUsersCache && staffUsersCache.length > 0) ? staffUsersCache : (window.staffUsersCache || []);
-          const matchedStaff = staffPool.find(s => String(s.id) === String(assignedRepId));
+          const matchedStaff = staffPool.find(s => String(s.id) === String(effectiveStaffRepId));
           if (matchedStaff && matchedStaff.name) {
             assignedRepName = matchedStaff.name.trim();
           } else if (assignRepSelectEl && assignRepSelectEl.selectedIndex >= 0) {
             assignedRepName = (assignRepSelectEl.options[assignRepSelectEl.selectedIndex]?.text || '').replace(/\s*\(Comm\.\)\s*$/i, '').trim();
           }
         }
-        const repTagToSave = assignedRepId
-          ? `[AssignedRep:${assignedRepId}${assignedRepName ? '|' + assignedRepName : ''}]`
-          : '';
+        const repTagToSave = effectiveStaffRepId
+          ? `[AssignedRep:${effectiveStaffRepId}${assignedRepName ? '|' + assignedRepName : ''}]`
+          : (isOwnerGeorgeSelected ? '[Booked By Staff: George Aguilera]' : '');
 
         let wasRepAlreadyAssigned = false;
 
@@ -8642,7 +8685,7 @@ EXTRACTION RULES:
         if (id) {
           const existingBooking = (bookingsCache || []).find(x => x.id === id);
           const prevReq = existingBooking?.special_requests || '';
-          if (assignedRepId && prevReq.includes(`[AssignedRep:${assignedRepId}`)) {
+          if (effectiveStaffRepId && prevReq.includes(`[AssignedRep:${effectiveStaffRepId}`)) {
             wasRepAlreadyAssigned = true;
           }
           const preservedLines = prevReq
@@ -8650,7 +8693,7 @@ EXTRACTION RULES:
             .filter(l => {
               const t = l.trim();
               if (t.startsWith('[OwnerPayout:')) return true;
-              if (!assignedRepId && t.startsWith('[Booked By Staff:')) return true;
+              if (!repTagToSave && t.startsWith('[Booked By Staff:')) return true;
               return false;
             });
           if (repTagToSave) preservedLines.push(repTagToSave);
@@ -8681,15 +8724,15 @@ EXTRACTION RULES:
             if (error) throw error;
             showToast('Charter booking updated successfully!');
 
-            if (assignedRepId && !wasRepAlreadyAssigned) {
-              const { data: staffData } = await supabase.from('staff_users').select('*').eq('id', assignedRepId).single();
+            if (effectiveStaffRepId && !wasRepAlreadyAssigned) {
+              const { data: staffData } = await supabase.from('staff_users').select('*').eq('id', effectiveStaffRepId).single();
               if (staffData && staffData.pay_type === 'commission') {
                 const commRate = parseFloat(staffData.commission_rate) || 0;
                 const charterPrice = parseFloat(payload.total_price) || 0;
                 if (commRate > 0 && charterPrice > 0) {
                   const commAmount = (charterPrice * commRate) / 100;
                   await supabase.from('staff_commissions').insert([{
-                    staff_id: assignedRepId,
+                    staff_id: effectiveStaffRepId,
                     boat_id: payload.boat_id,
                     boat_name: payload.boat_name,
                     charter_date: payload.booking_date,
@@ -8704,15 +8747,16 @@ EXTRACTION RULES:
           } else {
             if (repTagToSave) {
                payload.special_requests = (payload.special_requests ? payload.special_requests + '\n' : '') + repTagToSave;
-            } else if (window.currentStaffUser && window.currentStaffUser.name) {
-               payload.special_requests = (payload.special_requests ? payload.special_requests + '\n' : '') + '[Booked By Staff: ' + window.currentStaffUser.name + ']';
+            } else {
+               const fallbackBooker = window.currentStaffUser?.name || window.currentAdminDisplayName || 'George Aguilera';
+               payload.special_requests = (payload.special_requests ? payload.special_requests + '\n' : '') + '[Booked By Staff: ' + fallbackBooker + ']';
             }
             
             const { error } = await supabase.from('bookings').insert([{ ...payload, created_at: new Date().toISOString() }]);
             if (error) throw error;
             showToast('🛥️ New charter scheduled & manifest updated!', 'success');
             
-            const repToAssign = assignedRepId || (window.currentStaffUser ? window.currentStaffUser.id : null);
+            const repToAssign = effectiveStaffRepId || (!isOwnerGeorgeSelected && window.currentStaffUser ? window.currentStaffUser.id : null);
             if (repToAssign) {
                const { data: staffData } = await supabase.from('staff_users').select('*').eq('id', repToAssign).single();
                if (staffData && staffData.pay_type === 'commission') {
@@ -9232,7 +9276,7 @@ EXTRACTION RULES:
           </td>
           <td class="p-3 text-[11px] text-slate-500 max-w-[150px]">
             <p class="line-clamp-2 italic leading-tight">${cleanNotes ? escapeHtml(cleanNotes) : '<span class="text-slate-400 not-italic">No special notes</span>'}</p>
-            ${repName ? `<p class="text-[10px] text-slate-400 not-italic mt-1 flex items-center gap-1"><span class="material-symbols-outlined text-[11px] text-secondary">person</span> Booking made by <span class="font-semibold text-slate-600">${escapeHtml(repName)}</span></p>` : ''}
+            ${repName ? `<p class="text-[10px] text-slate-400 not-italic mt-1 flex items-center gap-1"><span class="material-symbols-outlined text-[11px] text-secondary">person</span> Booked by <span class="font-semibold text-slate-600">${escapeHtml(repName)}</span></p>` : ''}
           </td>
           <td class="p-3 text-right whitespace-nowrap">
             ${rem > 0.01 ? `
@@ -9365,7 +9409,7 @@ EXTRACTION RULES:
               ${cardRepName ? `
                 <div class="flex items-center gap-1.5 text-[10.5px] text-slate-500 font-medium px-1 mb-1">
                   <span class="material-symbols-outlined text-[13px] text-secondary">person</span>
-                  <span>Booking made by <span class="font-semibold text-slate-700">${escapeHtml(cardRepName)}</span></span>
+                  <span>Booked by <span class="font-semibold text-slate-700">${escapeHtml(cardRepName)}</span></span>
                 </div>
               ` : ''}
             </div>
@@ -11017,7 +11061,7 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
                 icon: 'person',
                 color: 'text-secondary',
                 title: 'Booking Rep',
-                desc: `Booking made by ${escapeHtml(auditRepName)}`
+                desc: `Booked by ${escapeHtml(auditRepName)}`
               });
             }
             return;
@@ -11170,12 +11214,25 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
           staffUsersCache = staffData;
           window.staffUsersCache = staffData;
         }
-        assignRepEl.innerHTML = '<option value="">-- No Rep (Unassigned) --</option>' + 
-          (staffData || []).map(s => `<option value="${s.id}">${s.name} ${s.pay_type==='commission' ? '(Comm.)' : ''}</option>`).join('');
+        assignRepEl.innerHTML =
+          '<option value="owner_george">George Aguilera (Owner)</option>' +
+          (staffData || []).map(s => `<option value="${s.id}">${s.name} ${s.pay_type==='commission' ? '(Comm.)' : ''}</option>`).join('') +
+          '<option value="">-- Unassigned --</option>';
         
         const repMatch = (b.special_requests || '').match(/\[AssignedRep:([^\]|]+)(?:\|[^\]]*)?\]/);
+        const staffByMatch = (b.special_requests || '').match(/\[Booked By Staff:\s*([^\]]+)\]/i);
         if (repMatch) {
            assignRepEl.value = repMatch[1];
+        } else if (staffByMatch && staffByMatch[1]) {
+           const byName = staffByMatch[1].trim().toLowerCase();
+           if (byName.includes('george')) {
+             assignRepEl.value = 'owner_george';
+           } else {
+             const foundStaff = (staffData || []).find(s => (s.name || '').trim().toLowerCase() === byName);
+             assignRepEl.value = foundStaff ? foundStaff.id : '';
+           }
+        } else if (b.status !== 'inquiry' && b.lead_source !== 'web') {
+           assignRepEl.value = 'owner_george';
         } else {
            assignRepEl.value = '';
         }
