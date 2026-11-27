@@ -5573,16 +5573,35 @@ EXTRACTION RULES:
     let ownerFilterSearch = '';
     let isOwnerDataLoaded = false;
 
+    const roundCent = (v) => Math.round((parseFloat(v) || 0) * 100) / 100;
+
+    function stripSystemOwnerPayoutNotes(notesStr) {
+      if (!notesStr) return '';
+      return notesStr
+        .split('\n')
+        .filter(l => !l.trim().startsWith('[OwnerPayout:'))
+        .join('\n')
+        .trim();
+    }
+
+    function renderSettledBubbleHtml(bookingId, extraClasses = '') {
+      return `<span onclick="event.stopPropagation(); window.openMarkOwnerPaidModal('${bookingId}')" title="Owner settlement complete — click to view details" class="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-bold inline-flex items-center gap-1 shadow-2xs cursor-pointer hover:bg-emerald-700 transition-colors shrink-0 ${extraClasses}"><span class="material-symbols-outlined text-[12px]">verified</span> Settled</span>`;
+    }
+
     async function loadBoatOwnerPartners() {
       try {
         const local = localStorage.getItem('yrsf_boat_owner_partners');
         if (local) {
           boatOwnersCache = JSON.parse(local);
         }
-        const { data, error } = await supabase.from('site_settings').select('value').eq('key', 'boat_owner_partners').single();
+        const { data } = await supabase.from('site_settings').select('value').eq('key', 'boat_owner_partners').single();
         if (data && data.value && typeof data.value === 'object') {
           boatOwnersCache = { ...boatOwnersCache, ...data.value };
           localStorage.setItem('yrsf_boat_owner_partners', JSON.stringify(boatOwnersCache));
+          if (bookingsCache && bookingsCache.length > 0) {
+            renderOwnerPayoutsTable();
+            if (typeof renderManifestTable === 'function') renderManifestTable();
+          }
         }
       } catch (e) {
         console.warn('loadBoatOwnerPartners warning:', e);
@@ -5610,10 +5629,14 @@ EXTRACTION RULES:
         if (local) {
           ownerSettlementsCache = JSON.parse(local);
         }
-        const { data, error } = await supabase.from('site_settings').select('value').eq('key', 'owner_payout_settlements').single();
+        const { data } = await supabase.from('site_settings').select('value').eq('key', 'owner_payout_settlements').single();
         if (data && data.value && typeof data.value === 'object') {
           ownerSettlementsCache = { ...ownerSettlementsCache, ...data.value };
           localStorage.setItem('yrsf_owner_payout_settlements', JSON.stringify(ownerSettlementsCache));
+          if (bookingsCache && bookingsCache.length > 0) {
+            renderOwnerPayoutsTable();
+            if (typeof renderManifestTable === 'function') renderManifestTable();
+          }
         }
       } catch (e) {
         console.warn('loadOwnerPayoutSettlements warning:', e);
@@ -5639,27 +5662,33 @@ EXTRACTION RULES:
       if (!b) return {
         isPaid: false,
         isSettled: false,
-        overallStatus: 'needs_deposit',
+        hasSavedSettlement: false,
+        hasWholesaleRate: false,
+        overallStatus: 'needs_rate',
         mode: 'standard',
         ownerName: 'Boat Owner',
         charterTotal: 0,
+        preTaxSale: 0,
+        salesTax: 0,
         customerDeposit: 0,
+        wholesaleRate: 0,
+        wholesaleAmount: 0,
+        ourCommissionAmount: 0,
+        yrsfTotalShare: 0,
+        yrsfDepositRetained: 0,
         ownerDepositAmount: 0,
         ownerDepositStatus: 'pending',
         ownerDepositDate: '',
         ownerDepositMethod: 'Zelle',
         ownerDepositRef: '',
         dockBalanceAmount: 0,
+        ownerTotalHeld: 0,
         commissionDueAmount: 0,
+        balanceOwedToOwner: 0,
         commissionStatus: 'pending_dock',
         commissionInvoiceRef: '',
         commissionDate: '',
         commissionMethod: 'Zelle',
-        wholesaleAmount: 0,
-        wholesaleStatus: 'pending',
-        wholesaleDate: '',
-        wholesaleMethod: 'Wire Transfer',
-        wholesaleRef: '',
         ownerNet: 0,
         yrsfNet: 0,
         amount: 0,
@@ -5685,157 +5714,189 @@ EXTRACTION RULES:
       const ownerName = (boatRule && boatRule.owner_name) ? boatRule.owner_name : 'Boat Owner';
       const payoutType = (boatRule && boatRule.payout_type === 'fixed') ? 'fixed' : 'percentage';
       const payoutRate = (boatRule && typeof boatRule.payout_value !== 'undefined') ? parseFloat(boatRule.payout_value) : 0;
-      
-      const charterTotal = parseFloat(b.total_price || b.amount || 0);
-      const customerDeposit = parseFloat(b.deposit_amount || 0);
-      const remainingDock = Math.max(0, charterTotal - customerDeposit);
 
-      let defaultOwnerDeposit = 0;
-      let defaultCommission = 0;
+      // 2. Booking Financials (Charter Total includes 7% FL tax)
+      const charterTotal = roundCent(b.total_price || b.amount || 0);
+      const preTaxSale = roundCent(charterTotal / 1.07);
+      const salesTax = roundCent(Math.max(0, charterTotal - preTaxSale));
+      const rawDeposit = roundCent(b.deposit_amount || 0);
+      const refundedAmount = roundCent(b.refunded_amount || 0);
+      const customerDeposit = roundCent(Math.max(0, rawDeposit - refundedAmount));
+      const dockBalanceAmount = roundCent(Math.max(0, charterTotal - customerDeposit));
+
+      let defaultWholesaleRate = 0;
       let ruleDesc = 'Not configured';
-
-      if (payoutType === 'percentage' && payoutRate > 0) {
+      if (payoutType === 'fixed' && payoutRate > 0) {
+        ruleDesc = `$${payoutRate.toFixed(2)} Wholesale Rule`;
+        defaultWholesaleRate = roundCent(payoutRate);
+      } else if (payoutType === 'percentage' && payoutRate > 0) {
         ruleDesc = `${payoutRate}% Owner Rule`;
-        defaultOwnerDeposit = customerDeposit > 0 ? Math.round(customerDeposit * (payoutRate / 100)) : 0;
-        const totalOwnerShare = (charterTotal * payoutRate) / 100;
-        const yrsfTotalShare = Math.max(0, charterTotal - totalOwnerShare);
-        const yrsfDepositKept = Math.max(0, customerDeposit - defaultOwnerDeposit);
-        defaultCommission = Math.max(0, yrsfTotalShare - yrsfDepositKept);
-      } else if (payoutType === 'fixed' && payoutRate > 0) {
-        ruleDesc = `$${payoutRate.toFixed(2)} Fixed Rule`;
-        defaultOwnerDeposit = Math.min(customerDeposit, payoutRate);
-        defaultCommission = Math.max(0, remainingDock - Math.max(0, payoutRate - defaultOwnerDeposit));
-      } else {
-        defaultOwnerDeposit = customerDeposit > 0 ? Math.round(customerDeposit * 0.5) : 0;
-        defaultCommission = 0;
+        defaultWholesaleRate = roundCent((preTaxSale * payoutRate) / 100);
       }
 
-      // 2. Check settlements cache
+      // 3. Check settlements cache (with special_requests fallback for cross-device safety)
       let settlement = ownerSettlementsCache[b.id];
-
-      // 3. Fallback: check booking.special_requests for legacy [OwnerPayout: ...] tag
       const reqNotes = b.special_requests || '';
-      const match = reqNotes.match(/\[OwnerPayout:\s*PAID\s*\|\s*\$([0-9.]+)\s*\|\s*([^|]+)\s*\|\s*([^|]+)(?:\s*\|\s*([^\]]*))?\]/i);
-      if (match && !settlement) {
-        settlement = {
-          booking_id: b.id,
-          mode: 'standard',
-          owner_name: ownerName,
-          owner_deposit_amount: parseFloat(match[1]) || defaultOwnerDeposit,
-          owner_deposit_status: 'sent',
-          owner_deposit_date: match[2]?.trim() || '',
-          owner_deposit_method: match[3]?.trim() || 'Zelle',
-          owner_deposit_ref: match[4]?.trim() || '',
-          dock_balance_amount: remainingDock,
-          commission_due_amount: 0,
-          commission_status: 'paid_to_yrsf',
-          notes: ''
-        };
-        ownerSettlementsCache[b.id] = settlement;
+      if (!settlement && reqNotes) {
+        const v2Match = reqNotes.match(/\[OwnerPayout:\s*(SETTLED|DEP_SENT|PENDING)\s*\|\s*W:\$([0-9.]+)\s*\|\s*Dep:\$([0-9.]+):([a-z_]+)\s*\|\s*Comm:\$([0-9.]+):([a-z_]+)\]/i);
+        if (v2Match) {
+          settlement = {
+            booking_id: b.id,
+            mode: 'standard',
+            owner_name: ownerName,
+            wholesale_rate: parseFloat(v2Match[2]) || 0,
+            owner_deposit_amount: parseFloat(v2Match[3]) || 0,
+            owner_deposit_status: v2Match[4] || 'pending',
+            commission_due_amount: parseFloat(v2Match[5]) || 0,
+            commission_status: v2Match[6] || 'pending_dock',
+            is_settled: v2Match[1].toUpperCase() === 'SETTLED',
+            status: v2Match[1].toUpperCase() === 'SETTLED' ? 'paid' : 'pending'
+          };
+          ownerSettlementsCache[b.id] = settlement;
+        } else {
+          const legacyMatch = reqNotes.match(/\[OwnerPayout:\s*PAID\s*\|\s*\$([0-9.]+)\s*\|\s*([^|]+)\s*\|\s*([^|]+)(?:\s*\|\s*([^\]]*))?\]/i);
+          if (legacyMatch) {
+            const legDepAmt = roundCent(legacyMatch[1]);
+            settlement = {
+              booking_id: b.id,
+              mode: 'standard',
+              owner_name: ownerName,
+              wholesale_rate: roundCent(legDepAmt + dockBalanceAmount),
+              owner_deposit_amount: legDepAmt,
+              owner_deposit_status: 'sent',
+              owner_deposit_date: legacyMatch[2]?.trim() || '',
+              owner_deposit_method: legacyMatch[3]?.trim() || 'Zelle',
+              owner_deposit_ref: legacyMatch[4]?.trim() || '',
+              dock_balance_amount: dockBalanceAmount,
+              commission_due_amount: 0,
+              commission_status: 'paid_to_yrsf',
+              is_settled: true,
+              status: 'paid',
+              notes: ''
+            };
+            ownerSettlementsCache[b.id] = settlement;
+          }
+        }
       }
 
-      // Parse settlement fields with backward compatibility
-      const mode = settlement?.mode || (settlement?.status === 'paid' ? 'standard' : 'standard');
-      const ownerDepositAmount = typeof settlement?.owner_deposit_amount !== 'undefined'
-        ? parseFloat(settlement.owner_deposit_amount)
-        : (settlement?.amount ? parseFloat(settlement.amount) : defaultOwnerDeposit);
-      const ownerDepositStatus = settlement?.owner_deposit_status || (settlement?.status === 'paid' ? 'sent' : 'pending');
-      const ownerDepositDate = settlement?.owner_deposit_date || settlement?.paid_date || '';
-      const ownerDepositMethod = settlement?.owner_deposit_method || settlement?.payment_method || 'Zelle';
-      const ownerDepositRef = settlement?.owner_deposit_ref || settlement?.reference_note || '';
+      const hasSavedSettlement = Boolean(settlement);
 
-      const dockBalanceAmount = typeof settlement?.dock_balance_amount !== 'undefined'
-        ? parseFloat(settlement.dock_balance_amount)
-        : remainingDock;
-      const commissionDueAmount = typeof settlement?.commission_due_amount !== 'undefined'
-        ? parseFloat(settlement.commission_due_amount)
-        : defaultCommission;
-      const commissionStatus = settlement?.commission_status || (settlement?.status === 'paid' ? 'paid_to_yrsf' : 'pending_dock');
+      // 4. Resolve Wholesale Rate & Owner Deposit Sent (backward compatible with legacy records)
+      let wholesaleRate = defaultWholesaleRate;
+      if (settlement && typeof settlement.wholesale_rate !== 'undefined') {
+        wholesaleRate = roundCent(settlement.wholesale_rate);
+      } else if (settlement && settlement.mode === 'paid_in_full' && typeof settlement.wholesale_amount !== 'undefined') {
+        wholesaleRate = roundCent(settlement.wholesale_amount);
+      } else if (settlement && typeof settlement.owner_deposit_amount !== 'undefined' && typeof settlement.commission_due_amount !== 'undefined') {
+        const legDep = roundCent(settlement.owner_deposit_amount);
+        const legDock = typeof settlement.dock_balance_amount !== 'undefined' ? roundCent(settlement.dock_balance_amount) : dockBalanceAmount;
+        const legComm = roundCent(settlement.commission_due_amount);
+        const impliedWholesale = roundCent((legDep + legDock) - legComm);
+        wholesaleRate = impliedWholesale > 0 ? impliedWholesale : roundCent(settlement.wholesale_amount || defaultWholesaleRate);
+      }
+
+      const isLegacyPaidInFull = Boolean(settlement && settlement.mode === 'paid_in_full' && typeof settlement.wholesale_rate === 'undefined');
+
+      let ownerDepositAmount = 0;
+      if (isLegacyPaidInFull) {
+        ownerDepositAmount = settlement.wholesale_status === 'paid' ? wholesaleRate : 0;
+      } else if (settlement && typeof settlement.owner_deposit_amount !== 'undefined') {
+        ownerDepositAmount = roundCent(settlement.owner_deposit_amount);
+      } else if (settlement && typeof settlement.amount !== 'undefined') {
+        ownerDepositAmount = roundCent(settlement.amount);
+      }
+
+      const ownerDepositStatus = isLegacyPaidInFull
+        ? (settlement.wholesale_status === 'paid' ? 'sent' : 'pending')
+        : (settlement?.owner_deposit_status || (settlement?.status === 'paid' ? 'sent' : 'pending'));
+      const ownerDepositDate = settlement?.owner_deposit_date || settlement?.wholesale_date || settlement?.paid_date || '';
+      const ownerDepositMethod = settlement?.owner_deposit_method || settlement?.wholesale_method || settlement?.payment_method || 'Zelle';
+      const ownerDepositRef = settlement?.owner_deposit_ref || settlement?.wholesale_ref || settlement?.reference_note || '';
+
+      const commissionStatus = isLegacyPaidInFull
+        ? (settlement.wholesale_status === 'paid' ? 'paid_to_yrsf' : 'pending_dock')
+        : (settlement?.commission_status || (settlement?.status === 'paid' ? 'paid_to_yrsf' : 'pending_dock'));
       const commissionInvoiceRef = settlement?.commission_invoice_ref || '';
       const commissionDate = settlement?.commission_date || '';
       const commissionMethod = settlement?.commission_method || 'Zelle';
-
-      const defaultWholesale = payoutType === 'fixed' && payoutRate > 0 ? payoutRate : (payoutRate > 0 ? (charterTotal * payoutRate) / 100 : charterTotal * 0.7);
-      const wholesaleAmount = typeof settlement?.wholesale_amount !== 'undefined'
-        ? parseFloat(settlement.wholesale_amount)
-        : defaultWholesale;
-      const wholesaleStatus = settlement?.wholesale_status || 'pending';
-      const wholesaleDate = settlement?.wholesale_date || '';
-      const wholesaleMethod = settlement?.wholesale_method || 'Wire Transfer';
-      const wholesaleRef = settlement?.wholesale_ref || '';
-
       const notes = settlement?.notes || '';
 
-      // Determine Overall Settlement Status
-      let overallStatus = 'needs_deposit';
-      let isSettled = false;
+      // 5. Auto-Detect Our Commission & Remaining Commission Owner Sends Back
+      const hasWholesaleRate = wholesaleRate > 0;
+      // Pre-tax commission: e.g. $1,200 pre-tax sale - $800 wholesale = $400 commission
+      const ourCommissionAmount = hasWholesaleRate ? roundCent(Math.max(0, preTaxSale - wholesaleRate)) : 0;
+      // Total YRSF side including 7% tax: e.g. $1,284 total - $800 wholesale = $484 ($400 comm + $84 tax)
+      const yrsfTotalShare = hasWholesaleRate ? roundCent(Math.max(0, charterTotal - wholesaleRate)) : 0;
+      // Portion of upfront deposit retained by YRSF: e.g. $500 customer deposit - $300 sent to owner = $200
+      const yrsfDepositRetained = roundCent(Math.max(0, customerDeposit - ownerDepositAmount));
+      // Total money collected/held on Owner's side: e.g. $300 deposit sent + $784 dock balance = $1,084
+      const ownerTotalHeld = roundCent(ownerDepositAmount + dockBalanceAmount);
+      // Compare what Owner holds vs what we owe Owner (Wholesale Rate): e.g. $1,084 - $800 = +$284
+      const ownerDelta = hasWholesaleRate ? roundCent(ownerTotalHeld - wholesaleRate) : 0;
+      const commissionDueAmount = hasWholesaleRate ? roundCent(Math.max(0, ownerDelta)) : 0;
+      const balanceOwedToOwner = hasWholesaleRate ? roundCent(Math.max(0, -ownerDelta)) : 0;
 
-      if (mode === 'paid_in_full') {
-        if (wholesaleStatus === 'paid') {
-          overallStatus = 'settled';
-          isSettled = true;
-        } else {
-          overallStatus = 'needs_deposit';
-          isSettled = false;
-        }
+      // 6. Determine Completely Settled Status
+      const explicitSettled = settlement?.is_settled === true;
+      const legacyWholesalePaid = isLegacyPaidInFull && settlement.wholesale_status === 'paid';
+      const stepsSettled = hasWholesaleRate && (ownerDepositAmount <= 0 || ownerDepositStatus === 'sent') && commissionStatus === 'paid_to_yrsf';
+      const isSettled = Boolean(explicitSettled || legacyWholesalePaid || stepsSettled);
+
+      let overallStatus = 'needs_rate';
+      if (isSettled) {
+        overallStatus = 'settled';
+      } else if (!hasWholesaleRate) {
+        overallStatus = 'needs_rate';
+      } else if (ownerDepositAmount > 0 && ownerDepositStatus !== 'sent') {
+        overallStatus = 'needs_deposit';
+      } else if (!hasSavedSettlement) {
+        overallStatus = 'needs_deposit';
+      } else if (balanceOwedToOwner > 0) {
+        overallStatus = 'owes_owner';
+      } else if (commissionStatus === 'invoiced') {
+        overallStatus = 'invoiced';
+      } else if (commissionDueAmount > 0) {
+        overallStatus = 'needs_comm';
       } else {
-        if (ownerDepositStatus !== 'sent') {
-          overallStatus = 'needs_deposit';
-          isSettled = false;
-        } else if (commissionStatus === 'paid_to_yrsf') {
-          overallStatus = 'settled';
-          isSettled = true;
-        } else if (commissionStatus === 'invoiced') {
-          overallStatus = 'invoiced';
-          isSettled = false;
-        } else if (commissionStatus === 'collected_by_owner') {
-          overallStatus = 'needs_comm';
-          isSettled = false;
-        } else {
-          overallStatus = 'pending_dock';
-          isSettled = false;
-        }
+        overallStatus = 'pending_dock';
       }
 
-      // Calculate Net Earnings
-      let ownerNet = 0;
-      let yrsfNet = 0;
-      if (mode === 'paid_in_full') {
-        ownerNet = wholesaleAmount;
-        yrsfNet = Math.max(0, charterTotal - wholesaleAmount);
-      } else {
-        ownerNet = ownerDepositAmount + Math.max(0, dockBalanceAmount - commissionDueAmount);
-        const yrsfDepositKept = Math.max(0, customerDeposit - ownerDepositAmount);
-        yrsfNet = yrsfDepositKept + commissionDueAmount;
-      }
+      const ownerNet = hasWholesaleRate ? wholesaleRate : ownerTotalHeld;
+      const yrsfNet = hasWholesaleRate ? ourCommissionAmount : yrsfDepositRetained;
 
       return {
         isPaid: isSettled,
         isSettled,
+        hasSavedSettlement,
+        hasWholesaleRate,
         overallStatus,
-        mode,
+        mode: 'standard',
         ownerName: settlement?.owner_name || ownerName,
         charterTotal,
+        preTaxSale,
+        salesTax,
         customerDeposit,
+        wholesaleRate,
+        wholesaleAmount: wholesaleRate,
+        ourCommissionAmount,
+        yrsfTotalShare,
+        yrsfDepositRetained,
         ownerDepositAmount,
         ownerDepositStatus,
         ownerDepositDate,
         ownerDepositMethod,
         ownerDepositRef,
         dockBalanceAmount,
+        ownerTotalHeld,
         commissionDueAmount,
+        balanceOwedToOwner,
         commissionStatus,
         commissionInvoiceRef,
         commissionDate,
         commissionMethod,
-        wholesaleAmount,
-        wholesaleStatus,
-        wholesaleDate,
-        wholesaleMethod,
-        wholesaleRef,
         ownerNet,
         yrsfNet,
-        amount: mode === 'paid_in_full' ? wholesaleAmount : ownerDepositAmount,
+        amount: hasWholesaleRate ? wholesaleRate : ownerDepositAmount,
         notes,
         ruleDescription: ruleDesc,
         payoutType,
@@ -5843,40 +5904,58 @@ EXTRACTION RULES:
       };
     }
 
-    function renderCommissionStatusBadge(status, invoiceRef) {
-      switch (status) {
-        case 'paid_to_yrsf':
-          return `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/80 text-[10px] font-bold"><span class="material-symbols-outlined text-[12px]">check_circle</span> Comm Paid</span>`;
+    function renderCommissionStatusBadge(p) {
+      if (p.isSettled || p.commissionStatus === 'paid_to_yrsf') {
+        return `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/80 text-[10px] font-bold"><span class="material-symbols-outlined text-[12px]">check_circle</span> Settled</span>`;
+      }
+      if (!p.hasWholesaleRate) {
+        return `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200/80 text-[10px] font-medium">Set Wholesale</span>`;
+      }
+      if (p.balanceOwedToOwner > 0) {
+        return `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200/80 text-[10px] font-bold">Pay Owner $${p.balanceOwedToOwner.toFixed(2)}</span>`;
+      }
+      if (p.commissionDueAmount <= 0) {
+        return `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-sky-50 text-sky-700 border border-sky-200/80 text-[10px] font-bold">No Return Needed</span>`;
+      }
+      switch (p.commissionStatus) {
         case 'invoiced':
-          return `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-sky-50 text-sky-700 border border-sky-200/80 text-[10px] font-bold"><span class="material-symbols-outlined text-[12px]">description</span> Invoiced${invoiceRef ? ` <span class="font-mono tabular-nums">#${escapeHtml(invoiceRef)}</span>` : ''}</span>`;
+          return `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-sky-50 text-sky-700 border border-sky-200/80 text-[10px] font-bold"><span class="material-symbols-outlined text-[12px]">description</span> Requested${p.commissionInvoiceRef ? ` <span class="font-mono tabular-nums">#${escapeHtml(p.commissionInvoiceRef)}</span>` : ''}</span>`;
         case 'collected_by_owner':
-          return `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200/80 text-[10px] font-bold"><span class="material-symbols-outlined text-[12px]">account_balance_wallet</span> Collected at Dock</span>`;
+          return `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200/80 text-[10px] font-bold"><span class="material-symbols-outlined text-[12px]">account_balance_wallet</span> Collected — Owes Us</span>`;
         default:
-          return `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200/80 text-[10px] font-medium"><span class="material-symbols-outlined text-[12px]">schedule</span> Awaiting Dock</span>`;
+          return `<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200/80 text-[10px] font-bold"><span class="material-symbols-outlined text-[12px]">assignment_return</span> Send Back $${p.commissionDueAmount.toFixed(2)}</span>`;
       }
     }
 
-    function renderOverallStatusBadge(status) {
-      switch (status) {
+    function renderOverallStatusBadge(p) {
+      switch (p.overallStatus) {
         case 'settled':
-          return `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/80 text-[11px] font-bold shadow-2xs">
-                    <span class="material-symbols-outlined text-[13px]">verified</span> Fully Settled
+          return `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-600 text-white text-[11px] font-bold shadow-2xs">
+                    <span class="material-symbols-outlined text-[13px]">verified</span> Settled
+                  </span>`;
+        case 'needs_rate':
+          return `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200/80 text-[11px] font-bold shadow-2xs">
+                    <span class="material-symbols-outlined text-[13px]">edit_note</span> Set Wholesale
                   </span>`;
         case 'needs_deposit':
           return `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50 text-amber-700 border border-amber-200/80 text-[11px] font-bold shadow-2xs">
-                    <span class="material-symbols-outlined text-[13px]">forward_to_inbox</span> Needs Owner Deposit
+                    <span class="material-symbols-outlined text-[13px]">forward_to_inbox</span> Needs Deposit
+                  </span>`;
+        case 'owes_owner':
+          return `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200/80 text-[11px] font-bold shadow-2xs">
+                    <span class="material-symbols-outlined text-[13px]">payments</span> Owe Owner $${p.balanceOwedToOwner.toFixed(2)}
                   </span>`;
         case 'invoiced':
           return `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-sky-50 text-sky-700 border border-sky-200/80 text-[11px] font-bold shadow-2xs">
-                    <span class="material-symbols-outlined text-[13px]">receipt_long</span> Comm. Invoiced
+                    <span class="material-symbols-outlined text-[13px]">receipt_long</span> Comm. Requested
                   </span>`;
         case 'needs_comm':
           return `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200/80 text-[11px] font-bold shadow-2xs">
-                    <span class="material-symbols-outlined text-[13px]">send_money</span> Needs Marina Comm.
+                    <span class="material-symbols-outlined text-[13px]">assignment_return</span> Owes Us $${p.commissionDueAmount.toFixed(2)}
                   </span>`;
         default:
           return `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 border border-slate-200/80 text-[11px] font-semibold">
-                    <span class="material-symbols-outlined text-[13px]">sailing</span> Awaiting Dock
+                    <span class="material-symbols-outlined text-[13px]">sailing</span> Awaiting Charter
                   </span>`;
       }
     }
@@ -5892,46 +5971,32 @@ EXTRACTION RULES:
 
       let totalOwnerDepositsSent = 0;
       let countOwnerDepositsSent = 0;
-      let totalOwnerDepositsPending = 0;
-      let countOwnerDepositsPending = 0;
-      let totalCommissions = 0;
-      let countCommissions = 0;
+      let totalCommOwedBack = 0;
+      let countCommOwedBack = 0;
+      let totalOurCommissions = 0;
+      let countPricedCommissions = 0;
       let countSettled = 0;
-      let totalCharterVolume = 0;
 
       eligibleBookings.forEach(b => {
         const p = getOwnerPayoutForBooking(b);
-        const tot = parseFloat(b.total_price || b.amount || 0);
-        totalCharterVolume += tot;
 
-        if (p.mode === 'paid_in_full') {
-          if (p.wholesaleStatus === 'paid') {
-            totalOwnerDepositsSent += p.wholesaleAmount;
-            countOwnerDepositsSent++;
-            countSettled++;
-          } else {
-            totalOwnerDepositsPending += p.wholesaleAmount;
-            countOwnerDepositsPending++;
-          }
-        } else {
-          if (p.ownerDepositStatus === 'sent') {
-            totalOwnerDepositsSent += p.ownerDepositAmount;
-            countOwnerDepositsSent++;
-          } else {
-            totalOwnerDepositsPending += p.ownerDepositAmount;
-            countOwnerDepositsPending++;
-          }
+        if (p.ownerDepositStatus === 'sent' && p.ownerDepositAmount > 0) {
+          totalOwnerDepositsSent += p.ownerDepositAmount;
+          countOwnerDepositsSent++;
+        }
 
-          if (p.commissionDueAmount > 0) {
-            totalCommissions += p.commissionDueAmount;
-            if (p.commissionStatus === 'invoiced' || p.commissionStatus === 'paid_to_yrsf') {
-              countCommissions++;
-            }
-          }
+        if (!p.isSettled && p.commissionDueAmount > 0) {
+          totalCommOwedBack += p.commissionDueAmount;
+          countCommOwedBack++;
+        }
 
-          if (p.isSettled) {
-            countSettled++;
-          }
+        if (p.hasWholesaleRate) {
+          totalOurCommissions += p.ourCommissionAmount;
+          countPricedCommissions++;
+        }
+
+        if (p.isSettled) {
+          countSettled++;
         }
       });
 
@@ -5941,15 +6006,15 @@ EXTRACTION RULES:
       const statDepositsSentCount = document.getElementById('stat-owner-deposits-sent-count');
       if (statDepositsSentCount) statDepositsSentCount.textContent = countOwnerDepositsSent;
 
-      const statDepositsPending = document.getElementById('stat-owner-deposits-pending');
-      if (statDepositsPending) statDepositsPending.textContent = `$${totalOwnerDepositsPending.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-      const statDepositsPendingCount = document.getElementById('stat-owner-deposits-pending-count');
-      if (statDepositsPendingCount) statDepositsPendingCount.textContent = countOwnerDepositsPending;
+      const statCommOwedBack = document.getElementById('stat-owner-deposits-pending');
+      if (statCommOwedBack) statCommOwedBack.textContent = `$${totalCommOwedBack.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+      const statCommOwedBackCount = document.getElementById('stat-owner-deposits-pending-count');
+      if (statCommOwedBackCount) statCommOwedBackCount.textContent = countCommOwedBack;
 
       const statCommissions = document.getElementById('stat-owner-commissions');
-      if (statCommissions) statCommissions.textContent = `$${totalCommissions.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+      if (statCommissions) statCommissions.textContent = `$${totalOurCommissions.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
       const statCommissionsCount = document.getElementById('stat-owner-commissions-count');
-      if (statCommissionsCount) statCommissionsCount.textContent = countCommissions;
+      if (statCommissionsCount) statCommissionsCount.textContent = countPricedCommissions;
 
       const statSettledCount = document.getElementById('stat-owner-settled-count');
       if (statSettledCount) statSettledCount.textContent = countSettled;
@@ -5962,14 +6027,10 @@ EXTRACTION RULES:
 
         // Filter pills: 'all' | 'needs_deposit' | 'needs_comm' | 'settled'
         if (ownerFilterStatus === 'needs_deposit') {
-          if (p.mode === 'paid_in_full') {
-            if (p.wholesaleStatus === 'paid') return false;
-          } else {
-            if (p.ownerDepositStatus === 'sent') return false;
-          }
+          const needsSetupOrDep = !p.isSettled && (!p.hasWholesaleRate || !p.hasSavedSettlement || (p.ownerDepositAmount > 0 && p.ownerDepositStatus !== 'sent') || p.balanceOwedToOwner > 0);
+          if (!needsSetupOrDep) return false;
         } else if (ownerFilterStatus === 'needs_comm') {
-          if (p.mode === 'paid_in_full') return false;
-          if (p.ownerDepositStatus !== 'sent' || p.commissionStatus === 'paid_to_yrsf') return false;
+          if (p.isSettled || p.commissionDueAmount <= 0) return false;
         } else if (ownerFilterStatus === 'settled') {
           if (!p.isSettled) return false;
         }
@@ -5997,56 +6058,50 @@ EXTRACTION RULES:
       filtered.sort((a, b) => (b.booking_date || '').localeCompare(a.booking_date || ''));
 
       if (filtered.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="8" class="text-center py-10 text-slate-500 font-medium">No rentals found matching this filter.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="9" class="text-center py-10 text-slate-500 font-medium">No rentals found matching this filter.</td></tr>`;
         return;
       }
 
       tbody.innerHTML = filtered.map(b => {
         const p = getOwnerPayoutForBooking(b);
         const dateFormatted = b.booking_date ? new Date(b.booking_date + 'T00:00:00').toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }) : '-';
-        const charterTotal = parseFloat(b.total_price || b.amount || 0);
-        const customerDeposit = parseFloat(b.deposit_amount || 0);
 
-        // Step 1 column
-        let step1Html = '';
-        if (p.mode === 'paid_in_full') {
-          step1Html = `
-            <div class="font-mono tabular-nums font-bold text-xs text-purple-900">$${p.wholesaleAmount.toFixed(2)}</div>
-            <div class="mt-0.5">
-              ${p.wholesaleStatus === 'paid'
-                ? `<span class="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/80 text-[10px] font-bold">✓ Wholesale Paid</span>`
-                : `<span class="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200/80 text-[10px] font-bold">⏳ Wholesale Pending</span>`}
-            </div>
-            ${p.wholesaleDate ? `<div class="text-[9.5px] text-slate-500 font-mono tabular-nums mt-0.5">${escapeHtml(p.wholesaleDate)}</div>` : ''}
-          `;
-        } else {
-          step1Html = `
+        // Wholesale & Our Commission column
+        const wholesaleHtml = p.hasWholesaleRate
+          ? `
+            <div class="text-[11px] font-medium text-slate-700">Wholesale: <span class="font-mono tabular-nums font-bold text-indigo-900">$${p.wholesaleRate.toFixed(2)}</span></div>
+            <div class="text-[11px] font-medium text-emerald-700 mt-0.5">Our Comm: <span class="font-mono tabular-nums font-extrabold">$${p.ourCommissionAmount.toFixed(2)}</span></div>
+            <div class="text-[9.5px] text-slate-500 font-mono tabular-nums">+$${p.salesTax.toFixed(2)} tax ($${p.yrsfTotalShare.toFixed(2)} tot)</div>
+          `
+          : `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200/80 text-[10px] font-bold">Enter Wholesale Rate</span>`;
+
+        // Deposit Sent to Owner column
+        const depositHtml = p.ownerDepositAmount > 0
+          ? `
             <div class="font-mono tabular-nums font-bold text-xs text-secondary">$${p.ownerDepositAmount.toFixed(2)}</div>
             <div class="mt-0.5">
               ${p.ownerDepositStatus === 'sent'
                 ? `<span class="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/80 text-[10px] font-bold">✓ Sent</span>`
-                : `<span class="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200/80 text-[10px] font-bold">⏳ Needs Advance</span>`}
+                : `<span class="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200/80 text-[10px] font-bold">⏳ Pending</span>`}
             </div>
-            ${p.ownerDepositStatus === 'sent' ? `<div class="text-[9.5px] text-slate-500 font-mono tabular-nums mt-0.5">${escapeHtml(p.ownerDepositDate || '')} ${p.ownerDepositMethod ? `&bull; ${escapeHtml(p.ownerDepositMethod)}` : ''}</div>` : ''}
+            ${p.ownerDepositStatus === 'sent' && (p.ownerDepositDate || p.ownerDepositMethod) ? `<div class="text-[9.5px] text-slate-500 font-mono tabular-nums mt-0.5">${escapeHtml(p.ownerDepositDate || '')} ${p.ownerDepositMethod ? `&bull; ${escapeHtml(p.ownerDepositMethod)}` : ''}</div>` : ''}
+          `
+          : `
+            <div class="font-mono tabular-nums font-semibold text-xs text-slate-500">$0.00</div>
+            <div class="text-[10px] text-slate-400 mt-0.5">${p.hasSavedSettlement ? 'No advance sent' : 'Not entered yet'}</div>
           `;
-        }
 
-        // Step 2 column
-        let step2Html = '';
-        if (p.mode === 'paid_in_full') {
-          step2Html = `
-            <span class="text-slate-400 italic text-[11px] font-mono tabular-nums">$0.00 at dock (Wholesale)</span>
+        // Remaining Commission Owner Sends Back column
+        const commBackHtml = !p.hasWholesaleRate
+          ? `<span class="text-slate-400 italic text-[11px]">Awaiting wholesale rate</span>`
+          : `
+            <div class="text-[10.5px] text-slate-600">Owner Holds: <span class="font-mono tabular-nums font-bold text-slate-900">$${p.ownerTotalHeld.toFixed(2)}</span></div>
+            <div class="text-[11px] font-medium ${p.commissionDueAmount > 0 ? 'text-emerald-700' : 'text-slate-600'}">Send Back: <span class="font-mono tabular-nums font-extrabold">$${p.commissionDueAmount.toFixed(2)}</span></div>
+            <div class="mt-0.5">${renderCommissionStatusBadge(p)}</div>
           `;
-        } else {
-          step2Html = `
-            <div class="text-[11px] font-medium text-slate-700">Dock: <span class="font-mono tabular-nums font-bold text-amber-800">$${p.dockBalanceAmount.toFixed(2)}</span></div>
-            <div class="text-[10.5px] font-medium text-emerald-700">YRSF Comm: <span class="font-mono tabular-nums font-bold">$${p.commissionDueAmount.toFixed(2)}</span></div>
-            <div class="mt-0.5">${renderCommissionStatusBadge(p.commissionStatus, p.commissionInvoiceRef)}</div>
-          `;
-        }
 
         return `
-          <tr class="hover:bg-slate-50/80 transition-colors ${p.isSettled ? '' : 'bg-amber-50/15'}">
+          <tr class="hover:bg-slate-50/80 transition-colors ${p.isSettled ? '' : 'bg-amber-50/30'}">
             <td class="px-3.5 py-3.5 whitespace-nowrap">
               <p class="font-bold font-mono tabular-nums text-slate-900 text-xs">${dateFormatted}</p>
               <p class="text-[10px] font-mono tabular-nums text-slate-500">${escapeHtml(b.start_time || '')} &bull; ${b.duration_hours || 4} hrs</p>
@@ -6063,17 +6118,21 @@ EXTRACTION RULES:
               <p class="text-[10px] font-mono tabular-nums text-secondary"><a href="tel:${escapeHtml(b.customer_phone || '')}" class="hover:underline">${escapeHtml(b.customer_phone || '')}</a></p>
             </td>
             <td class="px-3.5 py-3.5 text-right whitespace-nowrap">
-              <span class="font-mono tabular-nums font-bold text-xs text-slate-900">$${charterTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-              <div class="text-[10px] text-emerald-700 font-semibold font-mono tabular-nums">Dep: $${customerDeposit.toFixed(2)}</div>
+              <span class="font-mono tabular-nums font-bold text-xs text-slate-900">$${p.charterTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+              <div class="text-[10px] text-slate-500 font-mono tabular-nums">Sale: $${p.preTaxSale.toFixed(2)} + $${p.salesTax.toFixed(2)}</div>
+              <div class="text-[10px] text-emerald-700 font-semibold font-mono tabular-nums">Dep: $${p.customerDeposit.toFixed(2)} &bull; Dock: $${p.dockBalanceAmount.toFixed(2)}</div>
             </td>
             <td class="px-3.5 py-3.5 whitespace-nowrap">
-              ${step1Html}
+              ${wholesaleHtml}
             </td>
             <td class="px-3.5 py-3.5 whitespace-nowrap">
-              ${step2Html}
+              ${depositHtml}
+            </td>
+            <td class="px-3.5 py-3.5 whitespace-nowrap">
+              ${commBackHtml}
             </td>
             <td class="px-3.5 py-3.5 text-center whitespace-nowrap">
-              ${renderOverallStatusBadge(p.overallStatus)}
+              ${renderOverallStatusBadge(p)}
             </td>
             <td class="px-3.5 py-3.5 text-right whitespace-nowrap">
               <div class="flex items-center justify-end gap-1.5">
@@ -6105,7 +6164,7 @@ EXTRACTION RULES:
 
     async function loadAndRenderOwnerPayouts() {
       const tbody = document.getElementById('owner-payouts-tbody');
-      if (tbody) tbody.innerHTML = `<tr><td colspan="8" class="text-center py-8 text-on-surface-variant"><span class="admin-spinner"></span></td></tr>`;
+      if (tbody) tbody.innerHTML = `<tr><td colspan="9" class="text-center py-8 text-on-surface-variant"><span class="admin-spinner"></span></td></tr>`;
 
       if (!fleetCache || fleetCache.length === 0) await loadFleet();
       await loadBoatOwnerPartners();
@@ -6117,36 +6176,8 @@ EXTRACTION RULES:
     }
 
     function switchSettlementMode(mode) {
-      const standardContainer = document.getElementById('settlement-standard-flow');
-      const wholesaleContainer = document.getElementById('settlement-wholesale-flow');
-      const modeBtnStd = document.getElementById('mode-btn-standard');
-      const modeBtnWhl = document.getElementById('mode-btn-wholesale');
       const modeInput = document.getElementById('settlement-mode');
-
-      if (modeInput) modeInput.value = mode;
-
-      if (mode === 'paid_in_full') {
-        standardContainer?.classList.add('hidden');
-        wholesaleContainer?.classList.remove('hidden');
-
-        if (modeBtnWhl) {
-          modeBtnWhl.className = 'py-2 px-3 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 bg-white text-secondary shadow-xs';
-        }
-        if (modeBtnStd) {
-          modeBtnStd.className = 'py-2 px-3 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 text-on-surface-variant hover:text-on-surface';
-        }
-      } else {
-        standardContainer?.classList.remove('hidden');
-        wholesaleContainer?.classList.add('hidden');
-
-        if (modeBtnStd) {
-          modeBtnStd.className = 'py-2 px-3 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 bg-white text-secondary shadow-xs';
-        }
-        if (modeBtnWhl) {
-          modeBtnWhl.className = 'py-2 px-3 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 text-on-surface-variant hover:text-on-surface';
-        }
-      }
-
+      if (modeInput) modeInput.value = mode || 'standard';
       recalcSettlementAccounting();
     }
     window.switchSettlementMode = switchSettlementMode;
@@ -6154,127 +6185,213 @@ EXTRACTION RULES:
     function recalcSettlementAccounting() {
       const bookingId = document.getElementById('settlement-booking-id')?.value;
       const b = (bookingsCache || []).find(x => x.id === bookingId);
-      const charterTotal = b ? parseFloat(b.total_price || b.amount || 0) : 0;
-      const customerDeposit = b ? parseFloat(b.deposit_amount || 0) : 0;
+      const charterTotal = b ? roundCent(b.total_price || b.amount || 0) : 0;
+      const preTaxSale = roundCent(charterTotal / 1.07);
+      const salesTax = roundCent(Math.max(0, charterTotal - preTaxSale));
+      const rawDeposit = b ? roundCent(b.deposit_amount || 0) : 0;
+      const refundedAmount = b ? roundCent(b.refunded_amount || 0) : 0;
+      const customerDeposit = roundCent(Math.max(0, rawDeposit - refundedAmount));
+      const dockBal = roundCent(Math.max(0, charterTotal - customerDeposit));
 
-      const mode = document.getElementById('settlement-mode')?.value || 'standard';
+      const wholesaleRate = roundCent(document.getElementById('settle-wholesale-rate')?.value);
+      const ownerDep = roundCent(document.getElementById('settle-owner-deposit-amount')?.value);
+      const depStatusSelect = document.getElementById('settle-owner-deposit-status');
 
-      // Visibility toggles for details rows
-      const depStatus = document.getElementById('settle-owner-deposit-status')?.value;
+      // Auto-switch deposit status to 'sent' when user enters a deposit amount on a fresh settlement
+      if (depStatusSelect && ownerDep > 0 && depStatusSelect.dataset.autoSentEligible === 'true' && !depStatusSelect.dataset.userTouched) {
+        depStatusSelect.value = 'sent';
+      }
+
+      const depStatus = depStatusSelect?.value || 'pending';
       const depDetailsRow = document.getElementById('owner-deposit-sent-details');
       if (depDetailsRow) {
-        if (depStatus === 'sent') depDetailsRow.classList.remove('hidden');
+        if (depStatus === 'sent' && ownerDep > 0) depDetailsRow.classList.remove('hidden');
         else depDetailsRow.classList.add('hidden');
       }
 
-      const commStatus = document.getElementById('settle-commission-status')?.value;
+      const commStatus = document.getElementById('settle-commission-status')?.value || 'pending_dock';
       const commDetailsRow = document.getElementById('commission-details-row');
       if (commDetailsRow) {
         if (commStatus === 'invoiced' || commStatus === 'paid_to_yrsf') commDetailsRow.classList.remove('hidden');
         else commDetailsRow.classList.add('hidden');
       }
 
-      const whlStatus = document.getElementById('settle-wholesale-status')?.value;
-      const whlDetailsRow = document.getElementById('wholesale-paid-details');
-      if (whlDetailsRow) {
-        if (whlStatus === 'paid') whlDetailsRow.classList.remove('hidden');
-        else whlDetailsRow.classList.add('hidden');
+      const hasWholesale = wholesaleRate > 0;
+      const ourComm = hasWholesale ? roundCent(Math.max(0, preTaxSale - wholesaleRate)) : 0;
+      const yrsfTotalShare = hasWholesale ? roundCent(Math.max(0, charterTotal - wholesaleRate)) : 0;
+      const yrsfDepositKept = roundCent(Math.max(0, customerDeposit - ownerDep));
+      const ownerHolds = roundCent(ownerDep + dockBal);
+      const delta = hasWholesale ? roundCent(ownerHolds - wholesaleRate) : 0;
+      const commDueBack = hasWholesale ? roundCent(Math.max(0, delta)) : 0;
+      const owedToOwner = hasWholesale ? roundCent(Math.max(0, -delta)) : 0;
+
+      // Sync hidden fields
+      const hidDock = document.getElementById('settle-dock-balance-amount');
+      if (hidDock) hidDock.value = dockBal.toFixed(2);
+      const hidComm = document.getElementById('settle-commission-due-amount');
+      if (hidComm) hidComm.value = commDueBack.toFixed(2);
+
+      // Step 1 captions
+      const detectedCommLabel = document.getElementById('label-detected-commission');
+      if (detectedCommLabel) {
+        if (hasWholesale) {
+          detectedCommLabel.textContent = `Our Comm: $${ourComm.toFixed(2)} (+$${salesTax.toFixed(2)} tax = $${yrsfTotalShare.toFixed(2)})`;
+        } else {
+          detectedCommLabel.textContent = 'Enter wholesale rate to detect comm.';
+        }
       }
 
-      let ownerNet = 0;
-      let yrsfNet = 0;
-      let badgeHtml = '';
+      const retainedEl = document.getElementById('label-yrsf-deposit-retained');
+      if (retainedEl) {
+        retainedEl.textContent = `Out of $${customerDeposit.toFixed(2)} dep • YRSF keeps $${yrsfDepositKept.toFixed(2)}`;
+      }
 
-      if (mode === 'paid_in_full') {
-        const wholesaleAmount = parseFloat(document.getElementById('settle-wholesale-amount')?.value) || 0;
-        ownerNet = wholesaleAmount;
-        yrsfNet = Math.max(0, charterTotal - wholesaleAmount);
-
-        const retainedEl = document.getElementById('label-wholesale-retained');
-        if (retainedEl) retainedEl.textContent = `YRSF retains: $${yrsfNet.toFixed(2)} commission`;
-
-        const whlBadge = document.getElementById('badge-wholesale-status');
-        if (whlBadge) {
-          if (whlStatus === 'paid') {
-            whlBadge.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-green-100 text-green-900 uppercase';
-            whlBadge.textContent = 'Paid';
-          } else {
-            whlBadge.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 uppercase';
-            whlBadge.textContent = 'Pending';
-          }
-        }
-
-        badgeHtml = whlStatus === 'paid'
-          ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-green-500/20 text-green-300 border border-green-500/30">Fully Settled</span>'
-          : '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-500/20 text-amber-300 border border-amber-500/30">Wholesale Pending</span>';
-
-        const ownerBreakdown = document.getElementById('summary-owner-breakdown');
-        if (ownerBreakdown) ownerBreakdown.textContent = 'Agreed Wholesale';
-        const yrsfBreakdown = document.getElementById('summary-yrsf-breakdown');
-        if (yrsfBreakdown) yrsfBreakdown.textContent = 'Charter - Wholesale';
-      } else {
-        const ownerDep = parseFloat(document.getElementById('settle-owner-deposit-amount')?.value) || 0;
-        const dockBal = parseFloat(document.getElementById('settle-dock-balance-amount')?.value) || 0;
-        const commDue = parseFloat(document.getElementById('settle-commission-due-amount')?.value) || 0;
-
-        ownerNet = ownerDep + Math.max(0, dockBal - commDue);
-        const yrsfDepositKept = Math.max(0, customerDeposit - ownerDep);
-        yrsfNet = yrsfDepositKept + commDue;
-
-        const retainedEl = document.getElementById('label-yrsf-deposit-retained');
-        if (retainedEl) retainedEl.textContent = `YRSF retains: $${yrsfDepositKept.toFixed(2)} of upfront deposit`;
-
-        // Update step badges
-        const depBadge = document.getElementById('badge-owner-deposit-status');
-        if (depBadge) {
-          if (depStatus === 'sent') {
-            depBadge.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-green-100 text-green-900 uppercase';
-            depBadge.textContent = 'Sent';
-          } else {
-            depBadge.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 uppercase';
-            depBadge.textContent = 'Pending';
-          }
-        }
-
-        const commBadge = document.getElementById('badge-commission-status');
-        if (commBadge) {
-          if (commStatus === 'paid_to_yrsf') {
-            commBadge.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-900 uppercase';
-            commBadge.textContent = 'Paid to YRSF';
-          } else if (commStatus === 'invoiced') {
-            commBadge.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-900 uppercase';
-            commBadge.textContent = 'Invoiced';
-          } else if (commStatus === 'collected_by_owner') {
-            commBadge.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-900 uppercase';
-            commBadge.textContent = 'At Dock';
-          } else {
-            commBadge.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 uppercase';
-            commBadge.textContent = 'Pending Dock';
-          }
-        }
-
-        if (depStatus !== 'sent') {
-          badgeHtml = '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-500/20 text-amber-300 border border-amber-500/30">Needs Deposit</span>';
-        } else if (commStatus === 'paid_to_yrsf') {
-          badgeHtml = '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-green-500/20 text-green-300 border border-green-500/30">Fully Settled</span>';
-        } else if (commStatus === 'invoiced') {
-          badgeHtml = '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-blue-500/20 text-blue-300 border border-blue-500/30">Comm. Invoiced</span>';
+      // Step 1 badge
+      const depBadge = document.getElementById('badge-owner-deposit-status');
+      if (depBadge) {
+        if (ownerDep <= 0) {
+          depBadge.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 uppercase';
+          depBadge.textContent = '$0 Advance';
+        } else if (depStatus === 'sent') {
+          depBadge.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-green-100 text-green-900 uppercase';
+          depBadge.textContent = 'Sent';
         } else {
-          badgeHtml = '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">Deposit Sent</span>';
+          depBadge.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 uppercase';
+          depBadge.textContent = 'Pending';
         }
+      }
 
-        const ownerBreakdown = document.getElementById('summary-owner-breakdown');
-        if (ownerBreakdown) ownerBreakdown.textContent = 'Dep + Dock - Comm';
-        const yrsfBreakdown = document.getElementById('summary-yrsf-breakdown');
-        if (yrsfBreakdown) yrsfBreakdown.textContent = 'Dep Kept + Comm';
+      // Step 2 live equation strip
+      const calcOwnerDepEl = document.getElementById('calc-owner-deposit-display');
+      if (calcOwnerDepEl) calcOwnerDepEl.textContent = `$${ownerDep.toFixed(2)}`;
+      const calcDockEl = document.getElementById('calc-dock-balance-display');
+      if (calcDockEl) calcDockEl.textContent = `$${dockBal.toFixed(2)}`;
+      const calcHoldsEl = document.getElementById('calc-owner-holds-display');
+      if (calcHoldsEl) calcHoldsEl.textContent = `$${ownerHolds.toFixed(2)}`;
+      const calcWholesaleEl = document.getElementById('calc-wholesale-rate-display');
+      if (calcWholesaleEl) calcWholesaleEl.textContent = `$${wholesaleRate.toFixed(2)}`;
+
+      // Step 2 return callout banner
+      const bannerEl = document.getElementById('calc-return-banner');
+      const bannerTitle = document.getElementById('calc-return-title');
+      const bannerSub = document.getElementById('calc-return-subtitle');
+      const bannerAmt = document.getElementById('calc-return-amount');
+
+      if (bannerEl && bannerTitle && bannerSub && bannerAmt) {
+        if (!hasWholesale) {
+          bannerEl.className = 'p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2';
+          bannerTitle.className = 'text-xs font-extrabold text-slate-800 block';
+          bannerTitle.textContent = 'Remaining Commission Owner Must Send Back to Us';
+          bannerSub.className = 'text-[10.5px] text-slate-500 block mt-0.5';
+          bannerSub.textContent = 'Enter the owner wholesale rate above to calculate automatically.';
+          bannerAmt.className = 'font-mono tabular-nums font-black text-lg sm:text-xl text-slate-500 block';
+          bannerAmt.textContent = '$0.00';
+        } else if (commDueBack > 0) {
+          bannerEl.className = 'p-3.5 rounded-xl bg-emerald-50 border border-emerald-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2';
+          bannerTitle.className = 'text-xs font-extrabold text-emerald-950 block';
+          bannerTitle.textContent = 'Remaining Commission Owner Must Send Back to Us';
+          bannerSub.className = 'text-[10.5px] text-emerald-800 block mt-0.5';
+          bannerSub.textContent = `Owner has $${ownerHolds.toFixed(2)} ($${ownerDep.toFixed(2)} deposit sent + $${dockBal.toFixed(2)} dock balance) vs. $${wholesaleRate.toFixed(2)} wholesale rate.`;
+          bannerAmt.className = 'font-mono tabular-nums font-black text-lg sm:text-xl text-emerald-700 block';
+          bannerAmt.textContent = `$${commDueBack.toFixed(2)}`;
+        } else if (owedToOwner > 0) {
+          bannerEl.className = 'p-3.5 rounded-xl bg-amber-50 border border-amber-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2';
+          bannerTitle.className = 'text-xs font-extrabold text-amber-900 block';
+          bannerTitle.textContent = `No Commission Return — We Still Owe Owner $${owedToOwner.toFixed(2)}`;
+          bannerSub.className = 'text-[10.5px] text-amber-800 block mt-0.5';
+          bannerSub.textContent = `Owner only has $${ownerHolds.toFixed(2)} ($${ownerDep.toFixed(2)} sent + $${dockBal.toFixed(2)} dock) toward $${wholesaleRate.toFixed(2)} wholesale rate.`;
+          bannerAmt.className = 'font-mono tabular-nums font-black text-lg sm:text-xl text-amber-800 block';
+          bannerAmt.textContent = '$0.00';
+        } else {
+          bannerEl.className = 'p-3.5 rounded-xl bg-sky-50 border border-sky-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2';
+          bannerTitle.className = 'text-xs font-extrabold text-sky-900 block';
+          bannerTitle.textContent = 'No Remaining Commission Owed Back ($0.00)';
+          bannerSub.className = 'text-[10.5px] text-sky-800 block mt-0.5';
+          bannerSub.textContent = `Owner holds exact $${wholesaleRate.toFixed(2)} wholesale rate ($${ownerDep.toFixed(2)} sent + $${dockBal.toFixed(2)} dock). YRSF already holds full commission.`;
+          bannerAmt.className = 'font-mono tabular-nums font-black text-lg sm:text-xl text-sky-800 block';
+          bannerAmt.textContent = '$0.00';
+        }
+      }
+
+      // Our booking commission display box
+      const ourCommBox = document.getElementById('calc-our-commission-box');
+      const ourCommSub = document.getElementById('calc-our-commission-sub');
+      if (ourCommBox && ourCommSub) {
+        if (hasWholesale) {
+          ourCommBox.textContent = `$${ourComm.toFixed(2)} Commission`;
+          ourCommSub.textContent = `$${preTaxSale.toFixed(2)} sale − $${wholesaleRate.toFixed(2)} wholesale (+$${salesTax.toFixed(2)} tax = $${yrsfTotalShare.toFixed(2)})`;
+        } else {
+          ourCommBox.textContent = '$0.00';
+          ourCommSub.textContent = 'Pre-tax charter minus wholesale rate';
+        }
+      }
+
+      // Step 2 badge
+      const commBadge = document.getElementById('badge-commission-status');
+      if (commBadge) {
+        if (commStatus === 'paid_to_yrsf') {
+          commBadge.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-900 uppercase';
+          commBadge.textContent = 'Settled';
+        } else if (commStatus === 'invoiced') {
+          commBadge.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-900 uppercase';
+          commBadge.textContent = 'Requested';
+        } else if (commDueBack > 0) {
+          commBadge.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-900 uppercase';
+          commBadge.textContent = `Owes $${commDueBack.toFixed(2)}`;
+        } else {
+          commBadge.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 uppercase';
+          commBadge.textContent = 'Pending';
+        }
+      }
+
+      // Summary Balance Sheet
+      const isNowSettled = hasWholesale && (ownerDep <= 0 || depStatus === 'sent') && commStatus === 'paid_to_yrsf';
+      let badgeHtml = '';
+      if (isNowSettled) {
+        badgeHtml = '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-green-500/20 text-green-300 border border-green-500/30">✓ Completely Settled</span>';
+      } else if (!hasWholesale) {
+        badgeHtml = '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-500/20 text-amber-300 border border-amber-500/30">Set Wholesale Rate</span>';
+      } else if (ownerDep > 0 && depStatus !== 'sent') {
+        badgeHtml = '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-500/20 text-amber-300 border border-amber-500/30">Needs Deposit Sent</span>';
+      } else if (commDueBack > 0) {
+        badgeHtml = `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-blue-500/20 text-blue-300 border border-blue-500/30">Owner Sends Back $${commDueBack.toFixed(2)}</span>`;
+      } else if (owedToOwner > 0) {
+        badgeHtml = `<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-500/20 text-amber-300 border border-amber-500/30">Owe Owner $${owedToOwner.toFixed(2)}</span>`;
+      } else {
+        badgeHtml = '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-sky-500/20 text-sky-300 border border-sky-400/30">Ready to Settle</span>';
       }
 
       const summaryOwnerNet = document.getElementById('summary-owner-net');
-      if (summaryOwnerNet) summaryOwnerNet.textContent = `$${ownerNet.toFixed(2)}`;
+      if (summaryOwnerNet) summaryOwnerNet.textContent = `$${wholesaleRate.toFixed(2)}`;
       const summaryYrsfNet = document.getElementById('summary-yrsf-net');
-      if (summaryYrsfNet) summaryYrsfNet.textContent = `$${yrsfNet.toFixed(2)}`;
+      if (summaryYrsfNet) summaryYrsfNet.textContent = `$${ourComm.toFixed(2)}`;
+      const summaryYrsfBreakdown = document.getElementById('summary-yrsf-breakdown');
+      if (summaryYrsfBreakdown) summaryYrsfBreakdown.textContent = hasWholesale ? `+$${salesTax.toFixed(2)} tax ($${yrsfTotalShare.toFixed(2)} tot)` : 'Pre-tax Margin';
+
+      const summaryCommBack = document.getElementById('summary-comm-back');
+      const summaryCommBackLabel = document.getElementById('summary-comm-back-label');
+      const summaryCommBackSub = document.getElementById('summary-comm-back-sub');
+      if (owedToOwner > 0) {
+        if (summaryCommBackLabel) summaryCommBackLabel.textContent = 'We Owe Owner';
+        if (summaryCommBack) summaryCommBack.textContent = `$${owedToOwner.toFixed(2)}`;
+        if (summaryCommBackSub) summaryCommBackSub.textContent = 'Remaining Wholesale';
+      } else {
+        if (summaryCommBackLabel) summaryCommBackLabel.textContent = 'Owner Sends Back';
+        if (summaryCommBack) summaryCommBack.textContent = `$${commDueBack.toFixed(2)}`;
+        if (summaryCommBackSub) summaryCommBackSub.textContent = commDueBack > 0 ? 'Remaining Comm.' : 'No Return Needed';
+      }
+
       const summaryOverallBadge = document.getElementById('summary-overall-badge');
-      if (summaryOverallBadge) summaryOverallBadge.outerHTML = `<div id="summary-overall-badge">${badgeHtml}</div>`;
+      if (summaryOverallBadge) summaryOverallBadge.innerHTML = badgeHtml;
+
+      const markBtn = document.getElementById('btn-mark-completely-settled');
+      if (markBtn) {
+        if (isNowSettled) {
+          markBtn.innerHTML = '<span class="material-symbols-outlined text-[16px]">verified</span> Settled — Save Changes';
+        } else {
+          markBtn.innerHTML = '<span class="material-symbols-outlined text-[16px]">verified</span> Mark Completely Settled';
+        }
+      }
     }
     window.recalcSettlementAccounting = recalcSettlementAccounting;
 
@@ -6286,112 +6403,157 @@ EXTRACTION RULES:
       }
 
       const p = getOwnerPayoutForBooking(b);
-      const charterTotal = parseFloat(b.total_price || b.amount || 0);
-      const customerDeposit = parseFloat(b.deposit_amount || 0);
-      const balanceDue = Math.max(0, charterTotal - customerDeposit);
       const dateFormatted = b.booking_date ? new Date(b.booking_date + 'T00:00:00').toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }) : '';
 
       document.getElementById('settlement-booking-id').value = b.id;
       document.getElementById('settlement-boat-name').textContent = b.boat_name || 'Fleet Yacht';
       document.getElementById('settlement-owner-display').textContent = `Owner: ${p.ownerName}`;
-      document.getElementById('settlement-booking-summary').textContent = `${b.customer_name || 'Guest'} (${b.customer_phone || ''})`;
+      document.getElementById('settlement-booking-summary').textContent = `${b.customer_name || 'Guest'}${b.customer_phone ? ` (${b.customer_phone})` : ''}`;
       document.getElementById('settlement-charter-date').textContent = `${dateFormatted} @ ${b.start_time || 'TBD'}`;
-      document.getElementById('settlement-charter-total').textContent = `$${charterTotal.toLocaleString('en-US', { minimumFractionDigits: 2 })}`;
-      document.getElementById('settlement-deposit-collected-label').textContent = `Dep: $${customerDeposit.toLocaleString('en-US', { minimumFractionDigits: 2 })} collected`;
-      document.getElementById('settlement-balance-due-label').textContent = `$${balanceDue.toLocaleString('en-US', { minimumFractionDigits: 2 })}`;
-      
+      document.getElementById('settlement-charter-total').textContent = `$${p.charterTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+      const preTaxLabel = document.getElementById('settlement-pretax-tax-label');
+      if (preTaxLabel) preTaxLabel.textContent = `$${p.preTaxSale.toFixed(2)} + $${p.salesTax.toFixed(2)} tax`;
+
+      document.getElementById('settlement-deposit-collected-label').textContent = `Dep: $${p.customerDeposit.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} paid`;
+      document.getElementById('settlement-balance-due-label').textContent = `Dock: $${p.dockBalanceAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
       const summaryCharterTot = document.getElementById('summary-charter-total');
-      if (summaryCharterTot) summaryCharterTot.textContent = `$${charterTotal.toLocaleString('en-US', { minimumFractionDigits: 2 })}`;
+      if (summaryCharterTot) summaryCharterTot.textContent = `$${p.charterTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+      const summaryCharterSub = document.getElementById('summary-charter-sub');
+      if (summaryCharterSub) summaryCharterSub.textContent = `$${p.preTaxSale.toFixed(2)} + $${p.salesTax.toFixed(2)} tax`;
 
       const todayStr = new Date().toLocaleDateString('sv-SE');
 
-      // Populate Step 1
-      document.getElementById('settle-owner-deposit-amount').value = p.ownerDepositAmount.toFixed(2);
-      document.getElementById('settle-owner-deposit-status').value = p.ownerDepositStatus || 'pending';
+      // Populate Step 1: Wholesale Rate & Deposit Sent to Owner
+      const wholesaleEl = document.getElementById('settle-wholesale-rate');
+      if (wholesaleEl) {
+        wholesaleEl.value = p.wholesaleRate > 0 ? p.wholesaleRate.toFixed(2) : '';
+      }
+
+      const ownerDepEl = document.getElementById('settle-owner-deposit-amount');
+      if (ownerDepEl) {
+        ownerDepEl.value = (p.hasSavedSettlement || p.ownerDepositAmount > 0) ? p.ownerDepositAmount.toFixed(2) : '';
+      }
+
+      const depStatusEl = document.getElementById('settle-owner-deposit-status');
+      if (depStatusEl) {
+        depStatusEl.value = p.ownerDepositStatus || 'pending';
+        depStatusEl.dataset.autoSentEligible = (!p.hasSavedSettlement && p.ownerDepositAmount === 0) ? 'true' : 'false';
+        delete depStatusEl.dataset.userTouched;
+      }
+
       document.getElementById('settle-owner-deposit-date').value = p.ownerDepositDate || todayStr;
       document.getElementById('settle-owner-deposit-method').value = p.ownerDepositMethod || 'Zelle';
       document.getElementById('settle-owner-deposit-ref').value = p.ownerDepositRef || '';
 
-      // Populate Step 2
+      // Populate Step 2: Commission Return / Settlement Status
       document.getElementById('settle-dock-balance-amount').value = p.dockBalanceAmount.toFixed(2);
       document.getElementById('settle-commission-due-amount').value = p.commissionDueAmount.toFixed(2);
-      document.getElementById('settle-commission-status').value = p.commissionStatus || 'pending_dock';
+      document.getElementById('settle-commission-status').value = p.isSettled ? 'paid_to_yrsf' : (p.commissionStatus || 'pending_dock');
       document.getElementById('settle-commission-ref').value = p.commissionInvoiceRef || '';
       document.getElementById('settle-commission-date').value = p.commissionDate || todayStr;
       document.getElementById('settle-commission-method').value = p.commissionMethod || 'Zelle';
 
-      // Populate Wholesale
-      document.getElementById('settle-wholesale-amount').value = p.wholesaleAmount.toFixed(2);
-      document.getElementById('settle-wholesale-status').value = p.wholesaleStatus || 'pending';
-      document.getElementById('settle-wholesale-date').value = p.wholesaleDate || todayStr;
-      document.getElementById('settle-wholesale-method').value = p.wholesaleMethod || 'Wire Transfer';
-      document.getElementById('settle-wholesale-ref').value = p.wholesaleRef || '';
-
       // Notes
       document.getElementById('settlement-internal-notes').value = p.notes || '';
 
-      // Toggle mode
-      switchSettlementMode(p.mode);
-
       // Attach live listeners if not already bound
       const inputIds = [
-        'settle-owner-deposit-amount', 'settle-owner-deposit-status',
-        'settle-dock-balance-amount', 'settle-commission-due-amount', 'settle-commission-status',
-        'settle-wholesale-amount', 'settle-wholesale-status'
+        'settle-wholesale-rate',
+        'settle-owner-deposit-amount',
+        'settle-owner-deposit-status',
+        'settle-commission-status'
       ];
       inputIds.forEach(id => {
         const el = document.getElementById(id);
         if (el && !el._calcBound) {
-          el.addEventListener('input', recalcSettlementAccounting);
-          el.addEventListener('change', recalcSettlementAccounting);
+          if (id === 'settle-owner-deposit-status') {
+            el.addEventListener('change', () => {
+              el.dataset.userTouched = 'true';
+              recalcSettlementAccounting();
+            });
+          } else {
+            el.addEventListener('input', recalcSettlementAccounting);
+            el.addEventListener('change', recalcSettlementAccounting);
+          }
           el._calcBound = true;
         }
       });
 
+      recalcSettlementAccounting();
       document.getElementById('owner-settlement-modal')?.classList.remove('hidden');
+
+      if (wholesaleEl && !wholesaleEl.value) {
+        setTimeout(() => wholesaleEl.focus(), 50);
+      }
     }
 
     function closeOwnerSettlementModal() {
       document.getElementById('owner-settlement-modal')?.classList.add('hidden');
     }
 
-    async function submitOwnerSettlement(e) {
+    async function submitOwnerSettlement(e, forceCompletelySettled = false) {
       if (e) e.preventDefault();
       const bookingId = document.getElementById('settlement-booking-id').value;
       const b = (bookingsCache || []).find(x => x.id === bookingId);
       if (!b) return;
 
-      const mode = document.getElementById('settlement-mode').value || 'standard';
       const p = getOwnerPayoutForBooking(b);
+      const wholesaleRate = roundCent(document.getElementById('settle-wholesale-rate')?.value);
+      if (wholesaleRate <= 0) {
+        showToast('Please enter the owner wholesale rate for this booking.', 'error');
+        document.getElementById('settle-wholesale-rate')?.focus();
+        return;
+      }
 
-      const ownerDepositAmount = parseFloat(document.getElementById('settle-owner-deposit-amount').value) || 0;
-      const ownerDepositStatus = document.getElementById('settle-owner-deposit-status').value;
-      const ownerDepositDate = document.getElementById('settle-owner-deposit-date').value;
-      const ownerDepositMethod = document.getElementById('settle-owner-deposit-method').value;
-      const ownerDepositRef = document.getElementById('settle-owner-deposit-ref').value.trim();
+      const todayStr = new Date().toLocaleDateString('sv-SE');
+      const ownerDepositAmount = roundCent(document.getElementById('settle-owner-deposit-amount')?.value);
+      let ownerDepositStatus = document.getElementById('settle-owner-deposit-status')?.value || 'pending';
+      let ownerDepositDate = document.getElementById('settle-owner-deposit-date')?.value || '';
+      const ownerDepositMethod = document.getElementById('settle-owner-deposit-method')?.value || 'Zelle';
+      const ownerDepositRef = (document.getElementById('settle-owner-deposit-ref')?.value || '').trim();
 
-      const dockBalanceAmount = parseFloat(document.getElementById('settle-dock-balance-amount').value) || 0;
-      const commissionDueAmount = parseFloat(document.getElementById('settle-commission-due-amount').value) || 0;
-      const commissionStatus = document.getElementById('settle-commission-status').value;
-      const commissionInvoiceRef = document.getElementById('settle-commission-ref').value.trim();
-      const commissionDate = document.getElementById('settle-commission-date').value;
-      const commissionMethod = document.getElementById('settle-commission-method').value;
+      const charterTotal = roundCent(b.total_price || b.amount || 0);
+      const preTaxSale = roundCent(charterTotal / 1.07);
+      const rawDeposit = roundCent(b.deposit_amount || 0);
+      const refundedAmount = roundCent(b.refunded_amount || 0);
+      const customerDeposit = roundCent(Math.max(0, rawDeposit - refundedAmount));
+      const dockBalanceAmount = roundCent(Math.max(0, charterTotal - customerDeposit));
 
-      const wholesaleAmount = parseFloat(document.getElementById('settle-wholesale-amount').value) || 0;
-      const wholesaleStatus = document.getElementById('settle-wholesale-status').value;
-      const wholesaleDate = document.getElementById('settle-wholesale-date').value;
-      const wholesaleMethod = document.getElementById('settle-wholesale-method').value;
-      const wholesaleRef = document.getElementById('settle-wholesale-ref').value.trim();
+      const ourCommissionAmount = roundCent(Math.max(0, preTaxSale - wholesaleRate));
+      const ownerTotalHeld = roundCent(ownerDepositAmount + dockBalanceAmount);
+      const commissionDueAmount = roundCent(Math.max(0, ownerTotalHeld - wholesaleRate));
 
-      const notes = document.getElementById('settlement-internal-notes').value.trim();
+      let commissionStatus = document.getElementById('settle-commission-status')?.value || 'pending_dock';
+      const commissionInvoiceRef = (document.getElementById('settle-commission-ref')?.value || '').trim();
+      let commissionDate = document.getElementById('settle-commission-date')?.value || '';
+      const commissionMethod = document.getElementById('settle-commission-method')?.value || 'Zelle';
+      const notes = (document.getElementById('settlement-internal-notes')?.value || '').trim();
 
-      const isSettled = mode === 'paid_in_full' ? (wholesaleStatus === 'paid') : (ownerDepositStatus === 'sent' && commissionStatus === 'paid_to_yrsf');
+      if (forceCompletelySettled) {
+        if (ownerDepositAmount > 0) {
+          ownerDepositStatus = 'sent';
+          if (!ownerDepositDate) ownerDepositDate = todayStr;
+        }
+        commissionStatus = 'paid_to_yrsf';
+        if (!commissionDate) commissionDate = todayStr;
+      }
+
+      const isSettled = Boolean(
+        forceCompletelySettled ||
+        ((ownerDepositAmount <= 0 || ownerDepositStatus === 'sent') && commissionStatus === 'paid_to_yrsf')
+      );
 
       const settlementObj = {
         booking_id: bookingId,
-        mode,
+        mode: 'standard',
         status: isSettled ? 'paid' : 'pending',
+        is_settled: isSettled,
         owner_name: p.ownerName,
+        wholesale_rate: wholesaleRate,
+        wholesale_amount: wholesaleRate,
+        our_commission_amount: ourCommissionAmount,
         owner_deposit_amount: ownerDepositAmount,
         owner_deposit_status: ownerDepositStatus,
         owner_deposit_date: ownerDepositDate,
@@ -6403,30 +6565,21 @@ EXTRACTION RULES:
         commission_invoice_ref: commissionInvoiceRef,
         commission_date: commissionDate,
         commission_method: commissionMethod,
-        wholesale_amount: wholesaleAmount,
-        wholesale_status: wholesaleStatus,
-        wholesale_date: wholesaleDate,
-        wholesale_method: wholesaleMethod,
-        wholesale_ref: wholesaleRef,
         notes,
         boat_name: b.boat_name,
         customer_name: b.customer_name,
-        charter_total: parseFloat(b.total_price || b.amount || 0),
+        charter_total: charterTotal,
         updated_at: new Date().toISOString()
       };
 
       ownerSettlementsCache[bookingId] = settlementObj;
       await saveOwnerPayoutSettlements(ownerSettlementsCache);
 
-      // Update booking.special_requests with concise audit tag
-      let reqNotes = b.special_requests || '';
-      const lines = reqNotes.split('\n').filter(l => !l.trim().startsWith('[OwnerPayout:'));
+      // Persist concise audit tag in booking.special_requests for cross-device durability
+      const cleanReqNotes = stripSystemOwnerPayoutNotes(b.special_requests || '');
       const statusLabel = isSettled ? 'SETTLED' : (ownerDepositStatus === 'sent' ? 'DEP_SENT' : 'PENDING');
-      const tagContent = mode === 'paid_in_full'
-        ? `WHOLESALE | $${wholesaleAmount.toFixed(2)} | ${wholesaleStatus}`
-        : `STD | Dep $${ownerDepositAmount.toFixed(2)} (${ownerDepositStatus}) | Comm $${commissionDueAmount.toFixed(2)} (${commissionStatus})`;
-      lines.push(`[OwnerPayout: ${statusLabel} | ${tagContent}]`);
-      const updatedNotes = lines.join('\n').trim();
+      const auditTag = `[OwnerPayout: ${statusLabel} | W:$${wholesaleRate.toFixed(2)} | Dep:$${ownerDepositAmount.toFixed(2)}:${ownerDepositStatus} | Comm:$${commissionDueAmount.toFixed(2)}:${commissionStatus}]`;
+      const updatedNotes = cleanReqNotes ? `${cleanReqNotes}\n${auditTag}` : auditTag;
       b.special_requests = updatedNotes;
 
       try {
@@ -6436,12 +6589,23 @@ EXTRACTION RULES:
       }
 
       closeOwnerSettlementModal();
-      showToast(`✓ Settlement saved for ${b.boat_name || 'yacht'}!`, 'success');
+      showToast(
+        isSettled
+          ? `✓ ${b.boat_name || 'Reservation'} marked as Completely Settled!`
+          : `✓ Settlement saved for ${b.boat_name || 'yacht'}!`,
+        'success'
+      );
 
       renderOwnerPayoutsTable();
       if (typeof renderManifestTable === 'function') renderManifestTable();
+      if (typeof renderCalendar === 'function') renderCalendar();
       updateBookingModalOwnerPayout(bookingId);
     }
+
+    function markOwnerSettlementComplete() {
+      submitOwnerSettlement(null, true);
+    }
+    window.markOwnerSettlementComplete = markOwnerSettlementComplete;
 
     async function revertOwnerSettlementToUnpaid() {
       const bookingId = document.getElementById('settlement-booking-id').value;
@@ -6453,13 +6617,11 @@ EXTRACTION RULES:
         await saveOwnerPayoutSettlements(ownerSettlementsCache);
       }
 
-      let notes = b.special_requests || '';
-      const lines = notes.split('\n').filter(l => !l.trim().startsWith('[OwnerPayout:'));
-      const updatedNotes = lines.join('\n').trim();
+      const updatedNotes = stripSystemOwnerPayoutNotes(b.special_requests || '');
       b.special_requests = updatedNotes;
 
       try {
-        await supabase.from('bookings').update({ special_requests: updatedNotes }).eq('id', bookingId);
+        await supabase.from('bookings').update({ special_requests: updatedNotes || null }).eq('id', bookingId);
       } catch (err) {
         console.warn('Booking special_requests update error:', err);
       }
@@ -6469,6 +6631,7 @@ EXTRACTION RULES:
 
       renderOwnerPayoutsTable();
       if (typeof renderManifestTable === 'function') renderManifestTable();
+      if (typeof renderCalendar === 'function') renderCalendar();
       updateBookingModalOwnerPayout(bookingId);
     }
 
@@ -6602,18 +6765,24 @@ EXTRACTION RULES:
 
       const calcEl = document.getElementById('booking-owner-calc-display');
       if (calcEl) {
-        if (p.mode === 'paid_in_full') {
-          calcEl.innerHTML = `Wholesale: <span class="font-bold font-mono">$${p.wholesaleAmount.toFixed(2)}</span> &bull; Status: <span class="font-bold">${p.wholesaleStatus === 'paid' ? 'Paid in Full' : 'Pending'}</span>`;
+        if (!p.hasWholesaleRate) {
+          calcEl.innerHTML = `<span class="text-amber-800 font-semibold">Enter owner wholesale rate &amp; deposit sent to auto-detect commission.</span>`;
         } else {
-          calcEl.innerHTML = `Step 1 (Dep): <span class="font-bold font-mono text-blue-900">$${p.ownerDepositAmount.toFixed(2)}</span> (${p.ownerDepositStatus === 'sent' ? 'Sent' : 'Pending'}) &bull; Step 2 (Comm): <span class="font-bold font-mono text-emerald-800">$${p.commissionDueAmount.toFixed(2)}</span> (${p.commissionStatus === 'paid_to_yrsf' ? 'Paid' : 'Pending'})`;
+          calcEl.innerHTML = `Wholesale: <span class="font-bold font-mono text-indigo-900">$${p.wholesaleRate.toFixed(2)}</span> &bull; Our Comm: <span class="font-bold font-mono text-emerald-700">$${p.ourCommissionAmount.toFixed(2)}</span> &bull; Dep Sent: <span class="font-bold font-mono text-blue-900">$${p.ownerDepositAmount.toFixed(2)}</span> &bull; Send Back: <span class="font-bold font-mono text-emerald-800">$${p.commissionDueAmount.toFixed(2)}</span>`;
         }
       }
 
       const badgeEl = document.getElementById('booking-owner-status-badge');
       if (badgeEl) {
         if (p.isSettled) {
-          badgeEl.className = 'px-2.5 py-0.5 rounded-full text-[10.5px] font-bold bg-green-100 text-green-800 uppercase tracking-wide';
-          badgeEl.textContent = 'Fully Settled';
+          badgeEl.className = 'px-2.5 py-0.5 rounded-full text-[10.5px] font-bold bg-emerald-600 text-white uppercase tracking-wide';
+          badgeEl.textContent = '✓ Settled';
+        } else if (!p.hasWholesaleRate) {
+          badgeEl.className = 'px-2.5 py-0.5 rounded-full text-[10.5px] font-bold bg-amber-100 text-amber-900 uppercase tracking-wide';
+          badgeEl.textContent = 'Set Wholesale';
+        } else if (p.commissionDueAmount > 0 && (p.ownerDepositAmount <= 0 || p.ownerDepositStatus === 'sent')) {
+          badgeEl.className = 'px-2.5 py-0.5 rounded-full text-[10.5px] font-bold bg-indigo-100 text-indigo-900 uppercase tracking-wide';
+          badgeEl.textContent = `Owes $${p.commissionDueAmount.toFixed(2)}`;
         } else if (p.ownerDepositStatus === 'sent') {
           badgeEl.className = 'px-2.5 py-0.5 rounded-full text-[10.5px] font-bold bg-blue-100 text-blue-900 uppercase tracking-wide';
           badgeEl.textContent = 'Deposit Sent';
@@ -6640,6 +6809,7 @@ EXTRACTION RULES:
     window.updateBookingModalOwnerPayout = updateBookingModalOwnerPayout;
     window.loadAndRenderOwnerPayouts = loadAndRenderOwnerPayouts;
     window.getOwnerPayoutForBooking = getOwnerPayoutForBooking;
+    window.renderSettledBubbleHtml = renderSettledBubbleHtml;
 
   let isBookingsInit = false;
   window.initBookingsSection = function() {
@@ -8409,7 +8579,18 @@ EXTRACTION RULES:
 
         // Prepend to notes
         if (selectedAddons.length > 0) {
-          special_requests = selectedAddons.join('\\n') + (special_requests ? '\\n\\n' + special_requests : '');
+          special_requests = selectedAddons.join('\n') + (special_requests ? '\n\n' + special_requests : '');
+        }
+
+        // Preserve any existing [OwnerPayout: ...] audit tag when editing a booking
+        if (id) {
+          const existingBooking = (bookingsCache || []).find(x => x.id === id);
+          const existingPayoutLines = (existingBooking?.special_requests || '')
+            .split('\n')
+            .filter(l => l.trim().startsWith('[OwnerPayout:'));
+          if (existingPayoutLines.length > 0) {
+            special_requests = (special_requests ? special_requests + '\n' : '') + existingPayoutLines.join('\n');
+          }
         }
 
         // Nullify if empty
@@ -8769,6 +8950,9 @@ EXTRACTION RULES:
       if (b.status === 'completed') statusBadge = `<button onclick="event.stopPropagation(); window.quickChangeBookingStatus('${b.id}', '${b.status}')" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200/80 hover:opacity-80 transition-opacity cursor-pointer">Completed</button>`;
       if (b.status === 'inquiry') statusBadge = `<button onclick="event.stopPropagation(); window.quickChangeBookingStatus('${b.id}', '${b.status}')" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-50 text-sky-800 border border-sky-200/80 hover:opacity-80 transition-opacity cursor-pointer">Quote</button>`;
 
+      const ownerPayout = getOwnerPayoutForBooking(b);
+      const settledBubble = ownerPayout.isSettled ? renderSettledBubbleHtml(b.id) : '';
+
       return `
         <div class="flex items-center justify-between p-3 rounded-xl border border-slate-200/80 hover:border-secondary/50 hover:shadow-xs transition-all bg-white group cursor-pointer" onclick="document.querySelector('[data-section=bookings]').click(); setTimeout(() => window.editBooking('${b.id}'), 200)">
           <div class="flex items-center gap-3">
@@ -8789,7 +8973,10 @@ EXTRACTION RULES:
           </div>
           <div class="flex items-center gap-2">
             <div class="flex flex-col items-end gap-1">
-              ${statusBadge}
+              <div class="flex items-center gap-1.5 flex-wrap justify-end">
+                ${settledBubble}
+                ${statusBadge}
+              </div>
               <span class="text-xs font-extrabold text-slate-900 font-mono tabular-nums">$${parseFloat(b.total_price || 0).toLocaleString('en-US', {minimumFractionDigits: 2})}</span>
             </div>
             <button type="button" onclick="event.stopPropagation(); window.deleteBooking('${b.id}', '${escapeHtml(b.customer_name || '')}')" class="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors ml-1 shrink-0 cursor-pointer" title="Delete Charter">
@@ -8911,6 +9098,14 @@ EXTRACTION RULES:
       const netPaid = Math.max(0, dep - ref);
       const rem = Math.max(0, tot - netPaid);
       const ownerPayout = getOwnerPayoutForBooking(b);
+      const cleanNotes = stripSystemOwnerPayoutNotes(b.special_requests);
+      const ownerTableSummary = ownerPayout.isSettled
+        ? `Settled ($${ownerPayout.wholesaleRate.toFixed(2)}) ✓`
+        : (!ownerPayout.hasWholesaleRate
+            ? 'Set Wholesale'
+            : (ownerPayout.commissionDueAmount > 0
+                ? `Owes Us $${ownerPayout.commissionDueAmount.toFixed(2)}`
+                : `Wholesale $${ownerPayout.wholesaleRate.toFixed(2)}`));
 
       return `
         <tr class="hover:bg-slate-50/80 transition-colors ${isHighlight ? 'bg-amber-50/40' : (isToday ? 'bg-sky-50/30' : '')}">
@@ -8956,15 +9151,15 @@ EXTRACTION RULES:
                 <span>${rem > 0.01 ? `$${rem.toLocaleString('en-US', { minimumFractionDigits: 2 })}` : `✓ PAID`}</span>
               </div>
               ${b.payment_method ? `<div class="text-[9.5px] text-slate-500 font-sans italic truncate pt-0.5">💳 ${escapeHtml(b.payment_method)}</div>` : ''}
-              <div class="pt-0.5">${statusBadge.replace('px-2.5 py-1 text-xs', 'px-1.5 py-0.5 text-[10px]')}</div>
-              <div class="flex justify-between items-center border-t border-slate-200/80 pt-0.5 text-[9.5px] ${ownerPayout.isPaid ? 'text-indigo-900 bg-indigo-50 font-bold' : 'text-amber-900 bg-amber-50/80 font-semibold'} px-1.5 py-0.5 rounded cursor-pointer hover:opacity-80" onclick="event.stopPropagation(); window.openMarkOwnerPaidModal('${b.id}')" title="Click to view/settle owner payout">
+              <div class="pt-0.5 flex items-center gap-1 flex-wrap">${statusBadge.replace('px-2.5 py-1 text-xs', 'px-1.5 py-0.5 text-[10px]')}${ownerPayout.isSettled ? renderSettledBubbleHtml(b.id) : ''}</div>
+              <div class="flex justify-between items-center border-t border-slate-200/80 pt-0.5 text-[9.5px] ${ownerPayout.isSettled ? 'text-emerald-900 bg-emerald-50 font-bold' : 'text-amber-900 bg-amber-50/80 font-semibold'} px-1.5 py-0.5 rounded cursor-pointer hover:opacity-80" onclick="event.stopPropagation(); window.openMarkOwnerPaidModal('${b.id}')" title="Click to view/settle owner payout">
                 <span class="font-sans flex items-center gap-0.5"><span class="material-symbols-outlined text-[11px]">handshake</span> Owner:</span>
-                <span>${ownerPayout.isPaid ? `Paid ($${ownerPayout.amount.toFixed(2)}) ✓` : `Unpaid ($${ownerPayout.amount.toFixed(2)})`}</span>
+                <span>${ownerTableSummary}</span>
               </div>
             </div>
           </td>
           <td class="p-3 text-[11px] text-slate-500 max-w-[150px]">
-            <p class="line-clamp-2 italic leading-tight">${b.special_requests ? escapeHtml(b.special_requests) : '<span class="text-slate-400 not-italic">No special notes</span>'}</p>
+            <p class="line-clamp-2 italic leading-tight">${cleanNotes ? escapeHtml(cleanNotes) : '<span class="text-slate-400 not-italic">No special notes</span>'}</p>
           </td>
           <td class="p-3 text-right whitespace-nowrap">
             ${rem > 0.01 ? `
@@ -9014,19 +9209,30 @@ EXTRACTION RULES:
         const rem = Math.max(0, total - netPaid);
         const canRefund = dep > 0 && ref < dep;
         const ownerPayout = getOwnerPayoutForBooking(b);
+        const cleanCardNotes = stripSystemOwnerPayoutNotes(b.special_requests);
+        const ownerCardSummary = ownerPayout.isSettled
+          ? `Settled ($${ownerPayout.wholesaleRate.toFixed(2)}) ✓`
+          : (!ownerPayout.hasWholesaleRate
+              ? 'Set Wholesale Rate'
+              : (ownerPayout.commissionDueAmount > 0
+                  ? `Owner Sends Back $${ownerPayout.commissionDueAmount.toFixed(2)}`
+                  : `Wholesale $${ownerPayout.wholesaleRate.toFixed(2)}`));
 
         return `
           <div class="${isHighlight ? 'bg-amber-50/30' : 'bg-surface-container-lowest'} border ${isToday ? 'border-secondary ring-1 ring-secondary/30' : 'border-outline-variant'} rounded-2xl p-4 sm:p-5 shadow-xs hover:shadow-md transition-all flex flex-col justify-between relative overflow-hidden">
             ${isToday ? '<div class="absolute top-0 right-0 bg-[#0b1528] text-[#38bdf8] text-[9px] font-black px-2.5 py-0.5 rounded-bl-xl uppercase tracking-wider">DEPARTING TODAY</div>' : ''}
             <div>
-              <div class="flex items-center justify-between gap-2 mb-3">
+              <div class="flex items-center justify-between gap-2 mb-3 ${isToday ? 'mt-2' : ''}">
                 <div class="flex items-center gap-2 min-w-0">
                   <div class="w-8 h-8 rounded-lg bg-sky-50 text-sky-600 border border-sky-200/60 flex items-center justify-center shrink-0">
                     <span class="material-symbols-outlined text-[18px]">directions_boat</span>
                   </div>
                   <h3 class="font-headline font-bold text-sm text-slate-900 truncate max-w-[165px]">${escapeHtml(b.boat_name || 'Fleet Yacht')}</h3>
                 </div>
-                ${statusBadge}
+                <div class="flex items-center gap-1.5 flex-wrap justify-end shrink-0">
+                  ${ownerPayout.isSettled ? renderSettledBubbleHtml(b.id) : ''}
+                  ${statusBadge}
+                </div>
               </div>
 
               <div class="space-y-1.5 mb-3 bg-slate-50/80 p-3 rounded-xl border border-slate-200/70 text-xs">
@@ -9073,15 +9279,15 @@ EXTRACTION RULES:
                 </div>
                 ${b.payment_method ? `<div class="text-[9.5px] font-sans text-slate-500 italic pt-0.5 border-t border-slate-200/60">💳 ${escapeHtml(b.payment_method)}</div>` : ''}
                 <div class="flex justify-between items-center border-t border-slate-200/60 pt-1 text-[10.5px]">
-                  <span class="font-sans text-slate-600 flex items-center gap-0.5"><span class="material-symbols-outlined text-[12px] text-indigo-700">handshake</span> Owner Payout:</span>
-                  <span class="font-bold cursor-pointer hover:underline ${ownerPayout.isPaid ? 'text-indigo-900' : 'text-amber-800'}" onclick="event.stopPropagation(); window.openMarkOwnerPaidModal('${b.id}')">
-                    ${ownerPayout.isPaid ? `Paid ($${ownerPayout.amount.toFixed(2)}) ✓` : `Unpaid ($${ownerPayout.amount.toFixed(2)})`}
+                  <span class="font-sans text-slate-600 flex items-center gap-0.5"><span class="material-symbols-outlined text-[12px] text-indigo-700">handshake</span> Owner Settlement:</span>
+                  <span class="font-bold cursor-pointer hover:underline ${ownerPayout.isSettled ? 'text-emerald-700' : 'text-amber-800'}" onclick="event.stopPropagation(); window.openMarkOwnerPaidModal('${b.id}')">
+                    ${ownerCardSummary}
                   </span>
                 </div>
                 </div>
               </details>
 
-              ${b.special_requests ? `<p class="text-[11px] leading-tight text-slate-600 italic bg-slate-50 p-2 rounded-lg mb-2 border border-slate-200/60">"${escapeHtml(b.special_requests)}"</p>` : ''}
+              ${cleanCardNotes ? `<p class="text-[11px] leading-tight text-slate-600 italic bg-slate-50 p-2 rounded-lg mb-2 border border-slate-200/60">"${escapeHtml(cleanCardNotes)}"</p>` : ''}
             </div>
 
             <div class="flex items-center justify-end gap-1 pt-2.5 border-t border-slate-100 mt-1">
@@ -10442,13 +10648,15 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
             </div>
           `;
         } else {
+          const evPayout = getOwnerPayoutForBooking(ev);
           return `
             <div class="p-4 bg-surface-container-lowest border border-outline-variant rounded-2xl shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:border-secondary transition-all">
               <div class="space-y-1">
-                <div class="flex items-center gap-2">
+                <div class="flex items-center gap-2 flex-wrap">
                   <span class="px-2 py-0.5 rounded-md bg-secondary text-on-secondary font-label text-[10px] font-bold uppercase tracking-wider">⛵ Charter Booking</span>
                   <span class="font-bold text-xs text-on-surface">${escapeHtml(ev.boat_name)}</span>
                   <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${ev.status === 'confirmed' ? 'bg-green-100 text-green-800' : 'bg-surface-container text-on-surface-variant'}">${ev.status.toUpperCase()}</span>
+                  ${evPayout.isSettled ? renderSettledBubbleHtml(ev.id) : ''}
                 </div>
                 <h4 class="font-headline font-bold text-sm text-on-surface">${escapeHtml(ev.customer_name)} ${ev.customer_phone ? `(${escapeHtml(ev.customer_phone)})` : ''}</h4>
                 <p class="text-xs text-on-surface-variant flex items-center gap-1.5 font-semibold">
@@ -10710,6 +10918,18 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
           const customCapMatch = line.match(/^\[CustomCaptain: \$([0-9.]+)\]$/);
           const discountMatch = line.match(/^\[Discount: -\$([0-9.]+)\]$/);
 
+          if (line.trim().startsWith('[OwnerPayout:')) {
+            const pAudit = getOwnerPayoutForBooking(b);
+            logs.push({
+              icon: pAudit.isSettled ? 'verified' : 'handshake',
+              color: pAudit.isSettled ? 'text-emerald-600' : 'text-indigo-600',
+              title: pAudit.isSettled ? 'Owner Settlement Complete' : 'Owner Settlement Updated',
+              desc: pAudit.hasWholesaleRate
+                ? `Wholesale $${pAudit.wholesaleRate.toFixed(2)} • Dep Sent $${pAudit.ownerDepositAmount.toFixed(2)} • Owner Return $${pAudit.commissionDueAmount.toFixed(2)}`
+                : escapeHtml(line)
+            });
+            return;
+          }
           if (discountMatch) {
             logs.push({ icon: 'sell', color: 'text-red-600', title: 'Discount Applied', desc: `-$${parseFloat(discountMatch[1]).toFixed(2)} special rate adjustment` });
           } else if (customBoatMatch) {
@@ -10896,6 +11116,10 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
           const customMatch = line.match(/^\[Custom Addon: (.*?)(?: \(\$([0-9.]+)\))?\]$/);
           const discountMatch = line.match(/^\[Discount: -\$([0-9.]+)\]$/);
           
+          if (line.trim().startsWith('[OwnerPayout:')) {
+            // Keep internal settlement tag out of customer notes field (re-attached on save)
+            return;
+          }
           if (discountMatch) {
             if (discInputEl) discInputEl.value = discountMatch[1];
           } else if (match) {

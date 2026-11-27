@@ -716,5 +716,6 @@ a.bg-secondary:hover {
   .sm\:p-7 { padding: 1.75rem; }
   .sm\:text-3xl { font-size: 1.875rem; line-height: 2.25rem; }
   .sm\:text-headline-md { font-size: 1.75rem; line-height: 2.25rem; }
+  .sm\:text-right { text-align: right; }
 }
 
