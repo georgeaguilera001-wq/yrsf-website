@@ -92,7 +92,7 @@ module.exports = async (req, res) => {
               <td class="text-right">$${lineTotal.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</td>
             </tr>
           `;
-        } else if (line.trim()) {
+        } else if (line.trim() && !line.trim().startsWith('[OwnerPayout:') && !line.trim().startsWith('[AssignedRep:') && !line.trim().startsWith('[Booked By Staff:')) {
           otherNotes.push(line);
         }
       });

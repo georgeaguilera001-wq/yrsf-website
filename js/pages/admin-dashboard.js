@@ -169,6 +169,7 @@ window.openNewBookingModal = async function(prefill = {}) {
     const assignRepEl = document.getElementById('book-assigned-rep');
     if (assignRepEl && typeof supabase !== 'undefined') {
       const { data: staffData } = await supabase.from('staff_users').select('*').order('name');
+      if (staffData) window.staffUsersCache = staffData;
       assignRepEl.innerHTML = '<option value="">-- No Rep (Unassigned) --</option>' + 
         (staffData || []).map(s => `<option value="${s.id}">${s.name} ${s.pay_type==='commission' ? '(Comm.)' : ''}</option>`).join('');
       
@@ -380,6 +381,7 @@ return; // Redirect in progress
       const isAuthSuper = user.role === 'admin' || user.user_metadata?.role === 'admin' || user.app_metadata?.role === 'admin' || SUPER_ADMIN_EMAILS.includes(userEmailClean);
 
       const { data: staffUsers } = await supabase.from('staff_users').select('*');
+      if (staffUsers) window.staffUsersCache = staffUsers;
       const staffUser = (staffUsers || []).find(s => s.email && s.email.trim().toLowerCase() === userEmailClean);
       window.currentStaffUser = staffUser;
 
@@ -4077,7 +4079,7 @@ EXTRACTION RULES:
   }
 
   // ─── Staff & Timeclock Management ───────────────────
-  let staffUsersCache = [];
+  let staffUsersCache = window.staffUsersCache || [];
   let timecardsCache = [];
 
   function initStaffSection() {
@@ -5583,6 +5585,39 @@ EXTRACTION RULES:
         .join('\n')
         .trim();
     }
+
+    function stripVisibleBookingSystemTags(notesStr) {
+      if (!notesStr) return '';
+      return notesStr
+        .split('\n')
+        .filter(l => {
+          const t = l.trim();
+          return !t.startsWith('[OwnerPayout:') && !t.startsWith('[AssignedRep:') && !t.startsWith('[Booked By Staff:');
+        })
+        .join('\n')
+        .trim();
+    }
+
+    function getBookingRepName(b) {
+      const notesStr = b?.special_requests || '';
+      if (!notesStr) return '';
+      const repMatch = notesStr.match(/\[AssignedRep:([^\]|]+)(?:\|([^\]]*))?\]/i);
+      if (repMatch) {
+        const repId = (repMatch[1] || '').trim();
+        const savedName = (repMatch[2] || '').trim();
+        const pool = (staffUsersCache && staffUsersCache.length > 0) ? staffUsersCache : (window.staffUsersCache || []);
+        const found = pool.find(s => String(s.id) === repId);
+        if (found && found.name) return found.name.trim();
+        if (savedName) return savedName;
+        return '';
+      }
+      const staffMatch = notesStr.match(/\[Booked By Staff:\s*([^\]]+)\]/i);
+      if (staffMatch && staffMatch[1]) {
+        return staffMatch[1].trim();
+      }
+      return '';
+    }
+    window.getBookingRepName = getBookingRepName;
 
     function renderSettledBubbleHtml(bookingId, extraClasses = '') {
       return `<span onclick="event.stopPropagation(); window.openMarkOwnerPaidModal('${bookingId}')" title="Owner settlement complete — click to view details" class="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-bold inline-flex items-center gap-1 shadow-2xs cursor-pointer hover:bg-emerald-700 transition-colors shrink-0 ${extraClasses}"><span class="material-symbols-outlined text-[12px]">verified</span> Settled</span>`;
@@ -8577,19 +8612,50 @@ EXTRACTION RULES:
           selectedAddons.push(`[Discount: -$${discountVal.toFixed(2)}]`);
         }
 
+        // Strip any accidental system rep/payout tags from raw notes input
+        special_requests = stripVisibleBookingSystemTags(special_requests);
+
         // Prepend to notes
         if (selectedAddons.length > 0) {
           special_requests = selectedAddons.join('\n') + (special_requests ? '\n\n' + special_requests : '');
         }
 
-        // Preserve any existing [OwnerPayout: ...] audit tag when editing a booking
+        // Resolve assigned rep name from staff cache or dropdown option
+        const assignRepSelectEl = document.getElementById('book-assigned-rep');
+        let assignedRepName = '';
+        if (assignedRepId) {
+          const staffPool = (staffUsersCache && staffUsersCache.length > 0) ? staffUsersCache : (window.staffUsersCache || []);
+          const matchedStaff = staffPool.find(s => String(s.id) === String(assignedRepId));
+          if (matchedStaff && matchedStaff.name) {
+            assignedRepName = matchedStaff.name.trim();
+          } else if (assignRepSelectEl && assignRepSelectEl.selectedIndex >= 0) {
+            assignedRepName = (assignRepSelectEl.options[assignRepSelectEl.selectedIndex]?.text || '').replace(/\s*\(Comm\.\)\s*$/i, '').trim();
+          }
+        }
+        const repTagToSave = assignedRepId
+          ? `[AssignedRep:${assignedRepId}${assignedRepName ? '|' + assignedRepName : ''}]`
+          : '';
+
+        let wasRepAlreadyAssigned = false;
+
+        // Preserve existing [OwnerPayout: ...] (and existing staff tag when unassigned) when editing a booking
         if (id) {
           const existingBooking = (bookingsCache || []).find(x => x.id === id);
-          const existingPayoutLines = (existingBooking?.special_requests || '')
+          const prevReq = existingBooking?.special_requests || '';
+          if (assignedRepId && prevReq.includes(`[AssignedRep:${assignedRepId}`)) {
+            wasRepAlreadyAssigned = true;
+          }
+          const preservedLines = prevReq
             .split('\n')
-            .filter(l => l.trim().startsWith('[OwnerPayout:'));
-          if (existingPayoutLines.length > 0) {
-            special_requests = (special_requests ? special_requests + '\n' : '') + existingPayoutLines.join('\n');
+            .filter(l => {
+              const t = l.trim();
+              if (t.startsWith('[OwnerPayout:')) return true;
+              if (!assignedRepId && t.startsWith('[Booked By Staff:')) return true;
+              return false;
+            });
+          if (repTagToSave) preservedLines.push(repTagToSave);
+          if (preservedLines.length > 0) {
+            special_requests = (special_requests ? special_requests + '\n' : '') + preservedLines.join('\n');
           }
         }
 
@@ -8615,33 +8681,29 @@ EXTRACTION RULES:
             if (error) throw error;
             showToast('Charter booking updated successfully!');
 
-            if (assignedRepId) {
-               if (!(special_requests || '').includes('[AssignedRep:' + assignedRepId + ']')) {
-                 const { data: staffData } = await supabase.from('staff_users').select('*').eq('id', assignedRepId).single();
-                 if (staffData && staffData.pay_type === 'commission') {
-                   const commRate = parseFloat(staffData.commission_rate) || 0;
-                   const charterPrice = parseFloat(payload.total_price) || 0;
-                   if (commRate > 0 && charterPrice > 0) {
-                     const commAmount = (charterPrice * commRate) / 100;
-                     await supabase.from('staff_commissions').insert([{
-                       staff_id: assignedRepId,
-                       boat_id: payload.boat_id,
-                       boat_name: payload.boat_name,
-                       charter_date: payload.booking_date,
-                       charter_price: charterPrice,
-                       commission_rate: commRate,
-                       commission_amount: commAmount,
-                       client_notes: 'Assigned from booking edit for ' + payload.customer_name
-                     }]);
-                     payload.special_requests = (payload.special_requests ? payload.special_requests + '\n' : '') + '[AssignedRep:' + assignedRepId + ']';
-                     await supabase.from('bookings').update({ special_requests: payload.special_requests }).eq('id', id);
-                   }
-                 }
-               }
+            if (assignedRepId && !wasRepAlreadyAssigned) {
+              const { data: staffData } = await supabase.from('staff_users').select('*').eq('id', assignedRepId).single();
+              if (staffData && staffData.pay_type === 'commission') {
+                const commRate = parseFloat(staffData.commission_rate) || 0;
+                const charterPrice = parseFloat(payload.total_price) || 0;
+                if (commRate > 0 && charterPrice > 0) {
+                  const commAmount = (charterPrice * commRate) / 100;
+                  await supabase.from('staff_commissions').insert([{
+                    staff_id: assignedRepId,
+                    boat_id: payload.boat_id,
+                    boat_name: payload.boat_name,
+                    charter_date: payload.booking_date,
+                    charter_price: charterPrice,
+                    commission_rate: commRate,
+                    commission_amount: commAmount,
+                    client_notes: 'Assigned from booking edit for ' + payload.customer_name
+                  }]);
+                }
+              }
             }
           } else {
-            if (assignedRepId) {
-               payload.special_requests = (payload.special_requests ? payload.special_requests + '\n' : '') + '[AssignedRep:' + assignedRepId + ']';
+            if (repTagToSave) {
+               payload.special_requests = (payload.special_requests ? payload.special_requests + '\n' : '') + repTagToSave;
             } else if (window.currentStaffUser && window.currentStaffUser.name) {
                payload.special_requests = (payload.special_requests ? payload.special_requests + '\n' : '') + '[Booked By Staff: ' + window.currentStaffUser.name + ']';
             }
@@ -8813,6 +8875,15 @@ EXTRACTION RULES:
     // Note: tbody may be absent when called from the dashboard view — that's OK,
     // renderManifestTable() is a no-op when tbody is null.
     if (!fleetCache || fleetCache.length === 0) loadFleet();
+    if ((!staffUsersCache || staffUsersCache.length === 0) && (!window.staffUsersCache || window.staffUsersCache.length === 0)) {
+      supabase.from('staff_users').select('*').then(({ data: sList }) => {
+        if (sList && sList.length > 0) {
+          staffUsersCache = sList;
+          window.staffUsersCache = sList;
+          if (typeof renderManifestTable === 'function') renderManifestTable();
+        }
+      }).catch(() => {});
+    }
     if (!isOwnerDataLoaded) {
       isOwnerDataLoaded = true;
       loadBoatOwnerPartners();
@@ -9098,7 +9169,8 @@ EXTRACTION RULES:
       const netPaid = Math.max(0, dep - ref);
       const rem = Math.max(0, tot - netPaid);
       const ownerPayout = getOwnerPayoutForBooking(b);
-      const cleanNotes = stripSystemOwnerPayoutNotes(b.special_requests);
+      const cleanNotes = stripVisibleBookingSystemTags(b.special_requests);
+      const repName = getBookingRepName(b);
       const ownerTableSummary = ownerPayout.isSettled
         ? `Settled ($${ownerPayout.wholesaleRate.toFixed(2)}) ✓`
         : (!ownerPayout.hasWholesaleRate
@@ -9160,6 +9232,7 @@ EXTRACTION RULES:
           </td>
           <td class="p-3 text-[11px] text-slate-500 max-w-[150px]">
             <p class="line-clamp-2 italic leading-tight">${cleanNotes ? escapeHtml(cleanNotes) : '<span class="text-slate-400 not-italic">No special notes</span>'}</p>
+            ${repName ? `<p class="text-[10px] text-slate-400 not-italic mt-1 flex items-center gap-1"><span class="material-symbols-outlined text-[11px] text-secondary">person</span> Booking made by <span class="font-semibold text-slate-600">${escapeHtml(repName)}</span></p>` : ''}
           </td>
           <td class="p-3 text-right whitespace-nowrap">
             ${rem > 0.01 ? `
@@ -9209,7 +9282,8 @@ EXTRACTION RULES:
         const rem = Math.max(0, total - netPaid);
         const canRefund = dep > 0 && ref < dep;
         const ownerPayout = getOwnerPayoutForBooking(b);
-        const cleanCardNotes = stripSystemOwnerPayoutNotes(b.special_requests);
+        const cleanCardNotes = stripVisibleBookingSystemTags(b.special_requests);
+        const cardRepName = getBookingRepName(b);
         const ownerCardSummary = ownerPayout.isSettled
           ? `Settled ($${ownerPayout.wholesaleRate.toFixed(2)}) ✓`
           : (!ownerPayout.hasWholesaleRate
@@ -9288,6 +9362,12 @@ EXTRACTION RULES:
               </details>
 
               ${cleanCardNotes ? `<p class="text-[11px] leading-tight text-slate-600 italic bg-slate-50 p-2 rounded-lg mb-2 border border-slate-200/60">"${escapeHtml(cleanCardNotes)}"</p>` : ''}
+              ${cardRepName ? `
+                <div class="flex items-center gap-1.5 text-[10.5px] text-slate-500 font-medium px-1 mb-1">
+                  <span class="material-symbols-outlined text-[13px] text-secondary">person</span>
+                  <span>Booking made by <span class="font-semibold text-slate-700">${escapeHtml(cardRepName)}</span></span>
+                </div>
+              ` : ''}
             </div>
 
             <div class="flex items-center justify-end gap-1 pt-2.5 border-t border-slate-100 mt-1">
@@ -10930,6 +11010,18 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
             });
             return;
           }
+          if (line.trim().startsWith('[AssignedRep:') || line.trim().startsWith('[Booked By Staff:')) {
+            const auditRepName = getBookingRepName(b);
+            if (auditRepName) {
+              logs.push({
+                icon: 'person',
+                color: 'text-secondary',
+                title: 'Booking Rep',
+                desc: `Booking made by ${escapeHtml(auditRepName)}`
+              });
+            }
+            return;
+          }
           if (discountMatch) {
             logs.push({ icon: 'sell', color: 'text-red-600', title: 'Discount Applied', desc: `-$${parseFloat(discountMatch[1]).toFixed(2)} special rate adjustment` });
           } else if (customBoatMatch) {
@@ -11074,10 +11166,14 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
       const assignRepEl = document.getElementById('book-assigned-rep');
       if (assignRepEl) {
         const { data: staffData } = await supabase.from('staff_users').select('*').order('name');
+        if (staffData) {
+          staffUsersCache = staffData;
+          window.staffUsersCache = staffData;
+        }
         assignRepEl.innerHTML = '<option value="">-- No Rep (Unassigned) --</option>' + 
           (staffData || []).map(s => `<option value="${s.id}">${s.name} ${s.pay_type==='commission' ? '(Comm.)' : ''}</option>`).join('');
         
-        const repMatch = (b.special_requests || '').match(/\[AssignedRep:([^\]]+)\]/);
+        const repMatch = (b.special_requests || '').match(/\[AssignedRep:([^\]|]+)(?:\|[^\]]*)?\]/);
         if (repMatch) {
            assignRepEl.value = repMatch[1];
         } else {
@@ -11116,8 +11212,8 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
           const customMatch = line.match(/^\[Custom Addon: (.*?)(?: \(\$([0-9.]+)\))?\]$/);
           const discountMatch = line.match(/^\[Discount: -\$([0-9.]+)\]$/);
           
-          if (line.trim().startsWith('[OwnerPayout:')) {
-            // Keep internal settlement tag out of customer notes field (re-attached on save)
+          if (line.trim().startsWith('[OwnerPayout:') || line.trim().startsWith('[AssignedRep:') || line.trim().startsWith('[Booked By Staff:')) {
+            // Keep internal system tags out of customer notes field (re-attached on save)
             return;
           }
           if (discountMatch) {
@@ -11346,7 +11442,7 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
               <td class="text-right">$${lineTotal.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</td>
             </tr>
           `;
-        } else if (line.trim()) {
+        } else if (line.trim() && !line.trim().startsWith('[OwnerPayout:') && !line.trim().startsWith('[AssignedRep:') && !line.trim().startsWith('[Booked By Staff:')) {
           otherNotes.push(line);
         }
       });
@@ -11772,7 +11868,8 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
     const depositFormatted = paid > 0 ? '$' + paid.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2}) : '$0.00';
     const balanceFormatted = '$' + bal.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
     const totalFormatted = price > 0 ? '$' + price.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2}) : '$0.00';
-    const addOnActivities = b.special_requests || b.addons || 'None';
+    const cleanedActivities = stripVisibleBookingSystemTags(b.special_requests || '');
+    const addOnActivities = cleanedActivities || b.addons || 'None';
 
     const applyReplacements = (tpl, isCustomer = false) => {
       return tpl
