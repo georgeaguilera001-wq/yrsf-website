@@ -17,26 +17,35 @@ module.exports = async (req, res) => {
   try {
     const supabase = createClient(supabaseUrl, supabaseKey);
     
-    // Fetch boat data from Supabase
+    function escapeAttr(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/"/g, '&quot;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+    }
+
+    // Fetch boat data + primary image from Supabase using actual schema columns
     const { data: boat, error } = await supabase
       .from('boats')
-      .select('name, headline, images')
+      .select('name, short_description, seo_title, seo_description, seo_keywords, status, boat_images(url, is_primary, sort_order)')
       .eq('slug', slug)
-      .eq('is_active', true)
+      .eq('status', 'active')
       .single();
 
     if (error || !boat) {
       return serveRawHtml(res);
     }
 
-    // Prepare dynamic meta values
-    const title = `${boat.name || 'Luxury Yacht'} Charter in Miami | YRSF`;
-    const description = boat.headline || 'View details, pricing, and photos for this luxury yacht charter in Miami.';
-    
-    // Get the first image, or fallback to default
+    // Prepare dynamic SEO meta values
+    const title = escapeAttr(boat.seo_title || `${boat.name || 'Luxury Yacht'} Charter in Miami | YRSF`);
+    const description = escapeAttr(boat.seo_description || boat.short_description || 'View details, pricing, and photos for this luxury yacht charter in Miami.');
+
+    // Get primary image (or first sorted image), or fallback to default
     let imageUrl = 'https://lh3.googleusercontent.com/aida-public/AB6AXuBqIjoMHtZEKlMGDicvmd77AkvUpTVFck9K9RKzshd08dW25kM-A-ave9FLIGovaRQc7ou8NqlwpBk1XIF1PXB0pgioKBQjyHvVFjj47Ut6115UWWvcSAQ4fkws1TfIj1E0PRzDQqdRJaQwiw9HPu6YAoi2xFI_la8bF2_2Hj7mG4Zd9w78R_Ydn9IoTuK1WmwFlYIOvEJrnFzXwg_WRglYz_Y9OsVKK-fO6UFjlBb8EPvax5zy3AOmnVnOpzEOr07EezkOirgItJs';
-    if (boat.images && Array.isArray(boat.images) && boat.images.length > 0) {
-      imageUrl = boat.images[0];
+    if (Array.isArray(boat.boat_images) && boat.boat_images.length > 0) {
+      const primary = boat.boat_images.find(img => img.is_primary) || boat.boat_images.sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0))[0];
+      if (primary?.url) imageUrl = escapeAttr(primary.url);
     }
 
     // Read the raw HTML file

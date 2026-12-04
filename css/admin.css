@@ -726,5 +726,8 @@ a.bg-secondary:hover {
 .text-sky-400 { color: #38bdf8; }
 .border-sky-400\/50 { border-color: rgba(56, 189, 248, 0.5); }
 .max-w-\[155px\] { max-width: 155px; }
+.bg-purple-50\/70 { background-color: rgba(250, 245, 255, 0.7); }
+.border-purple-600 { border-color: #9333ea; }
+
 
 

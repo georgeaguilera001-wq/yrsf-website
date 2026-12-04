@@ -18,6 +18,7 @@ import { clearCache } from '../utils/cache.js';
 import { resolveBoatCoords, saveBoatCoords, getSavedCoords, geocodeAddress, normalizeAddress, loadSavedCoords, searchSouthFloridaAddresses } from '../services/geo.js';
 import { ensureLeaflet } from '../utils/leaflet-loader.js';
 import { initGroupBookingController, getBookingGroupInfo, renderGroupCharterBadgeHtml, parseGroupCharterTag } from '../components/group-booking.js';
+import { buildSmartBoatSeoCopy, generateAiBoatSeoCopy } from '../utils/seo-boat-generator.js';
 
 // Expose showToast globally
 window.showToast = showToast;
@@ -1551,13 +1552,83 @@ return; // Redirect in progress
                 </div>
               </div>
             </div>
-            <div>
-              <label class="block font-label text-label-md text-on-surface-variant mb-2">Short Description</label>
-              <textarea id="edit-boat-short-desc" rows="2" class="admin-field w-full px-4 py-3 border border-outline-variant rounded-lg">${escapeHtml(boat?.short_description || '')}</textarea>
-            </div>
-            <div>
-              <label class="block font-label text-label-md text-on-surface-variant mb-2">Full Description (HTML supported)</label>
-              <textarea id="edit-boat-description" rows="4" class="admin-field w-full px-4 py-3 border border-outline-variant rounded-lg">${escapeHtml(boat?.description || '')}</textarea>
+            <!-- AI & Smart SEO Description Auto-Generator -->
+            <div class="p-4 rounded-xl bg-purple-50/70 border border-purple-200 space-y-3">
+              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                  <span class="material-symbols-outlined text-purple-600 text-xl">auto_awesome</span>
+                  <div>
+                    <h4 class="font-headline text-sm font-extrabold text-purple-950 flex items-center gap-2">
+                      SEO Description Auto-Generator
+                      <span id="seo-desc-live-badge" class="px-2 py-0.5 rounded-full text-[10px] font-bold ${(!boat?.short_description && !boat?.description) ? 'bg-emerald-100 text-emerald-800 border border-emerald-200' : 'bg-white text-purple-700 border border-purple-200'}">
+                        ${(!boat?.short_description && !boat?.description) ? '⚡ Auto-Filling Live' : 'Ready to Regenerate'}
+                      </span>
+                    </h4>
+                    <p class="text-xs text-purple-800">Auto-writes SEO-optimized Short &amp; Full Descriptions as you fill out the yacht above—or click <b>AI Write</b> for custom Gemini copy.</p>
+                  </div>
+                </div>
+                <div class="flex items-center gap-2 shrink-0">
+                  <button type="button" id="smart-seo-refresh-btn" class="px-3 py-1.5 rounded-lg bg-white hover:bg-purple-100 border border-purple-200 text-purple-900 text-xs font-bold flex items-center gap-1 transition-colors cursor-pointer" title="Instantly generate from current yacht fields">
+                    <span class="material-symbols-outlined text-[15px]">bolt</span> Smart Fill
+                  </button>
+                  <button type="button" id="ai-seo-generate-btn" class="px-3.5 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer">
+                    <span class="material-symbols-outlined text-[15px]">magic_button</span> AI Write SEO Copy
+                  </button>
+                </div>
+              </div>
+
+              <div class="space-y-2">
+                <span class="block text-[11px] font-bold text-purple-900">Tap amenities to highlight in the SEO copy (optional):</span>
+                <div id="seo-highlight-chips" class="flex flex-wrap gap-1.5">
+                  <button type="button" data-seo-chip="Premium Bluetooth sound system" class="seo-chip-btn px-2.5 py-1 rounded-full text-[11px] font-bold bg-purple-600 text-white border border-purple-600 cursor-pointer transition-colors">🔊 Bluetooth Sound</button>
+                  <button type="button" data-seo-chip="Floating water mat, cooler & ice included" class="seo-chip-btn px-2.5 py-1 rounded-full text-[11px] font-bold bg-purple-600 text-white border border-purple-600 cursor-pointer transition-colors">🛟 Floating Mat &amp; Ice</button>
+                  <button type="button" data-seo-chip="Air-conditioned interior salon & private restroom" class="seo-chip-btn px-2.5 py-1 rounded-full text-[11px] font-bold bg-purple-600 text-white border border-purple-600 cursor-pointer transition-colors">❄️ AC Cabin &amp; Restroom</button>
+                  <button type="button" data-seo-chip="Spacious bow sun pads & shaded aft lounge" class="seo-chip-btn px-2.5 py-1 rounded-full text-[11px] font-bold bg-purple-600 text-white border border-purple-600 cursor-pointer transition-colors">☀️ Bow Sunpads</button>
+                  <button type="button" data-seo-chip="Elevated flybridge with panoramic 360° Miami views" class="seo-chip-btn px-2.5 py-1 rounded-full text-[11px] font-bold bg-white text-purple-900 border border-purple-200 cursor-pointer transition-colors">🛥️ Flybridge</button>
+                  <button type="button" data-seo-chip="Swim platform with freshwater shower & water ladder" class="seo-chip-btn px-2.5 py-1 rounded-full text-[11px] font-bold bg-white text-purple-900 border border-purple-200 cursor-pointer transition-colors">🌊 Swim Platform</button>
+                  <button type="button" data-seo-chip="Jet ski & water toy add-on friendly at the sandbar" class="seo-chip-btn px-2.5 py-1 rounded-full text-[11px] font-bold bg-white text-purple-900 border border-purple-200 cursor-pointer transition-colors">⚡ Jet Ski Friendly</button>
+                </div>
+                <input type="text" id="seo-extra-notes-input" placeholder="Optional extra details (e.g. Remodeled 2024, JL Audio speakers, underwater LED lights, jacuzzi)..." class="admin-field w-full px-3 py-2 bg-white border border-purple-200 rounded-lg text-xs text-slate-800"/>
+              </div>
+
+              <div>
+                <div class="flex items-center justify-between mb-1">
+                  <label class="block font-label text-xs font-bold text-slate-800">Short Description (Listing Cards &amp; Search Snippet)</label>
+                  <span id="short-desc-char-count" class="text-[10px] font-mono text-slate-500">0 chars</span>
+                </div>
+                <textarea id="edit-boat-short-desc" data-auto-generated="${boat?.short_description ? 'false' : 'true'}" rows="2" placeholder="Auto-generates as you enter Yacht Name, Length, Capacity & Location..." class="admin-field w-full px-3.5 py-2.5 bg-white border border-outline-variant rounded-lg text-sm">${escapeHtml(boat?.short_description || '')}</textarea>
+              </div>
+
+              <div>
+                <div class="flex items-center justify-between mb-1">
+                  <label class="block font-label text-xs font-bold text-slate-800">Full Description (SEO-Structured HTML)</label>
+                  <button type="button" id="toggle-desc-preview-btn" class="text-[11px] font-bold text-purple-700 hover:underline flex items-center gap-1 cursor-pointer">
+                    <span class="material-symbols-outlined text-[14px]">visibility</span> Preview Formatted
+                  </button>
+                </div>
+                <textarea id="edit-boat-description" data-auto-generated="${boat?.description ? 'false' : 'true'}" rows="6" placeholder="Auto-generates SEO-structured overview, highlights & Miami charter itineraries..." class="admin-field w-full px-3.5 py-2.5 bg-white border border-outline-variant rounded-lg text-xs font-mono leading-relaxed">${escapeHtml(boat?.description || '')}</textarea>
+                <div id="edit-boat-description-preview" class="hidden p-4 bg-white border border-outline-variant rounded-lg text-sm space-y-2 max-h-64 overflow-y-auto"></div>
+              </div>
+
+              <details class="bg-white/80 border border-purple-200/80 rounded-lg p-2.5 text-xs">
+                <summary class="font-bold text-purple-900 cursor-pointer flex items-center justify-between select-none">
+                  <span class="flex items-center gap-1.5"><span class="material-symbols-outlined text-[15px] text-purple-600">travel_explore</span> Google SEO Title, Meta Description &amp; Keywords (Auto-Generated)</span>
+                </summary>
+                <div class="pt-3 space-y-2.5">
+                  <div>
+                    <label class="block text-[11px] font-bold text-slate-700 mb-1">SEO Page Title</label>
+                    <input type="text" id="edit-boat-seo-title" data-auto-generated="${boat?.seo_title ? 'false' : 'true'}" value="${escapeHtml(boat?.seo_title || '')}" class="admin-field w-full px-3 py-1.5 bg-white border border-outline-variant rounded-lg text-xs"/>
+                  </div>
+                  <div>
+                    <label class="block text-[11px] font-bold text-slate-700 mb-1">SEO Meta Description</label>
+                    <textarea id="edit-boat-seo-desc" data-auto-generated="${boat?.seo_description ? 'false' : 'true'}" rows="2" class="admin-field w-full px-3 py-1.5 bg-white border border-outline-variant rounded-lg text-xs">${escapeHtml(boat?.seo_description || '')}</textarea>
+                  </div>
+                  <div>
+                    <label class="block text-[11px] font-bold text-slate-700 mb-1">SEO Target Keywords</label>
+                    <input type="text" id="edit-boat-seo-keywords" data-auto-generated="${boat?.seo_keywords ? 'false' : 'true'}" value="${escapeHtml(boat?.seo_keywords || '')}" class="admin-field w-full px-3 py-1.5 bg-white border border-outline-variant rounded-lg text-xs"/>
+                  </div>
+                </div>
+              </details>
             </div>
             <div class="grid grid-cols-1 md:grid-cols-3 gap-md">
               <div>
@@ -2457,6 +2528,185 @@ EXTRACTION RULES:
       });
     }
 
+    // ── Live Smart & Gemini AI SEO Description Auto-Generator ───────────────
+    const shortDescEl = document.getElementById('edit-boat-short-desc');
+    const fullDescEl = document.getElementById('edit-boat-description');
+    const fullDescPreviewEl = document.getElementById('edit-boat-description-preview');
+    const togglePreviewBtn = document.getElementById('toggle-desc-preview-btn');
+    const shortCharCountEl = document.getElementById('short-desc-char-count');
+    const seoTitleEl = document.getElementById('edit-boat-seo-title');
+    const seoDescEl = document.getElementById('edit-boat-seo-desc');
+    const seoKeywordsEl = document.getElementById('edit-boat-seo-keywords');
+    const seoLiveBadgeEl = document.getElementById('seo-desc-live-badge');
+    const smartRefreshBtn = document.getElementById('smart-seo-refresh-btn');
+    const aiSeoGenBtn = document.getElementById('ai-seo-generate-btn');
+    const extraSeoNotesEl = document.getElementById('seo-extra-notes-input');
+
+    function updateShortCharCount() {
+      if (shortCharCountEl && shortDescEl) {
+        shortCharCountEl.textContent = `${shortDescEl.value.length} chars`;
+      }
+      if (fullDescPreviewEl && fullDescEl && !fullDescPreviewEl.classList.contains('hidden')) {
+        fullDescPreviewEl.innerHTML = fullDescEl.value || '<p class="text-slate-400 italic">No description yet.</p>';
+      }
+    }
+
+    function collectBoatSeoInputs() {
+      const selectedChips = Array.from(document.querySelectorAll('#seo-highlight-chips .seo-chip-btn'))
+        .filter(btn => btn.classList.contains('bg-purple-600'))
+        .map(btn => btn.getAttribute('data-seo-chip'))
+        .filter(Boolean);
+
+      const minDur = (window.__pricingTiers && window.__pricingTiers.length > 0)
+        ? Math.min(...window.__pricingTiers.map(t => parseInt(t.duration_hours, 10) || 4))
+        : 4;
+
+      return {
+        name: document.getElementById('edit-boat-name')?.value.trim() || '',
+        lengthFt: document.getElementById('edit-boat-length')?.value.trim() || '',
+        capacity: document.getElementById('edit-boat-capacity')?.value.trim() || '',
+        location: document.getElementById('edit-boat-location')?.value.trim() || '',
+        manufacturer: boat?.manufacturer || '',
+        highlights: selectedChips,
+        customNotes: extraSeoNotesEl?.value.trim() || '',
+        minDurationHours: minDur
+      };
+    }
+
+    function applyGeneratedSeoCopy(copy, { forceOverwrite = false } = {}) {
+      if (!copy) return;
+      if (shortDescEl && (forceOverwrite || shortDescEl.dataset.autoGenerated === 'true' || !shortDescEl.value.trim())) {
+        shortDescEl.value = copy.shortDescription;
+        shortDescEl.dataset.autoGenerated = 'true';
+      }
+      if (fullDescEl && (forceOverwrite || fullDescEl.dataset.autoGenerated === 'true' || !fullDescEl.value.trim())) {
+        fullDescEl.value = copy.fullDescription;
+        fullDescEl.dataset.autoGenerated = 'true';
+      }
+      if (seoTitleEl && (forceOverwrite || seoTitleEl.dataset.autoGenerated === 'true' || !seoTitleEl.value.trim())) {
+        seoTitleEl.value = copy.seoTitle;
+        seoTitleEl.dataset.autoGenerated = 'true';
+      }
+      if (seoDescEl && (forceOverwrite || seoDescEl.dataset.autoGenerated === 'true' || !seoDescEl.value.trim())) {
+        seoDescEl.value = copy.seoDescription;
+        seoDescEl.dataset.autoGenerated = 'true';
+      }
+      if (seoKeywordsEl && (forceOverwrite || seoKeywordsEl.dataset.autoGenerated === 'true' || !seoKeywordsEl.value.trim())) {
+        seoKeywordsEl.value = copy.seoKeywords;
+        seoKeywordsEl.dataset.autoGenerated = 'true';
+      }
+      if (seoLiveBadgeEl) {
+        seoLiveBadgeEl.textContent = copy.source === 'gemini' ? '✨ AI SEO Applied' : '⚡ Auto-Filled SEO';
+        seoLiveBadgeEl.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200';
+      }
+      updateShortCharCount();
+    }
+
+    function maybeAutoGenerateSmartSeo() {
+      const ctx = collectBoatSeoInputs();
+      if (!ctx.name && !ctx.lengthFt && !ctx.location) return;
+      const copy = buildSmartBoatSeoCopy(ctx);
+      applyGeneratedSeoCopy(copy, { forceOverwrite: false });
+    }
+
+    // Mark fields as manually edited if user types directly into them
+    [shortDescEl, fullDescEl, seoTitleEl, seoDescEl, seoKeywordsEl].forEach(el => {
+      el?.addEventListener('input', () => {
+        el.dataset.autoGenerated = 'false';
+        if (seoLiveBadgeEl) {
+          seoLiveBadgeEl.textContent = 'Custom Edited';
+          seoLiveBadgeEl.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-white text-purple-700 border border-purple-200';
+        }
+        updateShortCharCount();
+      });
+    });
+
+    // Live auto-generation when typing Yacht Name, Length, Capacity, Location, or Extra Notes
+    ['edit-boat-name', 'edit-boat-length', 'edit-boat-capacity', 'edit-boat-location', 'seo-extra-notes-input'].forEach(id => {
+      const el = document.getElementById(id);
+      el?.addEventListener('input', maybeAutoGenerateSmartSeo);
+      el?.addEventListener('change', maybeAutoGenerateSmartSeo);
+    });
+
+    // Amenity chip toggles
+    document.querySelectorAll('#seo-highlight-chips .seo-chip-btn').forEach(chip => {
+      chip.addEventListener('click', () => {
+        const active = chip.classList.contains('bg-purple-600');
+        if (active) {
+          chip.className = 'seo-chip-btn px-2.5 py-1 rounded-full text-[11px] font-bold bg-white text-purple-900 border border-purple-200 cursor-pointer transition-colors';
+        } else {
+          chip.className = 'seo-chip-btn px-2.5 py-1 rounded-full text-[11px] font-bold bg-purple-600 text-white border border-purple-600 cursor-pointer transition-colors';
+        }
+        maybeAutoGenerateSmartSeo();
+      });
+    });
+
+    // Formatted HTML preview toggle
+    togglePreviewBtn?.addEventListener('click', () => {
+      if (!fullDescEl || !fullDescPreviewEl) return;
+      const showingPreview = !fullDescPreviewEl.classList.contains('hidden');
+      if (showingPreview) {
+        fullDescPreviewEl.classList.add('hidden');
+        fullDescEl.classList.remove('hidden');
+        togglePreviewBtn.innerHTML = '<span class="material-symbols-outlined text-[14px]">visibility</span> Preview Formatted';
+      } else {
+        fullDescPreviewEl.innerHTML = fullDescEl.value || '<p class="text-slate-400 italic">No description yet.</p>';
+        fullDescPreviewEl.classList.remove('hidden');
+        fullDescEl.classList.add('hidden');
+        togglePreviewBtn.innerHTML = '<span class="material-symbols-outlined text-[14px]">code</span> Edit HTML';
+      }
+    });
+
+    // 1-Click Smart Refresh (overwrites with fresh Smart SEO copy)
+    smartRefreshBtn?.addEventListener('click', () => {
+      const ctx = collectBoatSeoInputs();
+      if (!ctx.name) {
+        showToast('Enter the Yacht Name above first so we can tailor the SEO copy.', 'info');
+        document.getElementById('edit-boat-name')?.focus();
+        return;
+      }
+      applyGeneratedSeoCopy(buildSmartBoatSeoCopy(ctx), { forceOverwrite: true });
+      showToast('⚡ SEO Short & Full Descriptions generated!', 'success');
+    });
+
+    // 1-Click Gemini AI SEO Copywriter (with instant Smart fallback)
+    aiSeoGenBtn?.addEventListener('click', async () => {
+      const ctx = collectBoatSeoInputs();
+      if (!ctx.name) {
+        showToast('Enter the Yacht Name above first so AI can tailor the SEO descriptions.', 'info');
+        document.getElementById('edit-boat-name')?.focus();
+        return;
+      }
+      const origHtml = aiSeoGenBtn.innerHTML;
+      aiSeoGenBtn.disabled = true;
+      aiSeoGenBtn.innerHTML = '<span class="material-symbols-outlined text-[15px] animate-spin">sync</span> Writing SEO Copy...';
+      try {
+        const result = await generateAiBoatSeoCopy(supabase, ctx);
+        applyGeneratedSeoCopy(result, { forceOverwrite: true });
+        // Keep manual lock on AI-crafted copy so typing elsewhere doesn't overwrite Gemini's prose unless requested
+        if (result.source === 'gemini') {
+          if (shortDescEl) shortDescEl.dataset.autoGenerated = 'false';
+          if (fullDescEl) fullDescEl.dataset.autoGenerated = 'false';
+          if (seoLiveBadgeEl) seoLiveBadgeEl.textContent = '✨ Gemini AI SEO Active';
+          showToast('✨ AI-crafted SEO descriptions & Google meta tags ready!', 'success');
+        } else {
+          showToast('⚡ Smart SEO descriptions & Google meta tags generated!', 'success');
+        }
+      } catch (err) {
+        console.error('AI SEO generation error:', err);
+        applyGeneratedSeoCopy(buildSmartBoatSeoCopy(ctx), { forceOverwrite: true });
+        showToast('⚡ Smart SEO descriptions generated!', 'success');
+      } finally {
+        aiSeoGenBtn.disabled = false;
+        aiSeoGenBtn.innerHTML = origHtml;
+      }
+    });
+
+    updateShortCharCount();
+    if (!boat?.short_description && !boat?.description && boat?.name) {
+      maybeAutoGenerateSmartSeo();
+    }
+
     // Address Verification & Interactive Preview Map
     const locInput = document.getElementById('edit-boat-location');
     const locDropdown = document.getElementById('loc-suggestions-dropdown');
@@ -2624,6 +2874,7 @@ EXTRACTION RULES:
                 }
                 locInput.value = cleanAddress;
                 locDropdown.classList.add('hidden');
+                locInput.dispatchEvent(new Event('change'));
                 
                 const lat = parseFloat(item.lat);
                 const lon = parseFloat(item.lon);
@@ -3092,6 +3343,21 @@ EXTRACTION RULES:
         saveBtn.innerHTML = `<span class="material-symbols-outlined text-[18px] animate-spin">sync</span> Saving...`;
       }
 
+      // Auto-generate any missing SEO descriptions or meta tags right before saving so no yacht goes live blank
+      const autoFallbackSeo = buildSmartBoatSeoCopy({
+        name: nameInput.value.trim(),
+        lengthFt: document.getElementById('edit-boat-length')?.value.trim() || '',
+        capacity: document.getElementById('edit-boat-capacity')?.value.trim() || '',
+        location: document.getElementById('edit-boat-location')?.value.trim() || '',
+        manufacturer: boat?.manufacturer || ''
+      });
+
+      const finalShortDesc = document.getElementById('edit-boat-short-desc')?.value.trim() || autoFallbackSeo.shortDescription;
+      const finalFullDesc = document.getElementById('edit-boat-description')?.value.trim() || autoFallbackSeo.fullDescription;
+      const finalSeoTitle = document.getElementById('edit-boat-seo-title')?.value.trim() || autoFallbackSeo.seoTitle;
+      const finalSeoDesc = document.getElementById('edit-boat-seo-desc')?.value.trim() || autoFallbackSeo.seoDescription;
+      const finalSeoKeywords = document.getElementById('edit-boat-seo-keywords')?.value.trim() || autoFallbackSeo.seoKeywords;
+
       const boatData = {
         name: nameInput.value.trim(),
         slug: document.getElementById('edit-boat-slug').value.trim() || slugify(nameInput.value),
@@ -3104,8 +3370,11 @@ EXTRACTION RULES:
         cabins: document.getElementById('edit-boat-cabins') ? (parseInt(document.getElementById('edit-boat-cabins').value) || null) : (boat?.cabins || null),
         manufacturer: document.getElementById('edit-boat-manufacturer') ? (document.getElementById('edit-boat-manufacturer').value.trim() || null) : (boat?.manufacturer || null),
         location: document.getElementById('edit-boat-location').value.trim() || null,
-        short_description: document.getElementById('edit-boat-short-desc').value.trim() || null,
-        description: document.getElementById('edit-boat-description').value.trim() || null,
+        short_description: finalShortDesc,
+        description: finalFullDesc,
+        seo_title: finalSeoTitle,
+        seo_description: finalSeoDesc,
+        seo_keywords: finalSeoKeywords,
         vessel_id: document.getElementById('edit-boat-vessel-id').value.trim() || null,
         status: document.getElementById('edit-boat-status').value,
         is_featured: document.getElementById('edit-boat-featured').checked,
