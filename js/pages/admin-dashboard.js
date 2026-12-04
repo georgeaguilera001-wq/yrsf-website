@@ -15,6 +15,7 @@ import { escapeHtml, formatPrice, slugify } from '../utils/dom.js';
 import { initSocialHub } from '../components/social-hub.js';
 import { calculateCharterPricing } from '../utils/pricing.js';
 import { clearCache } from '../utils/cache.js';
+import { resolveBoatCoords, saveBoatCoords, getSavedCoords, geocodeAddress, normalizeAddress, loadSavedCoords, searchSouthFloridaAddresses } from '../services/geo.js';
 
 // Expose showToast globally
 window.showToast = showToast;
@@ -470,7 +471,7 @@ return; // Redirect in progress
           document.querySelectorAll('#add-booking-btn, #day-events-add-booking-btn').forEach(b => b?.classList.add('hidden'));
         }
         if (!window.hasPermission('fleet', 'create_edit')) {
-          document.querySelectorAll('#add-boat-btn').forEach(b => b?.classList.add('hidden'));
+          document.querySelectorAll('#add-boat-btn, #fix-map-pins-btn').forEach(b => b?.classList.add('hidden'));
         }
         if (!window.hasPermission('addons', 'create_edit')) {
           document.querySelectorAll('#add-addon-btn').forEach(b => b?.classList.add('hidden'));
@@ -708,6 +709,8 @@ return; // Redirect in progress
 
       addBoatBtn?.classList.remove('hidden');
       addAddonBtn?.classList.add('hidden');
+      const canEditFleet = typeof window.hasPermission !== 'function' || window.hasPermission('fleet', 'create_edit');
+      document.getElementById('fix-map-pins-btn')?.classList.toggle('hidden', !canEditFleet);
     } else {
       addonsTab.classList.remove('hidden');
       yachtsTab.classList.add('hidden');
@@ -720,6 +723,7 @@ return; // Redirect in progress
 
       addAddonBtn?.classList.remove('hidden');
       addBoatBtn?.classList.add('hidden');
+      document.getElementById('fix-map-pins-btn')?.classList.add('hidden');
     }
   };
 
@@ -1394,6 +1398,82 @@ return; // Redirect in progress
 
   // Add Boat button
   document.getElementById('add-boat-btn')?.addEventListener('click', () => openBoatEditor(null));
+
+  // "Fix Map Pins": find and save exact coordinates for every boat address that doesn't
+  // have a saved pin yet, so the public website map places each boat icon correctly.
+  document.getElementById('fix-map-pins-btn')?.addEventListener('click', () => syncAllBoatMapPins());
+
+  async function syncAllBoatMapPins() {
+    const btn = document.getElementById('fix-map-pins-btn');
+    if (!btn || btn.disabled) return;
+    const originalHtml = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = '<span class="material-symbols-outlined text-[18px] animate-spin">sync</span> Checking...';
+
+    try {
+      const allBoats = await getAllBoats();
+      const addresses = new Map();
+      (allBoats || []).forEach(b => {
+        const address = (b.location || '').trim();
+        const key = normalizeAddress(address);
+        if (!key) return;
+        if (!addresses.has(key)) addresses.set(key, { address, names: [] });
+        addresses.get(key).names.push(b.name);
+      });
+
+      await loadSavedCoords({ refresh: true });
+      const todo = [];
+      for (const entry of addresses.values()) {
+        if (!(await getSavedCoords(entry.address))) todo.push(entry);
+      }
+
+      if (todo.length === 0) {
+        showToast(`All ${addresses.size} boat addresses already have exact map pins.`, 'success', 5000);
+        return;
+      }
+
+      const notFound = [];
+      let saved = 0;
+      for (let i = 0; i < todo.length; i++) {
+        btn.innerHTML = `<span class="material-symbols-outlined text-[18px] animate-spin">sync</span> Locating ${i + 1}/${todo.length}...`;
+        const entry = todo[i];
+        const found = await geocodeAddress(entry.address);
+        if (found) {
+          await saveBoatCoords(entry.address, found.lat, found.lng, 'auto');
+          saved++;
+        } else {
+          notFound.push(entry);
+        }
+      }
+
+      const notFoundHtml = notFound.length === 0 ? '' : `
+        <div class="mt-4">
+          <p class="text-sm font-bold text-amber-800 mb-2">⚠ ${notFound.length} address${notFound.length > 1 ? 'es' : ''} could not be found — these boats have no pin on the website:</p>
+          <ul class="text-xs space-y-1.5 max-h-56 overflow-y-auto">
+            ${notFound.map(e => `<li class="p-2 rounded-lg bg-amber-50 border border-amber-200"><b>${escapeHtml(e.address)}</b><br><span class="text-slate-500">${escapeHtml(e.names.join(', '))}</span></li>`).join('')}
+          </ul>
+          <p class="text-xs text-slate-500 mt-2">Fix: open the boat, re-type the address, pick a suggestion, and drag the pin onto the dock.</p>
+        </div>`;
+
+      openModal(`
+        <div>
+          <h3 class="font-headline text-lg font-bold text-slate-900 mb-1">Map pins updated</h3>
+          <p class="text-sm text-slate-600">✓ Saved exact pins for <b>${saved}</b> address${saved === 1 ? '' : 'es'}. The website map now uses these for every visitor.</p>
+          <p class="text-xs text-slate-500 mt-2">Tip: pins found automatically can land on the street instead of the exact slip. Open a boat to drag its pin onto the dock if needed.</p>
+          ${notFoundHtml}
+          <div class="flex justify-end mt-5">
+            <button type="button" id="map-pins-done-btn" class="px-4 py-2 rounded-xl bg-secondary text-on-secondary text-xs font-bold">Done</button>
+          </div>
+        </div>`, { maxWidth: '520px', closeOnOverlay: true });
+      document.getElementById('map-pins-done-btn')?.addEventListener('click', closeModal);
+    } catch (err) {
+      console.error('syncAllBoatMapPins error:', err);
+      showToast(`Could not update map pins: ${err.message || err}`, 'error', 8000);
+    } finally {
+      btn.disabled = false;
+      btn.innerHTML = originalHtml;
+    }
+  }
 
   async function openBoatEditor(boatId) {
     let boat = null;
@@ -2378,42 +2458,55 @@ EXTRACTION RULES:
     let previewMap = null;
     let previewMarker = null;
     let debounceTimer = null;
+    // Exact dock coordinates chosen in this editor (from an address suggestion or by
+    // dragging the pin). Saved to the shared site_settings store when the boat is saved,
+    // so the public map shows the pin in exactly this spot for every visitor.
+    let pendingLocationCoords = null;
+
+    function setLocationStatus(html, cls) {
+      if (!locStatus) return;
+      locStatus.innerHTML = html;
+      locStatus.className = `text-xs mt-1 ${cls}`;
+    }
 
     function showPreviewMap(lat, lon, titleText) {
-      if (!mapWrapper || typeof L === 'undefined') return;
+      if (!mapWrapper || typeof L === 'undefined' || !Number.isFinite(lat) || !Number.isFinite(lon)) return;
       mapWrapper.classList.remove('hidden');
       if (!previewMap) {
-        previewMap = L.map('admin-preview-map').setView([lat, lon], 15);
+        previewMap = L.map('admin-preview-map').setView([lat, lon], 16);
         L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
-          attribution: 'Tiles &copy; Esri &mdash; Esri, DeLorme, NAVTEQ'
+          attribution: 'Tiles &copy; Esri &mdash; Esri, DeLorme, NAVTEQ',
+          maxZoom: 19
         }).addTo(previewMap);
       } else {
-        previewMap.setView([lat, lon], 15);
+        previewMap.setView([lat, lon], 16);
       }
       if (previewMarker) previewMap.removeLayer(previewMarker);
-      previewMarker = L.marker([lat, lon]).addTo(previewMap);
-      previewMarker.bindPopup(`<div class="font-bold text-secondary text-xs">📍 ${escapeHtml(titleText)}</div>`).openPopup();
+      previewMarker = L.marker([lat, lon], { draggable: true }).addTo(previewMap);
+      previewMarker.bindPopup(`<div class="font-bold text-secondary text-xs">📍 ${escapeHtml(titleText)}</div><div class="text-[10px] text-slate-500 mt-0.5">Drag this pin onto the exact dock if it's off.</div>`).openPopup();
+      previewMarker.on('dragend', () => {
+        const pos = previewMarker.getLatLng();
+        pendingLocationCoords = { address: locInput?.value.trim() || titleText, lat: pos.lat, lng: pos.lng };
+        setLocationStatus(`📍 Pin moved to (${pos.lat.toFixed(5)}, ${pos.lng.toFixed(5)}) — click <b>Save</b> to update the website map.`, 'text-blue-700 font-bold');
+      });
       setTimeout(() => previewMap.invalidateSize(), 200);
     }
 
     if (boat?.location) {
-      const normLoc = boat.location.trim().toLowerCase();
-      const cachedCoords = localStorage.getItem(`geocode_${normLoc}`);
-      if (cachedCoords) {
-        let lat, lon; try { if (cachedCoords && cachedCoords !== 'undefined') { const coordsArr = JSON.parse(cachedCoords); lat = coordsArr[0]; lon = coordsArr[1]; } } catch(e) {}
-        setTimeout(() => showPreviewMap(lat, lon, boat.location), 300);
-      } else {
-        fetch(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(boat.location + (boat.location.toLowerCase().includes('miami') || boat.location.toLowerCase().includes('fl') ? '' : ', Miami, FL'))}&format=json&limit=1`)
-          .then(r => r.json())
-          .then(data => {
-            if (data && data.length > 0) {
-              const lat = parseFloat(data[0].lat);
-              const lon = parseFloat(data[0].lon);
-              localStorage.setItem(`geocode_${normLoc}`, JSON.stringify([lat, lon]));
-              showPreviewMap(lat, lon, boat.location);
-            }
-          }).catch(() => {});
-      }
+      resolveBoatCoords(boat.location).then(coords => {
+        if (!coords) {
+          setLocationStatus('⚠ This address could not be found on the map, so it has no pin on the website. Re-type it and pick a suggestion.', 'text-amber-600 font-medium');
+          return;
+        }
+        setTimeout(() => showPreviewMap(coords.lat, coords.lng, boat.location), 300);
+        if (coords.source === 'saved') {
+          setLocationStatus('✓ Exact pin saved — this is where the boat shows on the website map. Drag the pin to adjust.', 'text-green-600 font-bold');
+        } else {
+          // Found automatically but not yet saved for visitors — save it with the boat.
+          pendingLocationCoords = { address: boat.location, lat: coords.lat, lng: coords.lng };
+          setLocationStatus('⚠ Pin found automatically but not saved yet. Check it is on the right dock (drag to fix), then click <b>Save</b>.', 'text-amber-600 font-medium');
+        }
+      }).catch(() => {});
     }
 
     if (locInput && locDropdown) {
@@ -2434,47 +2527,8 @@ EXTRACTION RULES:
 
         debounceTimer = setTimeout(async () => {
           try {
-            // Normalize abbreviations that Nominatim doesn't handle well
-            function expandAddress(q) {
-              let expanded = q;
-              // Expand ordinals: "7 St" -> "7th Street", "21 St" -> "21st Street"
-              expanded = expanded.replace(/\b(\d+)\s+(St|Street|Ave|Avenue|Dr|Drive|Blvd|Boulevard|Ct|Court|Pl|Place|Rd|Road|Ter|Terrace|Way|Ln|Lane)\b/gi, (match, num, street) => {
-                const n = parseInt(num);
-                let suffix = 'th';
-                if (n % 100 !== 11 && n % 10 === 1) suffix = 'st';
-                else if (n % 100 !== 12 && n % 10 === 2) suffix = 'nd';
-                else if (n % 100 !== 13 && n % 10 === 3) suffix = 'rd';
-                return num + suffix + ' ' + street;
-              });
-              // Expand street type abbreviations
-              expanded = expanded.replace(/\bSt\b(?!\w)/g, 'Street');
-              expanded = expanded.replace(/\bDr\b(?!\w)/g, 'Drive');
-              expanded = expanded.replace(/\bAve\b(?!\w)/g, 'Avenue');
-              expanded = expanded.replace(/\bBlvd\b(?!\w)/g, 'Boulevard');
-              expanded = expanded.replace(/\bCt\b(?!\w)/g, 'Court');
-              expanded = expanded.replace(/\bPl\b(?!\w)/g, 'Place');
-              expanded = expanded.replace(/\bRd\b(?!\w)/g, 'Road');
-              expanded = expanded.replace(/\bLn\b(?!\w)/g, 'Lane');
-              expanded = expanded.replace(/\bTer\b(?!\w)/g, 'Terrace');
-              // Expand directional abbreviations
-              expanded = expanded.replace(/\bNW\b/g, 'Northwest');
-              expanded = expanded.replace(/\bNE\b/g, 'Northeast');
-              expanded = expanded.replace(/\bSW\b/g, 'Southwest');
-              expanded = expanded.replace(/\bSE\b/g, 'Southeast');
-              return expanded;
-            }
-
-            const suffix = (query.toLowerCase().includes('miami') || query.toLowerCase().includes('fl')) ? '' : ', Miami, FL';
-            let searchQuery = query + suffix;
-            let res = await fetch(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(searchQuery)}&format=json&addressdetails=1&limit=5`);
-            let data = await res.json();
-
-            // If no results, retry with expanded abbreviations
-            if ((!data || data.length === 0) && expandAddress(query) !== query) {
-              searchQuery = expandAddress(query) + suffix;
-              res = await fetch(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(searchQuery)}&format=json&addressdetails=1&limit=5`);
-              data = await res.json();
-            }
+            // South-Florida-only search (expands abbreviations like "NW 7 St" automatically)
+            const data = await searchSouthFloridaAddresses(query, { limit: 5 });
 
             locDropdown.innerHTML = '';
             if (!data || data.length === 0) {
@@ -2514,12 +2568,11 @@ EXTRACTION RULES:
                 
                 const lat = parseFloat(item.lat);
                 const lon = parseFloat(item.lon);
-                localStorage.setItem(`geocode_${cleanAddress.toLowerCase()}`, JSON.stringify([lat, lon]));
-                localStorage.setItem(`geocode_${cleanAddress.split(',')[0].trim().toLowerCase()}`, JSON.stringify([lat, lon]));
+                pendingLocationCoords = { address: cleanAddress, lat, lng: lon };
                 
                 locIcon.textContent = 'verified';
                 locIcon.className = 'absolute right-3 top-1/2 -translate-y-1/2 material-symbols-outlined text-green-600';
-                locStatus.innerHTML = `✓ Address confirmed! GPS: (${lat.toFixed(4)}, ${lon.toFixed(4)})`;
+                locStatus.innerHTML = `✓ Address confirmed! GPS: (${lat.toFixed(5)}, ${lon.toFixed(5)}). Drag the pin if it's not on the exact dock, then click <b>Save</b>.`;
                 locStatus.className = 'text-xs mt-1 text-green-600 font-bold';
 
                 showPreviewMap(lat, lon, cleanAddress);
@@ -3025,6 +3078,32 @@ EXTRACTION RULES:
         } else {
           savedBoat = await updateBoat(boat.id, boatData);
           showToast('Yacht updated successfully!', 'success');
+        }
+
+        // Save the exact map pin for this boat's address so the public website map
+        // (and the boat page "location" popup) put the icon in exactly this spot.
+        if (boatData.location) {
+          try {
+            const locKey = normalizeAddress(boatData.location);
+            let pin = (pendingLocationCoords && normalizeAddress(pendingLocationCoords.address) === locKey)
+              ? pendingLocationCoords
+              : null;
+            if (!pin && !(await getSavedCoords(boatData.location))) {
+              const found = await geocodeAddress(boatData.location);
+              if (found) {
+                pin = found;
+              } else {
+                showToast('Saved, but this address could not be found on the map, so the boat has no pin on the website. Edit the boat and pick one of the address suggestions.', 'error', 8000);
+              }
+            }
+            if (pin) {
+              await saveBoatCoords(boatData.location, pin.lat, pin.lng, 'admin');
+              pendingLocationCoords = null;
+            }
+          } catch (pinErr) {
+            console.warn('Map pin save failed:', pinErr);
+            showToast(`Boat saved, but the map pin could not be saved: ${pinErr.message || pinErr}`, 'error', 8000);
+          }
         }
 
         // Save Images & Videos

@@ -4,6 +4,7 @@
  * plus the user's live location and straight-line distance.
  */
 import { openModal, closeModal } from './modal.js';
+import { resolveBoatCoords } from '../services/geo.js';
 
 let locationMapInstance = null;
 
@@ -19,15 +20,11 @@ function haversineKm(lat1, lon1, lat2, lon2) {
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
+// Uses the same shared, admin-confirmed coordinates as the main marina map,
+// so the boat page pin and the map page pin always agree.
 async function geocodeAddress(address) {
-  const url =
-    'https://nominatim.openstreetmap.org/search?format=json&limit=1&q=' +
-    encodeURIComponent(address);
-  const res = await fetch(url, { headers: { 'Accept-Language': 'en' } });
-  const data = await res.json();
-  if (data && data.length > 0)
-    return { lat: parseFloat(data[0].lat), lon: parseFloat(data[0].lon) };
-  return null;
+  const coords = await resolveBoatCoords(address);
+  return coords ? { lat: coords.lat, lon: coords.lng } : null;
 }
 
 function ensureLeaflet() {

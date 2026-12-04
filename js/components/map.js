@@ -1,40 +1,6 @@
 import { getMapBoats } from '../services/boats.js';
-
-const PREDEFINED_LOCATIONS = {
-  // Exact marina addresses from the fleet database
-  '555, northwest south river drive, miami': [25.7830, -80.2050],
-  '555 nw south river dr, miami, fl 33136, united states': [25.7830, -80.2050],
-  '555 nw south river dr': [25.7830, -80.2050],
-  '201 nw south river dr, miami, fl 33128': [25.7745, -80.2015],
-  '201 nw south river dr': [25.7745, -80.2015],
-  '1631 nw south river dr, miami, fl': [25.7790, -80.2150],
-  '3399, northwest south river drive, fronton trailer park': [25.7930, -80.2520],
-  '3218 nw north river dr   miami, fl 33142   united states': [25.7905, -80.2380],
-  '3350, northwest 21st street, miami': [25.7880, -80.2530],
-  '2215 nw 14th st, miami, fl 33125': [25.7870, -80.2270],
-  '2147, northwest 32nd avenue, miami': [25.7920, -80.2430],
-  '1800, northwest 24th avenue, miami': [25.7845, -80.2355],
-  '961, northwest 7th street, miami': [25.7755, -80.2110],
-  '55 sw miami avenue rd, miami, fl 33130': [25.7680, -80.1930],
-  'chamonix marina': [25.7810, -80.2100],
-  'venetian marina': [25.7910, -80.1530],
-  'fontainebleau': [25.8090, -80.1210],
-  'miami beach marina, 300, alton road': [25.7705, -80.1395],
-  'miami beach marina': [25.7705, -80.1395],
-  "monty's, 2550, south bayshore drive": [25.7275, -80.2370],
-  'rickenbacker marina': [25.7320, -80.1665],
-  'we deliver to the boat!': [25.7780, -80.2030],
-  // General zone fallbacks
-  'south river dr': [25.7745, -80.2015],
-  'south river drive': [25.7745, -80.2015],
-  'miami river': [25.7686, -80.1989],
-  'miami beach': [25.7766, -80.1388],
-  'coconut grove': [25.7277, -80.2396],
-  'haulover / north miami': [25.9015, -80.1232],
-  'haulover': [25.9015, -80.1232],
-  'north miami': [25.9015, -80.1232],
-  'miami': [25.7617, -80.1918]
-};
+import { loadSavedCoords, normalizeAddress, resolveBoatCoords } from '../services/geo.js';
+import { escapeHtml } from '../utils/dom.js';
 
 function getMarinaZone(locationName) {
   const norm = (locationName || 'Miami River').trim().toLowerCase();
@@ -61,78 +27,6 @@ function getMarinaZone(locationName) {
     return 'Haulover / North Miami';
   }
   return 'Miami River';
-}
-
-async function geocodeLocation(locationName) {
-  const normName = (locationName || 'Miami').trim().toLowerCase();
-  
-  // 1. Check local storage cache (from verified addresses or previous geocoding)
-  const cacheKey = `geocode_${normName}`;
-  const cached = localStorage.getItem(cacheKey);
-  if (cached && cached !== 'undefined' && cached !== 'null') { try { return JSON.parse(cached); } catch(e) {} }
-
-  // 2. Exact match first
-  if (PREDEFINED_LOCATIONS[normName]) {
-    return PREDEFINED_LOCATIONS[normName];
-  }
-
-  // 3. Safe substring match (sort keys by longest first to avoid partial matching short words)
-  const sortedKeys = Object.keys(PREDEFINED_LOCATIONS).sort((a, b) => b.length - a.length);
-  for (const key of sortedKeys) {
-    if (key !== 'miami' && key !== 'fl' && normName.includes(key)) {
-      return PREDEFINED_LOCATIONS[key];
-    }
-  }
-
-  // 4. Try live Nominatim OpenStreetMap search with abbreviation expansion
-  try {
-    function expandAddress(q) {
-      let expanded = q;
-      expanded = expanded.replace(/\b(\d+)\s+(St|Street|Ave|Avenue|Dr|Drive|Blvd|Boulevard|Ct|Court|Pl|Place|Rd|Road|Ter|Terrace|Way|Ln|Lane)\b/gi, (match, num, street) => {
-        const n = parseInt(num);
-        let suffix = 'th';
-        if (n % 100 !== 11 && n % 10 === 1) suffix = 'st';
-        else if (n % 100 !== 12 && n % 10 === 2) suffix = 'nd';
-        else if (n % 100 !== 13 && n % 10 === 3) suffix = 'rd';
-        return num + suffix + ' ' + street;
-      });
-      expanded = expanded.replace(/\bSt\b(?!\w)/g, 'Street').replace(/\bDr\b(?!\w)/g, 'Drive')
-        .replace(/\bAve\b(?!\w)/g, 'Avenue').replace(/\bBlvd\b(?!\w)/g, 'Boulevard')
-        .replace(/\bCt\b(?!\w)/g, 'Court').replace(/\bPl\b(?!\w)/g, 'Place')
-        .replace(/\bRd\b(?!\w)/g, 'Road').replace(/\bLn\b(?!\w)/g, 'Lane')
-        .replace(/\bTer\b(?!\w)/g, 'Terrace').replace(/\bNW\b/g, 'Northwest')
-        .replace(/\bNE\b/g, 'Northeast').replace(/\bSW\b/g, 'Southwest').replace(/\bSE\b/g, 'Southeast');
-      return expanded;
-    }
-
-    const suffix = (normName.includes('miami') || normName.includes('fl')) ? '' : ', Miami, FL';
-    let searchQuery = normName + suffix;
-    
-    let res = await fetch(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(searchQuery)}&format=json&limit=1`);
-    let data = await res.json();
-    
-    if ((!data || data.length === 0) && expandAddress(normName) !== normName) {
-      searchQuery = expandAddress(normName) + suffix;
-      res = await fetch(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(searchQuery)}&format=json&limit=1`);
-      data = await res.json();
-    }
-
-    if (data && data.length > 0) {
-      const coords = [parseFloat(data[0].lat), parseFloat(data[0].lon)];
-      localStorage.setItem(cacheKey, JSON.stringify(coords));
-      return coords;
-    }
-  } catch (err) {
-    console.warn('Geocoding failed for', normName, err);
-  }
-
-  // 5. Fallback to smart marina zone
-  const zone = getMarinaZone(locationName).toLowerCase();
-  if (PREDEFINED_LOCATIONS[zone]) {
-    return PREDEFINED_LOCATIONS[zone];
-  }
-
-  return PREDEFINED_LOCATIONS['miami'];
 }
 
 function getDistanceMiles(lat1, lon1, lat2, lon2) {
@@ -207,51 +101,93 @@ export async function initMarinaMap() {
     }
     if (boats.length === 0) return;
 
-    // Group boats by exact address (only boats at the same address share a pin)
-    const locations = {};
+    // Group boats by address. Addresses are normalized so small formatting
+    // differences ("Dr." vs "Dr", extra spaces, ", United States") share a pin.
+    // Boats without an address are not pinned — we don't know where they are.
+    const locations = new Map();
     boats.forEach(boat => {
-      const rawLoc = boat.location || 'Miami River';
-      if (!locations[rawLoc]) {
-        locations[rawLoc] = {
-          boats: [],
-          rawNames: []
-        };
-      }
-      if (!locations[rawLoc].rawNames.includes(rawLoc)) {
-        locations[rawLoc].rawNames.push(rawLoc);
-      }
-      locations[rawLoc].boats.push(boat);
+      const rawLoc = (boat.location || '').trim();
+      const key = normalizeAddress(rawLoc);
+      if (!key) return;
+      if (!locations.has(key)) locations.set(key, { locName: rawLoc, boats: [], rawNames: [] });
+      const group = locations.get(key);
+      if (!group.rawNames.includes(rawLoc)) group.rawNames.push(rawLoc);
+      group.boats.push(boat);
     });
 
-    // Create markers
-    const bounds = [];
+    const boatIcon = L.divIcon({
+      className: 'custom-boat-marker',
+      html: `<div class="w-10 h-10 bg-white rounded-full shadow-lg flex items-center justify-center border-2 border-secondary text-secondary hover:scale-110 transition-transform">
+               <span class="material-symbols-outlined" style="font-size: 20px;">directions_boat</span>
+             </div>`,
+      iconSize: [40, 40],
+      iconAnchor: [20, 20],
+      popupAnchor: [0, -20]
+    });
+
     const marinaMarkers = [];
-    for (const [locName, groupData] of Object.entries(locations)) {
-      const coords = await geocodeLocation(locName);
-      bounds.push(coords);
+    const markersByPosition = new Map();
 
-      // Create custom boat icon
-      const boatIcon = L.divIcon({
-        className: 'custom-boat-marker',
-        html: `<div class="w-10 h-10 bg-white rounded-full shadow-lg flex items-center justify-center border-2 border-secondary text-secondary hover:scale-110 transition-transform">
-                 <span class="material-symbols-outlined" style="font-size: 20px;">directions_boat</span>
-               </div>`,
-        iconSize: [40, 40],
-        iconAnchor: [20, 20],
-        popupAnchor: [0, -20]
-      });
-
-      const marker = L.marker(coords, { icon: boatIcon }).addTo(map);
-      marker.bindPopup(buildPopupHtml(locName, groupData.boats, null, groupData.rawNames), {
+    function placeGroup(group, coords) {
+      const latLng = [coords.lat, coords.lng];
+      // Different spellings of the same dock land on the same point: merge into one pin
+      // so a pin is never hidden underneath another one.
+      const posKey = `${coords.lat.toFixed(4)},${coords.lng.toFixed(4)}`;
+      const existing = markersByPosition.get(posKey);
+      if (existing) {
+        existing.boatList.push(...group.boats);
+        group.rawNames.forEach(n => { if (!existing.rawNames.includes(n)) existing.rawNames.push(n); });
+        existing.marker.setPopupContent(buildPopupHtml(existing.locName, existing.boatList, null, existing.rawNames));
+        return;
+      }
+      const marker = L.marker(latLng, { icon: boatIcon }).addTo(map);
+      marker.bindPopup(buildPopupHtml(group.locName, group.boats, null, group.rawNames), {
         maxWidth: 350,
         className: 'custom-leaflet-popup'
       });
-      marinaMarkers.push({ locName, coords, marker, boatList: groupData.boats, rawNames: groupData.rawNames });
+      const item = { locName: group.locName, coords: latLng, marker, boatList: [...group.boats], rawNames: [...group.rawNames] };
+      markersByPosition.set(posKey, item);
+      marinaMarkers.push(item);
     }
 
-    // Fit bounds to show all markers
-    if (bounds.length > 0) {
-      map.fitBounds(L.latLngBounds(bounds), { padding: [50, 50], maxZoom: 14 });
+    function fitToMarkers() {
+      if (marinaMarkers.length === 0) return;
+      map.fitBounds(L.latLngBounds(marinaMarkers.map(m => m.coords)), { padding: [50, 50], maxZoom: 14 });
+    }
+
+    // Stop auto-refitting once the visitor starts exploring the map themselves.
+    let userInteracted = false;
+    ['mousedown', 'touchstart', 'wheel'].forEach(evt =>
+      mapContainer.addEventListener(evt, () => { userInteracted = true; }, { passive: true, once: true })
+    );
+
+    // Pass 1: pins we already know exactly (admin-confirmed or cached) appear instantly.
+    await loadSavedCoords();
+    const needsLookup = [];
+    for (const group of locations.values()) {
+      const coords = await resolveBoatCoords(group.locName, { allowLookup: false });
+      if (coords) placeGroup(group, coords);
+      else needsLookup.push(group);
+    }
+    fitToMarkers();
+
+    // Pass 2: look up the remaining addresses on OpenStreetMap (rate-limited) and add
+    // their pins as they're found. Addresses that can't be located get NO pin rather
+    // than a pin in a made-up spot.
+    if (needsLookup.length > 0) {
+      (async () => {
+        const unresolved = [];
+        let added = 0;
+        for (const group of needsLookup) {
+          const coords = await resolveBoatCoords(group.locName);
+          if (coords) { placeGroup(group, coords); added++; }
+          else unresolved.push(group.locName);
+        }
+        if (added > 0 && !userInteracted) fitToMarkers();
+        if (unresolved.length > 0) {
+          console.warn('[map] Could not locate these boat addresses (no pin shown). Set them in Admin → Fleet → edit boat → drag the map pin:', unresolved);
+        }
+      })().catch(err => console.warn('[map] Address lookup error:', err));
     }
 
     // Attach click handlers to sidebar cards
