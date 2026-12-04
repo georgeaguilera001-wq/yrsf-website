@@ -16,6 +16,7 @@ import { initSocialHub } from '../components/social-hub.js';
 import { calculateCharterPricing } from '../utils/pricing.js';
 import { clearCache } from '../utils/cache.js';
 import { resolveBoatCoords, saveBoatCoords, getSavedCoords, geocodeAddress, normalizeAddress, loadSavedCoords, searchSouthFloridaAddresses } from '../services/geo.js';
+import { ensureLeaflet } from '../utils/leaflet-loader.js';
 
 // Expose showToast globally
 window.showToast = showToast;
@@ -1538,8 +1539,10 @@ return; // Redirect in progress
                 <div id="loc-suggestions-dropdown" class="absolute left-0 right-0 top-full mt-1 bg-white border border-outline-variant rounded-lg shadow-xl max-h-60 overflow-y-auto z-50 hidden"></div>
                 <p id="loc-verify-status" class="text-xs mt-1 ${boat?.location ? 'text-green-600 font-bold' : 'text-on-surface-variant'}">${boat?.location ? '✓ Confirmed address' : 'Type to search and confirm exact dock location on map.'}</p>
                 
-                <div id="admin-map-preview-wrapper" class="w-full h-48 rounded-xl overflow-hidden border border-outline-variant mt-2 relative ${boat?.location ? '' : 'hidden'}">
+                <div id="admin-map-preview-wrapper" class="w-full h-64 rounded-xl overflow-hidden border border-outline-variant mt-2 relative bg-slate-100 hidden">
                   <div id="admin-preview-map" class="w-full h-full"></div>
+                  <div id="admin-preview-map-placeholder" class="absolute inset-0 flex items-center justify-center text-center px-4 text-xs font-semibold text-slate-500 bg-slate-100" style="z-index: 1000;">Loading map…</div>
+                  <div class="absolute bottom-2 left-2 pointer-events-none rounded-md px-2 py-1 font-bold text-slate-700 shadow-sm" style="z-index: 1000; font-size: 10px; background: rgba(255,255,255,0.92);">✋ Drag the pin onto the exact dock</div>
                 </div>
               </div>
             </div>
@@ -2469,36 +2472,85 @@ EXTRACTION RULES:
       locStatus.className = `text-xs mt-1 ${cls}`;
     }
 
-    function showPreviewMap(lat, lon, titleText) {
-      if (!mapWrapper || typeof L === 'undefined' || !Number.isFinite(lat) || !Number.isFinite(lon)) return;
+    // Where the pin starts when an address can't be found, so the admin can drag it
+    // onto the dock by hand (downtown Miami / mouth of the Miami River).
+    const MANUAL_PIN_START = { lat: 25.7743, lng: -80.1937 };
+
+    function setMapPlaceholder(text) {
+      const ph = document.getElementById('admin-preview-map-placeholder');
+      if (!ph) return;
+      if (text) {
+        ph.textContent = text;
+        ph.style.display = 'flex';
+      } else {
+        ph.style.display = 'none';
+      }
+    }
+
+    // Leaflet measures its box when created; the editor dialog animates open, so
+    // re-measure whenever the box changes size or the map renders blank/partial.
+    if (mapWrapper && 'ResizeObserver' in window) {
+      new ResizeObserver(() => { if (previewMap) previewMap.invalidateSize(); }).observe(mapWrapper);
+    }
+
+    async function showPreviewMap(lat, lon, titleText, { manual = false } = {}) {
+      if (!mapWrapper || !Number.isFinite(lat) || !Number.isFinite(lon)) return;
       mapWrapper.classList.remove('hidden');
-      if (!previewMap) {
-        previewMap = L.map('admin-preview-map').setView([lat, lon], 16);
+      if (!previewMap) setMapPlaceholder('Loading map…');
+
+      try {
+        await ensureLeaflet();
+      } catch (err) {
+        console.error('Map library failed to load:', err);
+        setMapPlaceholder('The map could not load. Check your internet connection, then close and reopen this boat.');
+        return;
+      }
+
+      const mapEl = document.getElementById('admin-preview-map');
+      if (!mapEl || !mapEl.isConnected) return; // editor was closed while loading
+
+      const zoom = manual ? 13 : 17;
+      if (!previewMap || previewMap.getContainer() !== mapEl) {
+        previewMap = L.map(mapEl, { scrollWheelZoom: false }).setView([lat, lon], zoom);
         L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
           attribution: 'Tiles &copy; Esri &mdash; Esri, DeLorme, NAVTEQ',
           maxZoom: 19
         }).addTo(previewMap);
       } else {
-        previewMap.setView([lat, lon], 16);
+        previewMap.setView([lat, lon], zoom);
       }
+      setMapPlaceholder('');
+
       if (previewMarker) previewMap.removeLayer(previewMarker);
-      previewMarker = L.marker([lat, lon], { draggable: true }).addTo(previewMap);
-      previewMarker.bindPopup(`<div class="font-bold text-secondary text-xs">📍 ${escapeHtml(titleText)}</div><div class="text-[10px] text-slate-500 mt-0.5">Drag this pin onto the exact dock if it's off.</div>`).openPopup();
+      previewMarker = L.marker([lat, lon], { draggable: true, autoPan: true, title: titleText }).addTo(previewMap);
       previewMarker.on('dragend', () => {
         const pos = previewMarker.getLatLng();
         pendingLocationCoords = { address: locInput?.value.trim() || titleText, lat: pos.lat, lng: pos.lng };
         setLocationStatus(`📍 Pin moved to (${pos.lat.toFixed(5)}, ${pos.lng.toFixed(5)}) — click <b>Save</b> to update the website map.`, 'text-blue-700 font-bold');
       });
-      setTimeout(() => previewMap.invalidateSize(), 200);
+
+      [100, 400, 900].forEach(ms => setTimeout(() => {
+        if (!previewMap) return;
+        previewMap.invalidateSize();
+        if (previewMarker) previewMap.setView(previewMarker.getLatLng(), previewMap.getZoom(), { animate: false });
+      }, ms));
+    }
+
+    // Address couldn't be found: still show the map so the pin can be placed by hand.
+    function showManualPinMap(titleText) {
+      setLocationStatus('⚠ This address couldn\'t be found on the map. Drag the pin onto the exact dock, then click <b>Save</b>.', 'text-amber-600 font-medium');
+      return showPreviewMap(MANUAL_PIN_START.lat, MANUAL_PIN_START.lng, titleText, { manual: true });
     }
 
     if (boat?.location) {
+      mapWrapper?.classList.remove('hidden');
+      setMapPlaceholder('Finding this address on the map…');
       resolveBoatCoords(boat.location).then(coords => {
         if (!coords) {
-          setLocationStatus('⚠ This address could not be found on the map, so it has no pin on the website. Re-type it and pick a suggestion.', 'text-amber-600 font-medium');
+          showManualPinMap(boat.location);
           return;
         }
-        setTimeout(() => showPreviewMap(coords.lat, coords.lng, boat.location), 300);
+        showPreviewMap(coords.lat, coords.lng, boat.location);
         if (coords.source === 'saved') {
           setLocationStatus('✓ Exact pin saved — this is where the boat shows on the website map. Drag the pin to adjust.', 'text-green-600 font-bold');
         } else {
@@ -2506,7 +2558,10 @@ EXTRACTION RULES:
           pendingLocationCoords = { address: boat.location, lat: coords.lat, lng: coords.lng };
           setLocationStatus('⚠ Pin found automatically but not saved yet. Check it is on the right dock (drag to fix), then click <b>Save</b>.', 'text-amber-600 font-medium');
         }
-      }).catch(() => {});
+      }).catch(err => {
+        console.warn('Could not resolve boat location:', err);
+        showManualPinMap(boat.location);
+      });
     }
 
     if (locInput && locDropdown) {
@@ -2544,8 +2599,7 @@ EXTRACTION RULES:
                 locDropdown.classList.add('hidden');
                 locIcon.textContent = 'edit_location_alt';
                 locIcon.className = 'absolute right-3 top-1/2 -translate-y-1/2 material-symbols-outlined text-amber-600';
-                locStatus.innerHTML = '⚠ Address not verified via map, but it will be saved.';
-                locStatus.className = 'text-xs mt-1 text-amber-600 font-medium';
+                showManualPinMap(query);
               });
               locDropdown.classList.remove('hidden');
               locStatus.textContent = 'No exact map match — you can still use this address.';

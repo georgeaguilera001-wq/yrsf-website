@@ -5,6 +5,7 @@
  */
 import { openModal, closeModal } from './modal.js';
 import { resolveBoatCoords } from '../services/geo.js';
+import { ensureLeaflet } from '../utils/leaflet-loader.js';
 
 let locationMapInstance = null;
 
@@ -25,24 +26,6 @@ function haversineKm(lat1, lon1, lat2, lon2) {
 async function geocodeAddress(address) {
   const coords = await resolveBoatCoords(address);
   return coords ? { lat: coords.lat, lon: coords.lng } : null;
-}
-
-function ensureLeaflet() {
-  if (!document.getElementById('leaflet-css')) {
-    const link = document.createElement('link');
-    link.id = 'leaflet-css';
-    link.rel = 'stylesheet';
-    link.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
-    document.head.appendChild(link);
-  }
-  if (typeof L !== 'undefined') return Promise.resolve();
-  return new Promise((res, rej) => {
-    const s = document.createElement('script');
-    s.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
-    s.onload = res;
-    s.onerror = rej;
-    document.head.appendChild(s);
-  });
 }
 
 function divIcon(html, size) {
