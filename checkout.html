@@ -41,8 +41,8 @@
     <div id="checkout-content" class="hidden space-y-6">
       
       <div>
-        <h1 class="font-headline-lg text-3xl font-bold mb-2">Complete Your Booking</h1>
-        <p class="text-on-surface-variant">Please confirm your contact details below to proceed to payment.</p>
+        <h1 class="font-headline-lg text-3xl font-bold mb-2" id="checkout-page-title">Complete Your Booking</h1>
+        <p class="text-on-surface-variant" id="checkout-page-subtitle">Please confirm your contact details below to proceed to payment.</p>
       </div>
 
       <div class="flex flex-col-reverse md:grid md:grid-cols-5 gap-8">
@@ -50,28 +50,40 @@
         <!-- Left Column: Form -->
         <div class="md:col-span-3 space-y-6">
           <form id="checkout-form" class="bg-white p-6 rounded-2xl shadow-sm border border-outline-variant space-y-5">
-          <h3 class="font-bold text-lg border-b border-outline-variant pb-2 mb-4">Guest Information</h3>
-          
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label class="block font-bold text-sm text-on-surface mb-1">Full Name *</label>
-              <input type="text" id="cust-name" required class="w-full px-4 py-2 border border-outline-variant rounded-lg focus:ring-2 focus:ring-secondary"/>
+          <!-- Single-Boat Guest Information (default) -->
+          <div id="single-guest-section" class="space-y-5">
+            <h3 class="font-bold text-lg border-b border-outline-variant pb-2 mb-4">Guest Information</h3>
+            
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label class="block font-bold text-sm text-on-surface mb-1">Full Name *</label>
+                <input type="text" id="cust-name" required class="w-full px-4 py-2 border border-outline-variant rounded-lg focus:ring-2 focus:ring-secondary"/>
+              </div>
+              <div>
+                <label class="block font-bold text-sm text-on-surface mb-1">Total Guests *</label>
+                <input type="number" id="cust-guests" required min="1" max="13" class="w-full px-4 py-2 border border-outline-variant rounded-lg focus:ring-2 focus:ring-secondary"/>
+              </div>
             </div>
-            <div>
-              <label class="block font-bold text-sm text-on-surface mb-1">Total Guests *</label>
-              <input type="number" id="cust-guests" required min="1" max="13" class="w-full px-4 py-2 border border-outline-variant rounded-lg focus:ring-2 focus:ring-secondary"/>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label class="block font-bold text-sm text-on-surface mb-1">Email Address *</label>
+                <input type="email" id="cust-email" required class="w-full px-4 py-2 border border-outline-variant rounded-lg focus:ring-2 focus:ring-secondary"/>
+              </div>
+              <div>
+                <label class="block font-bold text-sm text-on-surface mb-1">Phone Number *</label>
+                <input type="tel" id="cust-phone" required class="w-full px-4 py-2 border border-outline-variant rounded-lg focus:ring-2 focus:ring-secondary" placeholder="(305) 555-5555"/>
+              </div>
             </div>
           </div>
 
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label class="block font-bold text-sm text-on-surface mb-1">Email Address *</label>
-              <input type="email" id="cust-email" required class="w-full px-4 py-2 border border-outline-variant rounded-lg focus:ring-2 focus:ring-secondary"/>
-            </div>
-            <div>
-              <label class="block font-bold text-sm text-on-surface mb-1">Phone Number *</label>
-              <input type="tel" id="cust-phone" required class="w-full px-4 py-2 border border-outline-variant rounded-lg focus:ring-2 focus:ring-secondary" placeholder="(305) 555-5555"/>
-            </div>
+          <!-- Multi-Boat Group Representatives Container (populated dynamically when ?ids=...) -->
+          <div id="group-guests-section" class="hidden space-y-5"></div>
+
+          <!-- Inline Validation Error Banner -->
+          <div id="rep-validation-error" class="hidden p-4 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm font-semibold flex items-start gap-2">
+            <span class="material-symbols-outlined text-red-600 text-lg shrink-0 mt-0.5">error</span>
+            <span id="rep-validation-error-text"></span>
           </div>
 
           <details class="group bg-surface-container-lowest border border-outline-variant rounded-xl mt-8 mb-6 overflow-hidden shadow-sm">
@@ -98,7 +110,7 @@
         <div class="bg-surface-container-low p-6 rounded-2xl border border-outline-variant sticky top-[120px]">
           <h3 class="font-bold text-lg border-b border-outline-variant pb-2 mb-4">Charter Summary</h3>
           
-          <div class="space-y-4 mb-6">
+          <div class="space-y-4 mb-6" id="single-summary-vessel-block">
             <div class="flex items-center gap-3">
               <img id="summ-boat-img" src="" alt="Yacht Image" class="w-16 h-12 object-cover rounded shadow-sm border border-outline-variant/30 hidden" />
               <div>
@@ -113,6 +125,9 @@
               <p class="font-bold text-on-surface flex items-center gap-2 mt-1"><span class="material-symbols-outlined text-secondary text-sm">schedule</span> <span id="summ-time">...</span> (<span id="summ-duration">...</span> hours)</p>
             </div>
           </div>
+
+          <!-- Multi-Boat Summary List (shown when ?ids=...) -->
+          <div id="group-summary-vessels-block" class="hidden space-y-3 mb-6"></div>
 
           <div class="border-t border-outline-variant pt-4 space-y-2">
             <div class="flex justify-between items-center text-sm">
@@ -144,6 +159,6 @@
 
   <footer id="footer-container" class="mt-auto"></footer>
 
-  <script type="module" src="/js/pages/checkout.js"></script>
+  <script type="module" src="/js/pages/checkout.js?v=20261204v1640"></script>
 </body>
 </html>

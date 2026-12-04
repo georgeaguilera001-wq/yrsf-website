@@ -3407,8 +3407,31 @@
         <form id="booking-form" class="space-y-4">
           <input type="hidden" id="booking-id" value=""/>
 
+          <!-- Existing Linked Group Banner (shown when viewing/editing a saved group charter) -->
+          <div id="existing-group-linked-banner" class="hidden p-3 rounded-xl bg-indigo-50 border border-indigo-200 text-xs text-indigo-950 space-y-2"></div>
+
+          <!-- Multi-Boat Group Charter Tabs Bar (shown when booking 2+ boats together) -->
+          <div id="group-charter-tabs-bar" class="hidden p-3 rounded-2xl bg-indigo-50/70 border border-indigo-200 space-y-2.5">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-1.5">
+                <span class="material-symbols-outlined text-indigo-700 text-[18px]">groups</span>
+                <span class="font-headline text-xs font-extrabold text-indigo-950">Group Charter Booking</span>
+                <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white text-indigo-700 border border-indigo-200">Same Date, Time &amp; Duration</span>
+              </div>
+              <button type="button" id="group-add-another-tab-btn" class="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors">
+                <span class="material-symbols-outlined text-[14px]">add</span> Add Boat
+              </button>
+            </div>
+            <div id="group-boat-tabs-list" class="flex flex-wrap gap-1.5"></div>
+          </div>
+
           <div class="relative" id="book-boat-search-container">
-            <label class="block font-label text-xs font-bold text-on-surface mb-1">Select Yacht / Vessel *</label>
+            <div class="flex items-center justify-between gap-2 mb-1">
+              <label class="block font-label text-xs font-bold text-on-surface" id="book-boat-select-label">Select Yacht / Vessel *</label>
+              <button type="button" id="add-group-boat-btn" class="text-[11px] font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 px-2.5 py-1 rounded-lg flex items-center gap-1 transition-colors cursor-pointer">
+                <span class="material-symbols-outlined text-[14px]">library_add</span> + Add Another Boat to Group
+              </button>
+            </div>
             <div class="relative">
               <span class="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-variant text-lg">directions_boat</span>
               <input type="text" id="book-boat-search-input" placeholder="Type to search yacht name..." autocomplete="off" class="w-full pl-9 pr-10 py-2.5 bg-surface-container-lowest border border-outline-variant rounded-xl text-sm font-bold text-secondary focus:ring-2 focus:ring-secondary"/>
@@ -3473,7 +3496,10 @@
           </div>
 
           <div class="p-3 rounded-xl bg-surface-container-low border border-outline-variant space-y-3">
-            <p class="font-label text-xs font-bold text-secondary uppercase tracking-wider">Customer / Passenger Info</p>
+            <div class="flex items-center justify-between gap-2">
+              <p class="font-label text-xs font-bold text-secondary uppercase tracking-wider" id="book-cust-section-title">Customer / Passenger Info</p>
+              <span id="book-cust-group-hint" class="hidden text-[10px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-full">Must be a separate person per boat</span>
+            </div>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label class="block font-label text-xs text-on-surface mb-1">Full Name *</label>
@@ -3665,6 +3691,43 @@
           <div>
             <label class="block font-label text-xs font-bold text-on-surface mb-1">Additional Notes / Special Requests</label>
             <textarea id="book-notes" rows="2" placeholder="e.g. Needs Champagne, Birthday celebration..." class="w-full px-3 py-2 bg-surface-container-lowest border border-outline-variant rounded-xl text-xs focus:ring-2 focus:ring-secondary"></textarea>
+          </div>
+
+          <!-- Multi-Boat Group Summary & Deposit Link Mode (shown when booking 2+ boats together) -->
+          <div id="group-booking-summary-card" class="hidden p-3.5 rounded-2xl bg-slate-900 text-white space-y-3 shadow-md">
+            <div class="flex items-center justify-between border-b border-slate-800 pb-2">
+              <span class="text-[11px] font-extrabold uppercase tracking-wider text-sky-300 flex items-center gap-1.5">
+                <span class="material-symbols-outlined text-[16px]">sailing</span> Group Charter Summary
+              </span>
+              <span id="group-summary-count-pill" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-800 text-slate-200">2 Boats</span>
+            </div>
+            <div id="group-boats-mini-list" class="space-y-1.5 text-xs"></div>
+            <div class="grid grid-cols-3 gap-2 pt-2 border-t border-slate-800 text-center font-mono tabular-nums">
+              <div class="p-2 rounded-xl bg-slate-800/80">
+                <span class="text-[10px] font-sans text-slate-400 block">Combined Total</span>
+                <span id="group-sum-total" class="text-sm font-black text-white">$0.00</span>
+              </div>
+              <div class="p-2 rounded-xl bg-slate-800/80">
+                <span class="text-[10px] font-sans text-sky-300 block">Combined Deposit</span>
+                <span id="group-sum-deposit" class="text-sm font-black text-sky-400">$0.00</span>
+              </div>
+              <div class="p-2 rounded-xl bg-slate-800/80">
+                <span class="text-[10px] font-sans text-amber-300 block">Dock Balance</span>
+                <span id="group-sum-balance" class="text-sm font-black text-amber-300">$0.00</span>
+              </div>
+            </div>
+            <div class="pt-2 border-t border-slate-800 space-y-2">
+              <label class="block text-[11px] font-bold text-slate-200">How should deposit links be sent?</label>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <button type="button" id="group-link-mode-combined" class="py-2 px-3 rounded-xl text-xs font-bold bg-sky-500 text-slate-950 flex items-center justify-center gap-1.5 cursor-pointer transition-all">
+                  <span class="material-symbols-outlined text-[15px]">person</span> 1 Person Pays All Deposits
+                </button>
+                <button type="button" id="group-link-mode-separate" class="py-2 px-3 rounded-xl text-xs font-bold bg-slate-800 text-slate-300 hover:text-white flex items-center justify-center gap-1.5 cursor-pointer transition-all">
+                  <span class="material-symbols-outlined text-[15px]">call_split</span> Separate Links Per Boat
+                </button>
+              </div>
+              <p id="group-link-mode-desc" class="text-[10.5px] text-slate-400">One combined portal/payment link sent to Boat 1's organizer. Portal will still require Boat 2's separate representative info.</p>
+            </div>
           </div>
 
           <div class="flex flex-wrap justify-end gap-1.5 pt-3 border-t border-outline-variant">
@@ -3943,7 +4006,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://unpkg.com/html2pdf.js@0.10.1/dist/html2pdf.bundle.min.js"></script>
   <!-- Admin Module Setup -->
-  <script type="module" src="/js/pages/admin-dashboard.js?v=20261204v1625"></script>
+  <script type="module" src="/js/pages/admin-dashboard.js?v=20261204v1655"></script>
   <script>
     // -- Sidebar Drag-and-Drop Reordering -------------------------------------
     // -- Dynamic Sidebar Menu Editor ------------------------------------------

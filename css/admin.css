@@ -719,3 +719,12 @@ a.bg-secondary:hover {
   .sm\:text-right { text-align: right; }
 }
 
+/* --- Multi-Boat Group Charter Utilities --- */
+.border-\[\#0b1528\] { border-color: #0b1528; }
+.bg-slate-800\/80 { background-color: rgba(30, 41, 59, 0.8); }
+.bg-slate-800\/50 { background-color: rgba(30, 41, 59, 0.5); }
+.text-sky-400 { color: #38bdf8; }
+.border-sky-400\/50 { border-color: rgba(56, 189, 248, 0.5); }
+.max-w-\[155px\] { max-width: 155px; }
+
+

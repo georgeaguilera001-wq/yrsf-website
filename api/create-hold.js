@@ -33,6 +33,132 @@ module.exports = async (req, res) => {
 
   try {
     const payload = req.body;
+
+    // Multi-boat combined hold support (payload.boats = [{ boat_id, boat_name, booking_date, start_time, duration_hours, customer_name, customer_phone, customer_email, total_price, deposit_amount }, ...])
+    if (Array.isArray(payload.boats) && payload.boats.length >= 2) {
+      const supabaseUrl = process.env.SUPABASE_URL;
+      const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+      if (!supabaseUrl || !supabaseServiceKey) {
+        return res.status(500).json({ error: 'Server configuration error' });
+      }
+      const supabase = createClient(supabaseUrl, supabaseServiceKey);
+
+      for (let i = 0; i < payload.boats.length; i++) {
+        const b = payload.boats[i];
+        if (!b.boat_id || !b.booking_date || !b.start_time || !b.duration_hours || b.deposit_amount === undefined || b.total_price === undefined) {
+          return res.status(400).json({ error: `Missing required booking information for Boat ${i + 1}.` });
+        }
+      }
+
+      const allowDoubleBooking = payload.allow_double_booking || payload.ignore_overlap || false;
+      if (!allowDoubleBooking) {
+        for (const b of payload.boats) {
+          const newStartMins = timeToMins(b.start_time);
+          const newEndMins = newStartMins + (parseInt(b.duration_hours, 10) * 60);
+          const { data: boatRec } = await supabase.from('boats').select('quantity, allow_double_booking').eq('id', b.boat_id).single();
+          const maxAllowed = boatRec ? (parseInt(boatRec.quantity, 10) || (boatRec.allow_double_booking ? 99 : 1)) : 1;
+          if (maxAllowed <= 1) {
+            const { data: bookings, error: bookingsErr } = await supabase
+              .from('bookings')
+              .select('start_time, duration_hours, status')
+              .eq('boat_id', b.boat_id)
+              .eq('booking_date', b.booking_date)
+              .neq('status', 'cancelled');
+            if (bookingsErr) throw bookingsErr;
+            for (const ex of bookings || []) {
+              const bStart = timeToMins(ex.start_time);
+              const bEnd = bStart + ((parseInt(ex.duration_hours, 10) || 4) * 60);
+              if (newStartMins < bEnd && newEndMins > bStart) {
+                return res.status(409).json({ error: `${b.boat_name || 'Selected boat'} overlaps with an existing confirmed booking.` });
+              }
+            }
+          }
+        }
+      }
+
+      const holdIds = payload.boats.map(() => crypto.randomUUID());
+      const shortTokens = [];
+      for (let idx = 0; idx < payload.boats.length; idx++) {
+        let tok = '';
+        let ok = false;
+        for (let attempt = 0; attempt < 5; attempt++) {
+          tok = crypto.randomBytes(3).toString('hex');
+          if (shortTokens.includes(tok)) continue;
+          const { count } = await supabase.from('booking_holds').select('id', { count: 'exact', head: true }).eq('short_token', tok);
+          if (count === 0) { ok = true; break; }
+        }
+        if (!ok) throw new Error('Failed to generate unique short token.');
+        shortTokens.push(tok);
+      }
+
+      const lineItems = [];
+      let totalDeposit = 0;
+      payload.boats.forEach((b, idx) => {
+        const dep = parseFloat(b.deposit_amount) || 0;
+        if (dep > 0) {
+          totalDeposit += dep;
+          lineItems.push({
+            price_data: {
+              currency: 'usd',
+              product_data: {
+                name: `Boat ${idx + 1} Charter Deposit — ${b.boat_name || 'Custom'}`,
+                description: `Date: ${b.booking_date} | Time: ${b.start_time} | Duration: ${b.duration_hours} hrs${b.customer_name ? ` | Guest: ${b.customer_name}` : ''}`
+              },
+              unit_amount: Math.round(dep * 100)
+            },
+            quantity: 1
+          });
+        }
+      });
+
+      if (totalDeposit <= 0 || lineItems.length === 0) {
+        return res.status(400).json({ error: 'Combined deposit amount must be greater than 0' });
+      }
+
+      const origin = req.headers.origin || req.headers.referer?.slice(0, -1) || 'https://yrsf.com';
+      const session = await stripe.checkout.sessions.create({
+        payment_method_types: ['card'],
+        line_items: lineItems,
+        mode: 'payment',
+        success_url: `${origin}/?payment_success=true&hold_id=${holdIds[0]}`,
+        cancel_url: `${origin}/`,
+        metadata: {
+          hold_id: holdIds[0],
+          hold_ids: holdIds.join(','),
+          payment_type: 'deposit'
+        }
+      });
+
+      const expiresAt = new Date(Date.now() + 5 * 60000);
+      const rowsToInsert = payload.boats.map((b, idx) => ({
+        id: holdIds[idx],
+        short_token: shortTokens[idx],
+        boat_id: b.boat_id,
+        booking_date: b.booking_date,
+        start_time: b.start_time,
+        duration_hours: b.duration_hours,
+        customer_name: b.customer_name || null,
+        customer_phone: b.customer_phone || null,
+        customer_email: b.customer_email || null,
+        total_price: parseFloat(b.total_price) || 0,
+        deposit_amount: parseFloat(b.deposit_amount) || 0,
+        stripe_session_id: session.id,
+        stripe_session_url: session.url,
+        status: 'pending_payment',
+        expires_at: expiresAt.toISOString()
+      }));
+
+      const { error: insertErr } = await supabase.from('booking_holds').insert(rowsToInsert);
+      if (insertErr) throw insertErr;
+
+      return res.status(200).json({
+        hold_id: holdIds[0],
+        hold_ids: holdIds,
+        short_token: shortTokens[0],
+        short_url: `${origin}/pay/${shortTokens[0]}`,
+        expires_at: expiresAt.toISOString()
+      });
+    }
     
     // Validate essential payload fields
     if (!payload.boat_id || !payload.booking_date || !payload.start_time || !payload.duration_hours || payload.deposit_amount === undefined || payload.total_price === undefined) {

@@ -51,7 +51,9 @@ module.exports = async (req, res) => {
     const session = event.data.object;
 
     const bookingId = session.metadata?.booking_id;
+    const bookingIdsRaw = session.metadata?.booking_ids;
     const holdId = session.metadata?.hold_id;
+    const holdIdsRaw = session.metadata?.hold_ids;
     const paymentType = session.metadata?.payment_type;
 
     // Initialize Supabase admin client
@@ -59,32 +61,125 @@ module.exports = async (req, res) => {
     const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
     const supabase = createClient(supabaseUrl, supabaseServiceKey);
 
-    if (holdId) {
-      // This is a new temporary hold being paid
-      const { data: hold, error: fetchError } = await supabase
+    if (holdId || holdIdsRaw) {
+      // Single or multi-boat temporary hold(s) being paid
+      const targetHoldIds = holdIdsRaw
+        ? String(holdIdsRaw).split(',').map(s => s.trim()).filter(Boolean)
+        : [holdId];
+
+      const { data: holds, error: fetchError } = await supabase
         .from('booking_holds')
         .select('*')
-        .eq('id', holdId)
-        .single();
+        .in('id', targetHoldIds);
 
-      if (fetchError || !hold) {
-        console.error(`Hold not found: ${holdId}`);
+      if (fetchError || !holds || holds.length === 0) {
+        console.error(`Hold(s) not found: ${targetHoldIds.join(',')}`);
         return res.status(404).send('Hold not found');
       }
 
-      if (hold.status === 'pending_payment') {
+      const pendingIds = holds.filter(h => h.status === 'pending_payment').map(h => h.id);
+      if (pendingIds.length > 0) {
         const { error: updateError } = await supabase
           .from('booking_holds')
           .update({ status: 'paid' })
-          .eq('id', holdId);
+          .in('id', pendingIds);
 
         if (updateError) {
-          console.error('Error updating hold:', updateError);
+          console.error('Error updating hold(s):', updateError);
           return res.status(500).send('Error updating hold');
         }
-        console.log(`Hold ${holdId} updated to paid.`);
+        console.log(`Hold(s) ${pendingIds.join(',')} updated to paid.`);
       } else {
-        console.log(`Hold ${holdId} is already ${hold.status}, ignoring webhook.`);
+        console.log(`Hold(s) ${targetHoldIds.join(',')} already updated, ignoring webhook.`);
+      }
+    } else if (bookingIdsRaw && String(bookingIdsRaw).includes(',')) {
+      // Combined Multi-Boat Group Deposit Payment
+      const groupBookingIds = String(bookingIdsRaw).split(',').map(s => s.trim()).filter(Boolean);
+      const { data: groupBookings, error: fetchErr } = await supabase
+        .from('bookings')
+        .select('*')
+        .in('id', groupBookingIds);
+
+      if (fetchErr || !groupBookings || groupBookings.length === 0) {
+        console.error(`Group bookings not found: ${bookingIdsRaw}`);
+        return res.status(404).send('Group bookings not found');
+      }
+
+      // Also mark any associated booking_holds for this stripe session as paid
+      await supabase
+        .from('booking_holds')
+        .update({ status: 'paid' })
+        .eq('stripe_session_id', session.id);
+
+      const orderedBookings = groupBookingIds
+        .map(id => groupBookings.find(b => b.id === id))
+        .filter(Boolean);
+
+      const totalPaidDollars = session.amount_total ? (session.amount_total / 100) : 0;
+      const plannedDepositsSum = orderedBookings.reduce((sum, b) => sum + (parseFloat(b.deposit_amount) || 0), 0);
+      const extraDelta = totalPaidDollars > 0 ? (totalPaidDollars - plannedDepositsSum) : 0;
+
+      for (let idx = 0; idx < orderedBookings.length; idx++) {
+        const b = orderedBookings[idx];
+        const plannedDep = parseFloat(b.deposit_amount || 0);
+        // Credit each boat its exact deposit; any rounding/add-on delta lands on Boat 1
+        const boatDepositPaid = Math.max(0, plannedDep + (idx === 0 ? extraDelta : 0));
+        const totPrice = parseFloat(b.total_price || b.amount || 0);
+        const refAmount = parseFloat(b.refunded_amount || 0);
+        const newRem = Math.max(0, totPrice - (boatDepositPaid - refAmount));
+
+        const { error: updErr } = await supabase
+          .from('bookings')
+          .update({
+            stripe_session_id: session.id,
+            status: newRem <= 0.01 && totPrice > 0 ? 'completed' : 'confirmed',
+            payment_method: 'stripe',
+            deposit_amount: Number(boatDepositPaid.toFixed(2)),
+            remaining_balance: Number(newRem.toFixed(2))
+          })
+          .eq('id', b.id);
+
+        if (updErr) {
+          console.error(`Error updating group booking ${b.id}:`, updErr);
+        }
+      }
+
+      // Send Admin Notification for Group Payment
+      try {
+        const { data: notifSetting } = await supabase.from('site_settings').select('value').eq('key', 'admin_notifications').single();
+        let adminNotifications = (notifSetting && notifSetting.value && Array.isArray(notifSetting.value)) ? notifSetting.value : [];
+        const { data: subSettings } = await supabase.from('site_settings').select('value').eq('key', 'push_subscriptions').single();
+        const subscriptions = (subSettings && subSettings.value && Array.isArray(subSettings.value)) ? subSettings.value : [];
+
+        const amountFormatted = totalPaidDollars.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
+        const summaryList = orderedBookings.map(b => `${b.boat_name || 'Charter'} (${b.customer_name || 'Guest'})`).join(' & ');
+        const notifMsg = `Group deposit of ${amountFormatted} received for ${orderedBookings.length} yachts: ${summaryList}.`;
+
+        adminNotifications.unshift({
+          id: 'notif_' + Math.random().toString(36).substr(2, 9),
+          title: 'Group Charter Deposit Received',
+          message: notifMsg,
+          time: new Date().toISOString(),
+          read: false
+        });
+        if (adminNotifications.length > 50) adminNotifications = adminNotifications.slice(0, 50);
+
+        await supabase.from('site_settings').upsert({
+          key: 'admin_notifications',
+          value: adminNotifications,
+          updated_at: new Date().toISOString()
+        });
+
+        if (subscriptions.length > 0) {
+          const payload = JSON.stringify({
+            title: 'Group Deposit Received!',
+            body: notifMsg,
+            url: '/admin/dashboard.html'
+          });
+          await Promise.all(subscriptions.map(sub => webpush.sendNotification(sub, payload).catch(() => {})));
+        }
+      } catch (notifErr) {
+        console.error('Failed to send group notifications:', notifErr);
       }
     } else if (bookingId) {
       // Legacy flow: existing confirmed booking getting paid

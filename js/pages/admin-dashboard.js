@@ -17,6 +17,7 @@ import { calculateCharterPricing } from '../utils/pricing.js';
 import { clearCache } from '../utils/cache.js';
 import { resolveBoatCoords, saveBoatCoords, getSavedCoords, geocodeAddress, normalizeAddress, loadSavedCoords, searchSouthFloridaAddresses } from '../services/geo.js';
 import { ensureLeaflet } from '../utils/leaflet-loader.js';
+import { initGroupBookingController, getBookingGroupInfo, renderGroupCharterBadgeHtml, parseGroupCharterTag } from '../components/group-booking.js';
 
 // Expose showToast globally
 window.showToast = showToast;
@@ -161,6 +162,10 @@ window.openNewBookingModal = async function(prefill = {}) {
 
     if (typeof window.setBookingModalMode === 'function') {
       window.setBookingModalMode('edit');
+    }
+
+    if (typeof window.resetGroupBookingModal === 'function') {
+      window.resetGroupBookingModal({ isEditExisting: false });
     }
   } catch (err) {
     console.warn('Error setting fields in openNewBookingModal:', err);
@@ -5728,7 +5733,7 @@ EXTRACTION RULES:
         .split('\n')
         .filter(l => {
           const t = l.trim();
-          return !t.startsWith('[OwnerPayout:') && !t.startsWith('[AssignedRep:') && !t.startsWith('[Booked By Staff:');
+          return !t.startsWith('[OwnerPayout:') && !t.startsWith('[AssignedRep:') && !t.startsWith('[Booked By Staff:') && !t.startsWith('[GroupCharter:');
         })
         .join('\n')
         .trim();
@@ -7217,6 +7222,18 @@ EXTRACTION RULES:
     }
     if (searchInput) searchInput.addEventListener('input', renderManifestTable);
 
+    // Initialize Multi-Boat Group Charter Controller
+    initGroupBookingController({
+      supabase,
+      getFleet: () => (fleetCache && fleetCache.length > 0 ? fleetCache : (window._fleetCache || [])),
+      getBookings: () => (bookingsCache && bookingsCache.length > 0 ? bookingsCache : (window.bookingsCache || [])),
+      getStaffUsers: () => (staffUsersCache && staffUsersCache.length > 0 ? staffUsersCache : (window.staffUsersCache || [])),
+      reloadBookings: (force) => loadBookings(force),
+      stripSystemTags: stripVisibleBookingSystemTags,
+      getAllSettings,
+      showToast
+    });
+
     // Searchable Boat Dropdown Events
     const boatSearchInput = document.getElementById('book-boat-search-input');
     const boatToggle = document.getElementById('book-boat-dropdown-toggle');
@@ -7464,7 +7481,13 @@ EXTRACTION RULES:
       const dateSel = document.getElementById('book-date')?.value;
       const portalBtn = document.getElementById('top-send-portal-btn');
       if (portalBtn) {
-        portalBtn.disabled = !(boatSel && dateSel && startTimeVal && durationVal);
+        if (typeof window.isGroupBookingActive === 'function' && window.isGroupBookingActive()) {
+          const gState = window.__groupBookingState;
+          const allBoatsSelected = Boolean(boatSel) && (gState?.slots || []).every((s, idx) => idx === gState.activeIdx ? Boolean(boatSel) : Boolean(s.boatId));
+          portalBtn.disabled = !(allBoatsSelected && dateSel && startTimeVal && durationVal);
+        } else {
+          portalBtn.disabled = !(boatSel && dateSel && startTimeVal && durationVal);
+        }
       }
     };
 
@@ -7530,14 +7553,29 @@ EXTRACTION RULES:
               const capText = capRate > 0 ? ` (Captain: $${capRate}/hr · $${capTotal} total)` : ' ⚠️ Captain Rate Missing';
               return `<option value="${p.duration_hours}">${escapeHtml(p.duration_label)} - Boat: $${boatP.toLocaleString()}${capText}</option>`;
             }).join('');
-          } else {
+            } else {
             durationEl.innerHTML = '<option value="4">4 Hours (Default) - Custom Pricing</option>';
           }
+        }
+        // In Group Charter Mode, keep the shared duration locked in across all boats
+        const sharedGroupDur = typeof window.getGroupSharedDuration === 'function' ? window.getGroupSharedDuration() : null;
+        if (sharedGroupDur && id) {
+          const hasOpt = Array.from(durationEl.options).some(o => String(o.value) === String(sharedGroupDur));
+          if (!hasOpt) {
+            const opt = document.createElement('option');
+            opt.value = String(sharedGroupDur);
+            opt.textContent = `${sharedGroupDur} Hours (Shared Group Duration)`;
+            durationEl.appendChild(opt);
+          }
+          durationEl.value = String(sharedGroupDur);
         }
       }
 
       updateDynamicPrice();
       window.updateEndTime();
+      if (typeof window.notifyGroupBoatChanged === 'function') {
+        setTimeout(() => window.notifyGroupBoatChanged(), 80);
+      }
     };
 
     window.renderBoatDropdownOptions = (filter = '') => {
@@ -8515,6 +8553,9 @@ EXTRACTION RULES:
 
     if (genLinkBtn) {
       genLinkBtn.addEventListener('click', async () => {
+        if (typeof window.isGroupBookingActive === 'function' && window.isGroupBookingActive()) {
+          return window.handleGroupStripeHoldLink();
+        }
         const boatId = document.getElementById('book-boat-select')?.value;
         const bookDate = document.getElementById('book-date')?.value;
         const bookTime = document.getElementById('book-time')?.value;
@@ -8713,6 +8754,10 @@ EXTRACTION RULES:
     if (form) {
       form.addEventListener('submit', async (e) => {
         e.preventDefault();
+
+        if (typeof window.isGroupBookingActive === 'function' && window.isGroupBookingActive()) {
+          return window.handleGroupBookingSubmit();
+        }
         
         const id = document.getElementById('booking-id').value;
         const isStripe = document.getElementById('book-pay-method')?.value === 'stripe';
@@ -8826,6 +8871,7 @@ EXTRACTION RULES:
             .filter(l => {
               const t = l.trim();
               if (t.startsWith('[OwnerPayout:')) return true;
+              if (t.startsWith('[GroupCharter:')) return true;
               if (!repTagToSave && t.startsWith('[Booked By Staff:')) return true;
               return false;
             });
@@ -9200,6 +9246,7 @@ EXTRACTION RULES:
 
       const ownerPayout = getOwnerPayoutForBooking(b);
       const settledBubble = ownerPayout.isSettled ? renderSettledBubbleHtml(b.id) : '';
+      const groupBubble = renderGroupCharterBadgeHtml(b, bookingsCache, { compact: true });
 
       return `
         <div class="flex items-center justify-between p-3 rounded-xl border border-slate-200/80 hover:border-secondary/50 hover:shadow-xs transition-all bg-white group cursor-pointer" onclick="document.querySelector('[data-section=bookings]').click(); setTimeout(() => window.editBooking('${b.id}'), 200)">
@@ -9222,6 +9269,7 @@ EXTRACTION RULES:
           <div class="flex items-center gap-2">
             <div class="flex flex-col items-end gap-1">
               <div class="flex items-center gap-1.5 flex-wrap justify-end">
+                ${groupBubble}
                 ${settledBubble}
                 ${statusBadge}
               </div>
@@ -9318,7 +9366,9 @@ EXTRACTION RULES:
         const matchName = (b.customer_name || '').toLowerCase().includes(query);
         const matchPhone = (b.customer_phone || '').toLowerCase().includes(query);
         const matchBoat = (b.boat_name || '').toLowerCase().includes(query);
-        if (!matchName && !matchPhone && !matchBoat) return false;
+        const grp = parseGroupCharterTag(b.special_requests);
+        const matchGroup = grp ? grp.groupId.toLowerCase().includes(query) || 'group'.includes(query) : false;
+        if (!matchName && !matchPhone && !matchBoat && !matchGroup) return false;
       }
       return true;
     });
@@ -9348,6 +9398,8 @@ EXTRACTION RULES:
       const ownerPayout = getOwnerPayoutForBooking(b);
       const cleanNotes = stripVisibleBookingSystemTags(b.special_requests);
       const repName = getBookingRepName(b);
+      const groupInfo = getBookingGroupInfo(b, bookingsCache);
+      const groupBadgeHtml = renderGroupCharterBadgeHtml(b, bookingsCache);
       const ownerTableSummary = ownerPayout.isSettled
         ? `Settled ($${ownerPayout.wholesaleRate.toFixed(2)}) ✓`
         : (!ownerPayout.hasWholesaleRate
@@ -9357,7 +9409,7 @@ EXTRACTION RULES:
                 : `Wholesale $${ownerPayout.wholesaleRate.toFixed(2)}`));
 
       return `
-        <tr class="hover:bg-slate-50/80 transition-colors ${isHighlight ? 'bg-amber-50/40' : (isToday ? 'bg-sky-50/30' : '')}">
+        <tr data-group-charter="${groupInfo ? escapeHtml(groupInfo.groupId) : ''}" data-booking-row-id="${b.id}" class="hover:bg-slate-50/80 transition-colors ${isHighlight ? 'bg-amber-50/40' : (isToday ? 'bg-sky-50/30' : '')}">
           <td class="p-3 whitespace-nowrap">
             <p class="font-bold text-slate-900 font-mono tabular-nums text-sm flex items-center gap-1.5">
               ${isToday ? '<span class="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse inline-block" title="Departing Today"></span>' : ''}
@@ -9368,6 +9420,7 @@ EXTRACTION RULES:
           <td class="p-3">
             <p class="font-bold text-secondary text-sm">${escapeHtml(b.boat_name || '')}</p>
             <p class="text-[11px] font-mono tabular-nums text-slate-500">${b.duration_hours} hr charter</p>
+            ${groupBadgeHtml ? `<div class="mt-1">${groupBadgeHtml}</div>` : ''}
           </td>
           <td class="p-3">
             <p class="font-bold text-slate-900 text-sm">${escapeHtml(b.customer_name || '')}</p>
@@ -9461,6 +9514,8 @@ EXTRACTION RULES:
         const ownerPayout = getOwnerPayoutForBooking(b);
         const cleanCardNotes = stripVisibleBookingSystemTags(b.special_requests);
         const cardRepName = getBookingRepName(b);
+        const cardGroupInfo = getBookingGroupInfo(b, bookingsCache);
+        const cardGroupBadgeHtml = renderGroupCharterBadgeHtml(b, bookingsCache);
         const ownerCardSummary = ownerPayout.isSettled
           ? `Settled ($${ownerPayout.wholesaleRate.toFixed(2)}) ✓`
           : (!ownerPayout.hasWholesaleRate
@@ -9470,7 +9525,7 @@ EXTRACTION RULES:
                   : `Wholesale $${ownerPayout.wholesaleRate.toFixed(2)}`));
 
         return `
-          <div class="${isHighlight ? 'bg-amber-50/30' : 'bg-surface-container-lowest'} border ${isToday ? 'border-secondary ring-1 ring-secondary/30' : 'border-outline-variant'} rounded-2xl p-4 sm:p-5 shadow-xs hover:shadow-md transition-all flex flex-col justify-between relative overflow-hidden">
+          <div data-group-charter="${cardGroupInfo ? escapeHtml(cardGroupInfo.groupId) : ''}" data-booking-row-id="${b.id}" class="${isHighlight ? 'bg-amber-50/30' : 'bg-surface-container-lowest'} border ${isToday ? 'border-secondary ring-1 ring-secondary/30' : 'border-outline-variant'} rounded-2xl p-4 sm:p-5 shadow-xs hover:shadow-md transition-all flex flex-col justify-between relative overflow-hidden">
             ${isToday ? '<div class="absolute top-0 right-0 bg-[#0b1528] text-[#38bdf8] text-[9px] font-black px-2.5 py-0.5 rounded-bl-xl uppercase tracking-wider">DEPARTING TODAY</div>' : ''}
             <div>
               <div class="flex items-center justify-between gap-2 mb-3 ${isToday ? 'mt-2' : ''}">
@@ -9485,6 +9540,7 @@ EXTRACTION RULES:
                   ${statusBadge}
                 </div>
               </div>
+              ${cardGroupBadgeHtml ? `<div class="mb-2.5">${cardGroupBadgeHtml}</div>` : ''}
 
               <div class="space-y-1.5 mb-3 bg-slate-50/80 p-3 rounded-xl border border-slate-200/70 text-xs">
                 <div class="flex justify-between text-slate-900 font-semibold">
@@ -11187,6 +11243,18 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
             });
             return;
           }
+          if (line.trim().startsWith('[GroupCharter:')) {
+            const gInfo = getBookingGroupInfo(b, bookingsCache);
+            if (gInfo) {
+              logs.push({
+                icon: 'groups',
+                color: 'text-indigo-600',
+                title: `Group Charter (${gInfo.slotNum} of ${gInfo.totalSlots})`,
+                desc: `Group ${escapeHtml(gInfo.groupId)}${gInfo.siblings.length ? ' • Linked w/ ' + gInfo.siblings.map(s => escapeHtml(s.boat_name || 'Yacht')).join(', ') : ''}`
+              });
+            }
+            return;
+          }
           if (line.trim().startsWith('[AssignedRep:') || line.trim().startsWith('[Booked By Staff:')) {
             const auditRepName = getBookingRepName(b);
             if (auditRepName) {
@@ -11291,6 +11359,9 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
       }
       if (typeof window.updateBookingModalOwnerPayout === 'function') {
         window.updateBookingModalOwnerPayout(b.id);
+      }
+      if (typeof window.resetGroupBookingModal === 'function') {
+        window.resetGroupBookingModal({ isEditExisting: true, existingBooking: b });
       }
 
       const titleEl = document.getElementById('booking-modal-title');
@@ -11402,7 +11473,7 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
           const customMatch = line.match(/^\[Custom Addon: (.*?)(?: \(\$([0-9.]+)\))?\]$/);
           const discountMatch = line.match(/^\[Discount: -\$([0-9.]+)\]$/);
           
-          if (line.trim().startsWith('[OwnerPayout:') || line.trim().startsWith('[AssignedRep:') || line.trim().startsWith('[Booked By Staff:')) {
+          if (line.trim().startsWith('[OwnerPayout:') || line.trim().startsWith('[AssignedRep:') || line.trim().startsWith('[Booked By Staff:') || line.trim().startsWith('[GroupCharter:')) {
             // Keep internal system tags out of customer notes field (re-attached on save)
             return;
           }
@@ -11632,7 +11703,7 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
               <td class="text-right">$${lineTotal.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</td>
             </tr>
           `;
-        } else if (line.trim() && !line.trim().startsWith('[OwnerPayout:') && !line.trim().startsWith('[AssignedRep:') && !line.trim().startsWith('[Booked By Staff:')) {
+        } else if (line.trim() && !line.trim().startsWith('[OwnerPayout:') && !line.trim().startsWith('[AssignedRep:') && !line.trim().startsWith('[Booked By Staff:') && !line.trim().startsWith('[GroupCharter:')) {
           otherNotes.push(line);
         }
       });
@@ -13640,7 +13711,7 @@ window.setBookingModalMode = (mode) => {
   const form = document.getElementById('booking-form');
   if (!form) return;
   const els = form.querySelectorAll('input, select, textarea');
-  const buttons = form.querySelectorAll('button:not([type="submit"]):not(#toggle-edit-mode-btn):not(#cancel-booking-btn):not(#close-booking-modal):not(#refund-booking-btn):not(#charge-balance-modal-btn):not(#send-portal-link-btn):not(#delete-booking-btn)');
+  const buttons = form.querySelectorAll('button:not([type="submit"]):not(#toggle-edit-mode-btn):not(#cancel-booking-btn):not(#close-booking-modal):not(#refund-booking-btn):not(#charge-balance-modal-btn):not(#send-portal-link-btn):not(#delete-booking-btn):not(.group-sister-jump-btn):not(#add-group-boat-btn):not(#group-add-another-tab-btn)');
   
   // Inject Edit button if missing
   let editBtn = document.getElementById('toggle-edit-mode-btn');
@@ -13666,6 +13737,7 @@ window.setBookingModalMode = (mode) => {
       }
     });
     buttons.forEach(btn => btn.classList.add('hidden'));
+    document.getElementById('add-group-boat-btn')?.classList.add('hidden');
 
     if (saveBtn) saveBtn.classList.add('hidden');
     if (cancelBtn) {
@@ -13687,6 +13759,8 @@ window.setBookingModalMode = (mode) => {
       el.readOnly = false;
     });
     buttons.forEach(btn => btn.classList.remove('hidden'));
+    const isNewSingle = !document.getElementById('booking-id')?.value && !(typeof window.isGroupBookingActive === 'function' && window.isGroupBookingActive());
+    document.getElementById('add-group-boat-btn')?.classList.toggle('hidden', !isNewSingle);
 
     if (saveBtn) saveBtn.classList.remove('hidden');
     if (cancelBtn) {
@@ -13723,6 +13797,9 @@ document.addEventListener('DOMContentLoaded', () => {
   const topPortalBtn = document.getElementById('top-send-portal-btn');
   if (topPortalBtn) {
     topPortalBtn.addEventListener('click', async () => {
+      if (typeof window.isGroupBookingActive === 'function' && window.isGroupBookingActive()) {
+        return window.handleGroupSendPortal();
+      }
       let id = document.getElementById('booking-id').value;
       const boatSelect = document.getElementById('book-boat-select');
       const boat_id = boatSelect.value || null;
