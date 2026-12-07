@@ -20,8 +20,20 @@ import { ensureLeaflet } from '../utils/leaflet-loader.js';
 import { initGroupBookingController, getBookingGroupInfo, renderGroupCharterBadgeHtml, parseGroupCharterTag } from '../components/group-booking.js';
 import { buildSmartBoatSeoCopy, generateAiBoatSeoCopy } from '../utils/seo-boat-generator.js';
 
-// Expose showToast globally
+// Expose showToast & supabase globally
 window.showToast = showToast;
+window.supabase = supabase;
+
+async function getAdminAuthHeaders(includeJsonContentType = true) {
+  const headers = includeJsonContentType ? { 'Content-Type': 'application/json' } : {};
+  try {
+    const { data } = await supabase.auth.getSession();
+    if (data?.session?.access_token) {
+      headers['Authorization'] = `Bearer ${data.session.access_token}`;
+    }
+  } catch (e) {}
+  return headers;
+}
 
 // ─── CRITICAL: Define booking modal functions at MODULE TOP LEVEL ─────────
 // These MUST be available immediately when the module loads, not deferred
@@ -3263,7 +3275,8 @@ EXTRACTION RULES:
           } else if (link.startsWith('http')) {
             // GENERIC GALLERY URL (Aryeo, MLS, Property Galleries, etc.)
             if (cloudStatus) cloudStatus.textContent = 'Scraping gallery for photos...';
-            const scrapeRes = await fetch(`/api/scrape-images?url=${encodeURIComponent(link)}`);
+            const scrapeHeaders = await getAdminAuthHeaders(false);
+            const scrapeRes = await fetch(`/api/scrape-images?url=${encodeURIComponent(link)}`, { headers: scrapeHeaders });
             if (!scrapeRes.ok) throw new Error('Gallery Scraper Error: ' + await scrapeRes.text());
             
             let scrapeData = {}; try { const text = await scrapeRes.text(); if (text && text !== 'undefined' && text !== 'null') scrapeData = JSON.parse(text); } catch(e) { throw new Error('Failed to parse gallery images JSON'); }
@@ -4568,9 +4581,10 @@ EXTRACTION RULES:
             
             const newPwd = document.getElementById('staff-new-password')?.value;
             if (newPwd) {
+              const authHeaders = await getAdminAuthHeaders(true);
               const res = await fetch('/api/update-user-password', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: authHeaders,
                 body: JSON.stringify({ id, password: newPwd })
               });
               const resData = await res.json();
@@ -4580,9 +4594,10 @@ EXTRACTION RULES:
               showToast('Employee updated successfully!');
             }
           } else {
+            const authHeaders = await getAdminAuthHeaders(true);
             const res = await fetch('/api/create-user', {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              headers: authHeaders,
               body: JSON.stringify(payload)
             });
             const resData = await res.json();
@@ -13915,9 +13930,10 @@ window.openRefundModal = (booking) => {
 
         if (method === 'stripe') {
           // Stripe Card Refund
+          const authHeaders = await getAdminAuthHeaders(true);
           const res = await fetch('/api/refund', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: authHeaders,
             body: JSON.stringify({ booking_id: bookingId, amount, reason })
           });
           const data = await res.json();

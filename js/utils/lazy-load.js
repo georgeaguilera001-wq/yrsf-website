@@ -48,6 +48,9 @@ function lazyLoadElement(el) {
         el.src = 'https://placehold.co/600x400/1e293b/94a3b8?text=No+Photo';
       };
       el.src = src;
+      if (el.complete && el.naturalWidth > 0) {
+        el.classList.add('loaded');
+      }
     } else if (el.tagName === 'VIDEO') {
       el.src = src;
       el.load();

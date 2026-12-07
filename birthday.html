@@ -15,31 +15,25 @@
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23455f88'><path d='M20 21c-1.39 0-2.78-.47-4-1.32-2.44 1.71-5.56 1.71-8 0C6.78 20.53 5.39 21 4 21H2v2h2c1.38 0 2.74-.35 4-.99 2.52 1.29 5.48 1.29 8 0 1.26.65 2.62.99 4 .99h2v-2h-2zM3.95 19H4c1.6 0 3.02-.88 4-2 .98 1.12 2.4 2 4 2s3.02-.88 4-2c.98 1.12 2.4 2 4 2h.05l1.89-6.68c.08-.26.06-.54-.06-.78s-.34-.42-.6-.5L20 10.62V6c0-1.1-.9-2-2-2h-3V1H9v3H6c-1.1 0-2 .9-2 2v4.62l-1.29.42c-.26.08-.48.26-.6.5s-.15.52-.06.78L3.95 19zM6 6h12v3.97L12 8 6 9.97V6z'/></svg>" type="image/svg+xml" />
 <script>
   if ('serviceWorker' in navigator) {
+    const hadController = !!navigator.serviceWorker.controller;
     navigator.serviceWorker.register('/sw.js').then(reg => {
       reg.update();
     }).catch(e => console.warn('Root SW reg failed:', e));
     let refreshing = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (!refreshing) {
+      if (hadController && !refreshing) {
         refreshing = true;
         window.location.reload();
       }
     });
   }
 </script>
-<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&display=swap" rel="stylesheet"/>
-<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet"/>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+  <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400..600,0..1,0&display=block" rel="stylesheet"/>
 <link rel="stylesheet" href="/css/tailwind.css"/>
 <link rel="stylesheet" href="/css/shared.css"/>
-<script>
-    try {
-        if (localStorage.theme === 'dark' || (!('theme' in localStorage) && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
-            document.documentElement.classList.add('dark');
-        } else {
-            document.documentElement.classList.remove('dark');
-        }
-    } catch (_) {}
-</script>
 <!-- Google tag (gtag.js) -->
 <script async src="https://www.googletagmanager.com/gtag/js?id=G-PTZSX7KML5"></script>
 <script>
@@ -58,7 +52,7 @@
   <!-- Hero Section -->
   <section class="relative pt-32 pb-20 lg:pt-40 lg:pb-28 overflow-hidden bg-inverse-surface">
     <div class="absolute inset-0 z-0">
-      <img src="https://images.unsplash.com/photo-1543007631-155e884e9d0e?auto=format&fit=crop&q=80&w=2000" alt="Birthday Yacht Celebration" class="w-full h-full object-cover opacity-40">
+      <img src="https://images.unsplash.com/photo-1543007631-155e884e9d0e?auto=format&fit=crop&q=80&w=2000" alt="Birthday Yacht Celebration" class="w-full h-full object-cover opacity-40" fetchpriority="high" decoding="async">
       <div class="absolute inset-0 bg-gradient-to-t from-inverse-surface via-inverse-surface/60 to-transparent"></div>
     </div>
     <div class="max-w-container-max mx-auto px-lg relative z-10 text-center">
@@ -79,25 +73,25 @@
       </div>
       <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
         <div class="relative rounded-2xl overflow-hidden group h-64 md:h-80 cursor-pointer experience-cta" data-message="I am interested in an Elegant Birthday setup.">
-          <img src="https://images.unsplash.com/photo-1517260739337-6799d239ce83?auto=format&fit=crop&q=80&w=800" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500">
+          <img src="https://images.unsplash.com/photo-1517260739337-6799d239ce83?auto=format&fit=crop&q=80&w=800" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" loading="lazy" decoding="async" alt="Miami Yacht Experience">
           <div class="absolute inset-0 bg-black/40 group-hover:bg-black/50 transition-colors flex items-center justify-center">
             <h3 class="text-white text-2xl font-bold tracking-wide">Elegant Birthday</h3>
           </div>
         </div>
         <div class="relative rounded-2xl overflow-hidden group h-64 md:h-80 cursor-pointer experience-cta" data-message="I am interested in a Party Birthday setup.">
-          <img src="https://images.unsplash.com/photo-1533174000277-3e617a221f7d?auto=format&fit=crop&q=80&w=800" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500">
+          <img src="https://images.unsplash.com/photo-1533174000277-3e617a221f7d?auto=format&fit=crop&q=80&w=800" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" loading="lazy" decoding="async" alt="Miami Yacht Experience">
           <div class="absolute inset-0 bg-black/40 group-hover:bg-black/50 transition-colors flex items-center justify-center">
             <h3 class="text-white text-2xl font-bold tracking-wide">Party Birthday</h3>
           </div>
         </div>
         <div class="relative rounded-2xl overflow-hidden group h-64 md:h-80 cursor-pointer experience-cta" data-message="I am interested in a Sandbar Birthday setup.">
-          <img src="https://images.unsplash.com/photo-1544551763-46a013bb70d5?auto=format&fit=crop&q=80&w=800" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500">
+          <img src="https://images.unsplash.com/photo-1544551763-46a013bb70d5?auto=format&fit=crop&q=80&w=800" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" loading="lazy" decoding="async" alt="Miami Yacht Experience">
           <div class="absolute inset-0 bg-black/40 group-hover:bg-black/50 transition-colors flex items-center justify-center">
             <h3 class="text-white text-2xl font-bold tracking-wide">Sandbar Birthday</h3>
           </div>
         </div>
         <div class="relative rounded-2xl overflow-hidden group h-64 md:h-80 cursor-pointer experience-cta" data-message="I am interested in a Sunset Birthday setup.">
-          <img src="https://images.unsplash.com/photo-1505993597083-3bd19fd75e77?auto=format&fit=crop&q=80&w=800" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500">
+          <img src="https://images.unsplash.com/photo-1505993597083-3bd19fd75e77?auto=format&fit=crop&q=80&w=800" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" loading="lazy" decoding="async" alt="Miami Yacht Experience">
           <div class="absolute inset-0 bg-black/40 group-hover:bg-black/50 transition-colors flex items-center justify-center">
             <h3 class="text-white text-2xl font-bold tracking-wide">Sunset Birthday</h3>
           </div>
@@ -115,7 +109,7 @@
       <div class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-4">
         <div class="bg-white p-4 rounded-xl text-center shadow-sm">
           <span class="material-symbols-outlined text-secondary text-3xl mb-2">celebration</span>
-          <p class="font-label-md text-xs">Balloons & DÃ©cor</p>
+          <p class="font-label-md text-xs">Balloons &amp; Décor</p>
         </div>
         <div class="bg-white p-4 rounded-xl text-center shadow-sm">
           <span class="material-symbols-outlined text-secondary text-3xl mb-2">cake</span>
@@ -166,11 +160,11 @@
       <h2 class="font-display-lg text-headline-md text-white">See How Others Celebrated</h2>
     </div>
     <div class="flex gap-4 overflow-x-auto pb-8 px-4 snap-x">
-      <img src="https://images.unsplash.com/photo-1522080351717-d232dd75a967?auto=format&fit=crop&q=80&w=400&h=500" class="w-64 h-80 object-cover rounded-2xl flex-shrink-0 snap-center shadow-lg">
-      <img src="https://images.unsplash.com/photo-1513278974582-3e1b4a4fa21e?auto=format&fit=crop&q=80&w=400&h=500" class="w-64 h-80 object-cover rounded-2xl flex-shrink-0 snap-center shadow-lg">
-      <img src="https://images.unsplash.com/photo-1541525946399-5221045a4985?auto=format&fit=crop&q=80&w=400&h=500" class="w-64 h-80 object-cover rounded-2xl flex-shrink-0 snap-center shadow-lg">
-      <img src="https://images.unsplash.com/photo-1565886714088-348d4fb1758c?auto=format&fit=crop&q=80&w=400&h=500" class="w-64 h-80 object-cover rounded-2xl flex-shrink-0 snap-center shadow-lg">
-      <img src="https://images.unsplash.com/photo-1473116763249-2faaef81ccda?auto=format&fit=crop&q=80&w=400&h=500" class="w-64 h-80 object-cover rounded-2xl flex-shrink-0 snap-center shadow-lg">
+      <img src="https://images.unsplash.com/photo-1522080351717-d232dd75a967?auto=format&fit=crop&q=80&w=400&h=500" class="w-64 h-80 object-cover rounded-2xl flex-shrink-0 snap-center shadow-lg" loading="lazy" decoding="async" alt="Miami Yacht Experience">
+      <img src="https://images.unsplash.com/photo-1513278974582-3e1b4a4fa21e?auto=format&fit=crop&q=80&w=400&h=500" class="w-64 h-80 object-cover rounded-2xl flex-shrink-0 snap-center shadow-lg" loading="lazy" decoding="async" alt="Miami Yacht Experience">
+      <img src="https://images.unsplash.com/photo-1541525946399-5221045a4985?auto=format&fit=crop&q=80&w=400&h=500" class="w-64 h-80 object-cover rounded-2xl flex-shrink-0 snap-center shadow-lg" loading="lazy" decoding="async" alt="Miami Yacht Experience">
+      <img src="https://images.unsplash.com/photo-1565886714088-348d4fb1758c?auto=format&fit=crop&q=80&w=400&h=500" class="w-64 h-80 object-cover rounded-2xl flex-shrink-0 snap-center shadow-lg" loading="lazy" decoding="async" alt="Miami Yacht Experience">
+      <img src="https://images.unsplash.com/photo-1473116763249-2faaef81ccda?auto=format&fit=crop&q=80&w=400&h=500" class="w-64 h-80 object-cover rounded-2xl flex-shrink-0 snap-center shadow-lg" loading="lazy" decoding="async" alt="Miami Yacht Experience">
     </div>
   </section>
 

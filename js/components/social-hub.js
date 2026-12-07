@@ -921,7 +921,7 @@ function renderSocialQueue() {
   }
 
   if (filtered.length === 0) {
-    tbodyEl.innerHTML = `<tr><td col-span="5" class="py-8 text-center text-on-surface-variant">No social posts found for this status. Click "Create New Post" to start composing!</td></tr>`;
+    tbodyEl.innerHTML = `<tr><td colspan="5" class="py-8 text-center text-on-surface-variant">No social posts found for this status. Click "Create New Post" to start composing!</td></tr>`;
     return;
   }
 

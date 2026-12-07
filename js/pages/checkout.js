@@ -21,7 +21,7 @@ function isPlaceholderName(name) {
   return !n || n === 'tbd' || n === 'guest' || /^boat\s*\d+\s*guest$/.test(n) || /^pending\b/.test(n);
 }
 
-document.addEventListener('DOMContentLoaded', async () => {
+async function initCheckoutPage() {
   initNavbar();
   initFooter();
 
@@ -145,7 +145,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 </div>
                 <div>
                   <label class="block font-bold text-sm text-on-surface mb-1">Guests on Boat ${idx + 1} *</label>
-                  <input type="number" required min="1" max="13" value="${escapeHtml(String(preGuests))}" class="rep-guests w-full px-4 py-2 bg-white border border-outline-variant rounded-lg focus:ring-2 focus:ring-secondary"/>
+                  <input type="number" required min="1" max="150" value="${escapeHtml(String(preGuests))}" class="rep-guests w-full px-4 py-2 bg-white border border-outline-variant rounded-lg focus:ring-2 focus:ring-secondary"/>
                 </div>
               </div>
 
@@ -506,4 +506,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       payBtn.innerHTML = originalText;
     }
   });
-});
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', initCheckoutPage);
+} else {
+  initCheckoutPage();
+}

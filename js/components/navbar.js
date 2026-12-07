@@ -1,11 +1,36 @@
 /**
- * YRSF Ã¢â‚¬â€ Navbar Component
+ * YRSF — Navbar Component
  * Renders the glass-effect navigation bar matching the approved design.
  */
 
 import { getFavoriteCount } from '../utils/favorites.js';
-import { $ } from '../utils/dom.js';
+import { $, escapeHtml } from '../utils/dom.js';
 import '../utils/analytics.js';
+
+function getCachedLogos() {
+  try {
+    const raw = localStorage.getItem('yrsf_settings');
+    if (raw && raw !== 'undefined' && raw !== 'null') {
+      const s = JSON.parse(raw);
+      const desktopLogo = s?.logo_desktop?.value || '';
+      const mobileLogo = s?.logo_mobile?.value || desktopLogo || '';
+      if (desktopLogo || mobileLogo) return { desktopLogo, mobileLogo };
+    }
+  } catch (e) {}
+  return { desktopLogo: '/img/logo-wide.png', mobileLogo: '/img/logo-wide.png' };
+}
+
+function buildLogoHtml(desktopLogo, mobileLogo) {
+  const d = desktopLogo || mobileLogo || '/img/logo-wide.png';
+  const m = mobileLogo || desktopLogo || '/img/logo-wide.png';
+  if (d !== m) {
+    return `
+      <img src="${escapeHtml(d)}" alt="YRSF Logo" decoding="async" class="h-14 hidden md:block w-auto object-contain" />
+      <img src="${escapeHtml(m)}" alt="YRSF Logo" decoding="async" class="h-[52px] block md:hidden w-auto object-contain" />
+    `;
+  }
+  return `<img src="${escapeHtml(d)}" alt="YRSF Logo" decoding="async" class="h-[52px] md:h-14 w-auto object-contain" />`;
+}
 
 /**
  * Render the navbar HTML.
@@ -13,12 +38,13 @@ import '../utils/analytics.js';
  */
 export function renderNavbar(activePage = '') {
   const favCount = getFavoriteCount();
+  const { desktopLogo, mobileLogo } = getCachedLogos();
 
   const links = [
     { id: 'boats', label: 'Our Fleet', href: '/ourfleet' },
-    { id: 'map', label: 'Boats Map', href: '/map.html' },
-    { id: 'experiences', label: 'Experiences', href: '/experiences.html' },
-    { id: 'addons', label: 'Add-ons', href: '/addons.html' }
+    { id: 'map', label: 'Boats Map', href: '/map' },
+    { id: 'experiences', label: 'Experiences', href: '/experiences' },
+    { id: 'addons', label: 'Add-ons', href: '/addons' }
   ];
 
   const desktopLinks = links.map(link => {
@@ -40,8 +66,8 @@ export function renderNavbar(activePage = '') {
   return `
     <header class="fixed top-0 left-0 w-full z-50 glass-nav border-b border-outline-variant transition-shadow" id="main-nav">
       <nav class="flex justify-between items-center w-full px-lg py-3 md:py-4 max-w-container-max mx-auto">
-        <a href="/" id="nav-logo" class="flex items-center">
-          <div class="h-[52px] sm:h-14 w-[150px] sm:w-[200px]"></div>
+        <a href="/" id="nav-logo" class="flex items-center" data-desktop-logo="${escapeHtml(desktopLogo)}" data-mobile-logo="${escapeHtml(mobileLogo)}">
+          ${buildLogoHtml(desktopLogo, mobileLogo)}
         </a>
         
         <div class="hidden md:flex items-center gap-md font-label-md text-label-md">
@@ -79,7 +105,7 @@ export function renderNavbar(activePage = '') {
       </div>
       <div class="mt-auto pt-8">
         <button class="w-full bg-secondary text-on-secondary px-6 py-3 rounded-lg font-label-md hover:bg-on-secondary-fixed-variant transition-all flex items-center justify-center gap-2" onclick="window.location.href='https://wa.me/13059902192?text=Hi%20YRSF%2C%20I%27m%20interested%20in%20renting%20a%20boat!'">
-          <svg class="w-[18px] h-[18px]" fill="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M20 2H4c-1.1 0-1.99.9-1.99 2L2 22l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zM6 9h12v2H6V9zm8 5H6v-2h8v2zm4-6H6V6h12v2z"/></svg> WhatsApp Inquire
+          <svg class="w-[18px] h-[18px]" width="18" height="18" fill="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M20 2H4c-1.1 0-1.99.9-1.99 2L2 22l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zM6 9h12v2H6V9zm8 5H6v-2h8v2zm4-6H6V6h12v2z"/></svg> WhatsApp Inquire
         </button>
       </div>
     </div>
@@ -114,45 +140,49 @@ export function initNavbar(activePage = '') {
     link.addEventListener('click', () => menu.classList.remove('open'));
   });
 
-  // Scroll shadow
-  window.addEventListener('scroll', () => {
-    const nav = $('#main-nav');
-    if (nav) {
-      nav.classList.toggle('nav-shadow', window.scrollY > 20);
-    }
-  });
+  // Passive scroll shadow with cached element reference
+  const nav = $('#main-nav');
+  if (nav) {
+    let shadowed = false;
+    window.addEventListener('scroll', () => {
+      const next = window.scrollY > 20;
+      if (next !== shadowed) {
+        shadowed = next;
+        nav.classList.toggle('nav-shadow', next);
+      }
+    }, { passive: true });
+  }
 
   // Listen for favorites changes to update the counter
   window.addEventListener('favorites-changed', (e) => {
     const count = e.detail.count;
     const badge = $('#favorites-count');
-    const container = $('#nav-favorites');
+    const favContainer = $('#nav-favorites');
     if (badge) badge.textContent = count;
-    if (container) container.classList.toggle('hidden', count === 0);
+    if (favContainer) favContainer.classList.toggle('hidden', count === 0);
   });
 
-  // Load custom logos asynchronously
-  import('../services/settings.js').then(async ({ getAllSettings }) => {
+  // Sync custom logos quietly only if updated from cached version
+  import('../services/settings.js').then(async ({ getPublicSettings }) => {
     try {
-      const settings = await getAllSettings();
+      const settings = await getPublicSettings();
       const desktopLogo = settings.logo_desktop?.value;
-      const mobileLogo = settings.logo_mobile?.value || desktopLogo; // fallback
+      const mobileLogo = settings.logo_mobile?.value || desktopLogo;
 
       const logoContainer = $('#nav-logo');
       if (logoContainer && (desktopLogo || mobileLogo)) {
-        let html = '';
-        if (desktopLogo && mobileLogo && desktopLogo !== mobileLogo) {
-          html = `
-            <img src="${desktopLogo}" alt="YRSF Logo" class="h-14 hidden md:block w-auto object-contain" />
-            <img src="${mobileLogo}" alt="YRSF Logo" class="h-[52px] block md:hidden w-auto object-contain" />
-          `;
-        } else {
-          html = `<img src="${desktopLogo || mobileLogo}" alt="YRSF Logo" class="h-[52px] md:h-14 w-auto object-contain" />`;
+        const prevD = logoContainer.getAttribute('data-desktop-logo') || '';
+        const prevM = logoContainer.getAttribute('data-mobile-logo') || '';
+        const nextD = desktopLogo || mobileLogo;
+        const nextM = mobileLogo || desktopLogo;
+        if (nextD !== prevD || nextM !== prevM) {
+          logoContainer.setAttribute('data-desktop-logo', nextD);
+          logoContainer.setAttribute('data-mobile-logo', nextM);
+          logoContainer.innerHTML = buildLogoHtml(nextD, nextM);
         }
-        logoContainer.innerHTML = html;
       }
     } catch (err) {
       console.error('Failed to load logos:', err);
     }
-  }).catch(err => console.error('Settings service not available yet', err));
+  }).catch(() => {});
 }

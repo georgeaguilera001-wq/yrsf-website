@@ -265,7 +265,7 @@ module.exports = async (req, res) => {
           return res.status(400).json({ error: 'Combined deposit amount must be greater than 0.' });
         }
 
-        const origin = req.headers.origin || req.headers.referer?.slice(0, -1) || 'https://yrsf.com';
+        const origin = req.headers.origin || req.headers.referer?.slice(0, -1) || 'https://www.sfyachtrentals.com';
         const session = await stripe.checkout.sessions.create({
           payment_method_types: ['card'],
           line_items: lineItems,
@@ -436,7 +436,7 @@ module.exports = async (req, res) => {
       if (amountToCharge <= 0) return res.status(400).json({ error: 'Amount to charge must be greater than 0' });
 
       const amountInCents = Math.round(amountToCharge * 100);
-      const origin = req.headers.origin || req.headers.referer?.slice(0, -1) || 'https://yrsf.com';
+      const origin = req.headers.origin || req.headers.referer?.slice(0, -1) || 'https://www.sfyachtrentals.com';
 
       const session = await stripe.checkout.sessions.create({
         payment_method_types: ['card'],

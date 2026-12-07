@@ -15,31 +15,25 @@
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23455f88'><path d='M20 21c-1.39 0-2.78-.47-4-1.32-2.44 1.71-5.56 1.71-8 0C6.78 20.53 5.39 21 4 21H2v2h2c1.38 0 2.74-.35 4-.99 2.52 1.29 5.48 1.29 8 0 1.26.65 2.62.99 4 .99h2v-2h-2zM3.95 19H4c1.6 0 3.02-.88 4-2 .98 1.12 2.4 2 4 2s3.02-.88 4-2c.98 1.12 2.4 2 4 2h.05l1.89-6.68c.08-.26.06-.54-.06-.78s-.34-.42-.6-.5L20 10.62V6c0-1.1-.9-2-2-2h-3V1H9v3H6c-1.1 0-2 .9-2 2v4.62l-1.29.42c-.26.08-.48.26-.6.5s-.15.52-.06.78L3.95 19zM6 6h12v3.97L12 8 6 9.97V6z'/></svg>" type="image/svg+xml" />
 <script>
   if ('serviceWorker' in navigator) {
+    const hadController = !!navigator.serviceWorker.controller;
     navigator.serviceWorker.register('/sw.js').then(reg => {
       reg.update();
     }).catch(e => console.warn('Root SW reg failed:', e));
     let refreshing = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (!refreshing) {
+      if (hadController && !refreshing) {
         refreshing = true;
         window.location.reload();
       }
     });
   }
 </script>
-<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&display=swap" rel="stylesheet"/>
-<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet"/>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+  <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400..600,0..1,0&display=block" rel="stylesheet"/>
 <link rel="stylesheet" href="/css/tailwind.css"/>
 <link rel="stylesheet" href="/css/shared.css"/>
-<script>
-    try {
-        if (localStorage.theme === 'dark' || (!('theme' in localStorage) && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
-            document.documentElement.classList.add('dark');
-        } else {
-            document.documentElement.classList.remove('dark');
-        }
-    } catch (_) {}
-</script>
 <!-- Google tag (gtag.js) -->
 <script async src="https://www.googletagmanager.com/gtag/js?id=G-PTZSX7KML5"></script>
 <script>
@@ -60,7 +54,7 @@
   <!-- Hero Section -->
   <section class="relative pt-32 pb-20 lg:pt-40 lg:pb-32 overflow-hidden bg-black flex items-center justify-center min-h-[70vh]">
     <div class="absolute inset-0 z-0">
-      <img src="https://images.unsplash.com/photo-1569263979104-865ab7cd8d13?auto=format&fit=crop&q=80&w=2000" alt="Luxury Yacht" class="w-full h-full object-cover opacity-40">
+      <img src="https://images.unsplash.com/photo-1569263979104-865ab7cd8d13?auto=format&fit=crop&q=80&w=2000" alt="Luxury Yacht" class="w-full h-full object-cover opacity-40" fetchpriority="high" decoding="async">
       <div class="absolute inset-0 bg-gradient-to-t from-black via-black/40 to-transparent"></div>
     </div>
     <div class="max-w-container-max mx-auto px-lg relative z-10 text-center">
@@ -85,7 +79,7 @@
         </div>
         <div class="px-4">
           <h3 class="font-display-lg text-xl mb-4 tracking-widest uppercase">Completely Custom</h3>
-          <p class="text-on-surface-variant font-light leading-relaxed">Bespoke catering, dÃ©cor, entertainment and exclusive experiences.</p>
+          <p class="text-on-surface-variant font-light leading-relaxed">Bespoke catering, décor, entertainment and exclusive experiences.</p>
         </div>
       </div>
     </div>
@@ -101,7 +95,7 @@
   <!-- Final CTA -->
   <section class="py-32 bg-black text-center relative overflow-hidden">
     <div class="absolute inset-0 opacity-10">
-      <img src="https://images.unsplash.com/photo-1544551763-46a013bb70d5?auto=format&fit=crop&q=80&w=2000" class="w-full h-full object-cover grayscale">
+      <img src="https://images.unsplash.com/photo-1544551763-46a013bb70d5?auto=format&fit=crop&q=80&w=2000" class="w-full h-full object-cover grayscale" loading="lazy" decoding="async" alt="Miami Yacht Experience">
     </div>
     <div class="max-w-3xl mx-auto px-lg relative z-10">
       <h2 class="font-display-lg text-3xl md:text-4xl text-white mb-6 font-light">Looking for Something Exceptional?</h2>

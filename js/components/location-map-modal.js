@@ -6,6 +6,7 @@
 import { openModal, closeModal } from './modal.js';
 import { resolveBoatCoords } from '../services/geo.js';
 import { ensureLeaflet } from '../utils/leaflet-loader.js';
+import { escapeHtml } from '../utils/dom.js';
 
 let locationMapInstance = null;
 
@@ -40,14 +41,17 @@ export async function showBoatLocationMap(boatName, address) {
 
   const googleUrl = 'https://maps.google.com/?q=' + encodeURIComponent(address);
 
+  const safeName = escapeHtml(boatName || 'Yacht');
+  const safeAddr = escapeHtml(address || '');
+
   const html = `<div style="display:flex;flex-direction:column;height:min(82vh,580px);width:min(94vw,700px)">
   <div style="display:flex;align-items:center;justify-content:space-between;padding:14px 20px 12px;border-bottom:1px solid #e2e8f0;flex-shrink:0">
     <div style="min-width:0">
       <div style="display:flex;align-items:center;gap:6px;font-weight:700;font-size:15px">
         <span class="material-symbols-outlined" style="color:var(--color-secondary,#0077b6);font-size:20px;font-variation-settings:'FILL' 1">location_on</span>
-        <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${boatName}</span>
+        <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${safeName}</span>
       </div>
-      <div style="font-size:11px;color:#64748b;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:460px">${address}</div>
+      <div style="font-size:11px;color:#64748b;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:460px">${safeAddr}</div>
     </div>
     <button id="lm-close" style="padding:6px;border-radius:50%;border:none;background:transparent;cursor:pointer;display:flex;align-items:center">
       <span class="material-symbols-outlined" style="font-size:20px;color:#64748b">close</span>
@@ -80,6 +84,7 @@ export async function showBoatLocationMap(boatName, address) {
   const loading = document.getElementById('lm-loading');
   const mapEl = document.getElementById('lm-map');
   const errEl = document.getElementById('lm-error');
+  if (!loading || !mapEl || !errEl || !document.body.contains(mapEl)) return;
 
   if (!boatCoords) {
     loading.style.display = 'none';
@@ -91,7 +96,13 @@ export async function showBoatLocationMap(boatName, address) {
   mapEl.style.display = 'block';
   await new Promise(r => setTimeout(r, 60));
 
-  await ensureLeaflet();
+  try {
+    await ensureLeaflet();
+  } catch {
+    if (errEl) errEl.style.display = 'flex';
+    return;
+  }
+  if (!document.body.contains(mapEl)) return;
 
   const map = L.map('lm-map').setView([boatCoords.lat, boatCoords.lon], 14);
   locationMapInstance = map;
@@ -110,7 +121,7 @@ export async function showBoatLocationMap(boatName, address) {
 
   L.marker([boatCoords.lat, boatCoords.lon], { icon: sailIcon })
     .addTo(map)
-    .bindPopup(`<b>${boatName}</b><br><span style="font-size:11px">${address}</span>`)
+    .bindPopup(`<b>${safeName}</b><br><span style="font-size:11px">${safeAddr}</span>`)
     .openPopup();
 
   if (!navigator.geolocation) return;

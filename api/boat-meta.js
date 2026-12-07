@@ -61,7 +61,8 @@ module.exports = async (req, res) => {
     // We also want the client side JS to still function as normal and read the slug from the URL.
     // The rewrite rule /boats/:slug -> /api/boat-meta.js?slug=:slug preserves the URL bar for the user as /boats/boat-name
     // We inject it into a global variable so the JS can easily read it
-    html = html.replace('<head>', `<head>\n  <script>window.INJECTED_BOAT_SLUG = "${slug}";</script>`);
+    const safeSlugLiteral = JSON.stringify(String(slug)).replace(/</g, '\\u003c');
+    html = html.replace('<head>', `<head>\n  <script>window.INJECTED_BOAT_SLUG = ${safeSlugLiteral};</script>`);
 
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=300'); // Cache at edge for 5 mins

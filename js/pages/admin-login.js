@@ -4,7 +4,7 @@
 
 import { login, getSession } from '../services/auth.js';
 
-document.addEventListener('DOMContentLoaded', async () => {
+async function initAdminLogin() {
   // If already logged in, redirect to dashboard seamlessly without flashing login card
   const session = await getSession();
   if (session) {
@@ -88,6 +88,12 @@ document.addEventListener('DOMContentLoaded', async () => {
   function hideError() {
     if (errorBox) errorBox.classList.add('hidden');
   }
-});
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', initAdminLogin);
+} else {
+  initAdminLogin();
+}
 
 

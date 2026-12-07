@@ -2,7 +2,7 @@
  * YRSF — Image Gallery & Lightbox Component
  */
 
-import { placeholderSrc } from '../utils/dom.js';
+import { placeholderSrc, escapeHtml } from '../utils/dom.js';
 
 let lightboxState = { images: [], currentIndex: 0 };
 
@@ -36,11 +36,11 @@ export function renderImageGallery(images, options = {}) {
         </div>
       ` : `
         <img
-          class="lazy-image w-full h-full object-cover aspect-video md:aspect-auto md:h-[320px] rounded-xl md:rounded-none"
-          data-src="${mainImage.url}"
-          alt="${mainImage.alt_text || ''}"
-          src="${placeholderSrc(600, 400)}"
-          loading="lazy"
+          class="w-full h-full object-cover aspect-video md:aspect-auto md:h-[320px] rounded-xl md:rounded-none"
+          src="${escapeHtml(mainImage.url)}"
+          alt="${escapeHtml(mainImage.alt_text || '')}"
+          fetchpriority="high"
+          decoding="async"
         />
       `}
     </div>
@@ -53,17 +53,18 @@ export function renderImageGallery(images, options = {}) {
     html += `
       <div class="relative cursor-pointer gallery-image shrink-0 w-[85vw] md:w-auto snap-center overflow-hidden rounded-xl md:rounded-none group/thumb" data-index="${i + 1}">
         ${thumbIsVideo ? `
-          <video src="${img.url}" class="w-full h-full object-cover aspect-video md:aspect-auto md:h-[156px] pointer-events-none" muted playsinline></video>
+          <video src="${escapeHtml(img.url)}" class="w-full h-full object-cover aspect-video md:aspect-auto md:h-[156px] pointer-events-none" muted playsinline></video>
           <div class="absolute inset-0 bg-black/25 flex items-center justify-center pointer-events-none group-hover/thumb:bg-black/40 transition-colors">
             <span class="material-symbols-outlined text-white text-[28px] drop-shadow-md">play_circle</span>
           </div>
         ` : `
           <img
             class="lazy-image w-full h-full object-cover aspect-video md:aspect-auto md:h-[156px] rounded-xl md:rounded-none"
-            data-src="${img.url}"
-            alt="${img.alt_text || ''}"
+            data-src="${escapeHtml(img.url)}"
+            alt="${escapeHtml(img.alt_text || '')}"
             src="${placeholderSrc(300, 200)}"
             loading="lazy"
+            decoding="async"
           />
         `}
         ${isLast ? `

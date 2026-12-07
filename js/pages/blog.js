@@ -5,7 +5,7 @@
 import { initNavbar } from '../components/navbar.js';
 import { initFooter } from '../components/footer.js';
 import { getPublishedBlogs } from '../services/blogs.js';
-import { escapeHtml } from '../utils/dom.js';
+import { escapeHtml, debounce } from '../utils/dom.js';
 
 async function initBlogPage() {
   // 1. Render layout components
@@ -37,7 +37,7 @@ async function initBlogPage() {
 
       grid.innerHTML = blogsToRender.map(b => {
         const dateStr = new Date(b.created_at).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
-        const img = b.image_url ? `<img src="${b.image_url}" alt="${escapeHtml(b.title)}" class="w-full h-32 @xs:h-40 @md:h-48 object-cover transition-transform duration-500 group-hover:scale-105"/>` 
+        const img = b.image_url ? `<img src="${escapeHtml(b.image_url)}" alt="${escapeHtml(b.title)}" loading="lazy" decoding="async" class="w-full h-32 @xs:h-40 @md:h-48 object-cover transition-transform duration-500 group-hover:scale-105"/>` 
                                 : `<div class="w-full h-32 @xs:h-40 @md:h-48 bg-surface-container flex items-center justify-center"><span class="material-symbols-outlined text-outline-variant text-[48px]">article</span></div>`;
         
         return `
@@ -80,7 +80,7 @@ async function initBlogPage() {
       renderBlogs(filtered);
     }
 
-    searchInput?.addEventListener('input', applyFilters);
+    searchInput?.addEventListener('input', debounce(applyFilters, 180));
     sortSelect?.addEventListener('change', applyFilters);
 
     gridSlider?.addEventListener('input', (e) => {

@@ -48,7 +48,62 @@ export async function getSettings(keys) {
   });
 }
 
-/** Fetch all settings. Returns { key: value } */
+export const PUBLIC_SETTING_KEYS = [
+  'logo_desktop',
+  'logo_mobile',
+  'whatsapp_number',
+  'hero_bg_image',
+  'hero_tagline',
+  'hero_title',
+  'hero_description',
+  'instagram_embed_code',
+  'expert_tagline',
+  'expert_title',
+  'expert_description',
+  'expert_bullet_1',
+  'expert_bullet_2',
+  'expert_image_1',
+  'expert_image_2',
+  'adsense_enabled',
+  'adsense_publisher_id'
+];
+
+function persistPublicSettingsToLocal(settingsMap) {
+  try {
+    const publicOnly = {};
+    PUBLIC_SETTING_KEYS.forEach(k => {
+      if (settingsMap[k] !== undefined) publicOnly[k] = settingsMap[k];
+    });
+    if (Object.keys(publicOnly).length > 0) {
+      localStorage.setItem('yrsf_settings', JSON.stringify(publicOnly));
+    }
+  } catch (e) {}
+}
+
+/** Fetch public-safe settings only (avoids downloading large internal caches or sensitive keys on public pages). */
+export async function getPublicSettings() {
+  return withCache('public_settings_v2', async () => {
+    const { data, error } = await supabase
+      .from('site_settings')
+      .select('key, value')
+      .in('key', PUBLIC_SETTING_KEYS);
+
+    if (error) {
+      console.error('Error fetching public settings:', error);
+      return {};
+    }
+
+    const result = {};
+    (data || []).forEach(row => {
+      result[row.key] = row.value;
+    });
+
+    persistPublicSettingsToLocal(result);
+    return result;
+  });
+}
+
+/** Fetch all settings (admin). Returns { key: value } */
 export async function getAllSettings() {
   return withCache('all_settings', async () => {
     const { data, error } = await supabase
@@ -65,9 +120,7 @@ export async function getAllSettings() {
       result[row.key] = row.value;
     });
     
-    try {
-      localStorage.setItem('yrsf_settings', JSON.stringify(result));
-    } catch(e) {}
+    persistPublicSettingsToLocal(result);
     
     return result;
   });

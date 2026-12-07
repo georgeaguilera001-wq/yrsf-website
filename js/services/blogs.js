@@ -4,6 +4,7 @@
  */
 
 import { supabase } from '../config/supabase.js';
+import { withCache, clearCache } from '../utils/cache.js';
 
 // ─── Public Queries ───────────────────────────────────────
 
@@ -11,35 +12,39 @@ import { supabase } from '../config/supabase.js';
  * Fetch all published blog posts.
  */
 export async function getPublishedBlogs() {
-  const { data, error } = await supabase
-    .from('blogs')
-    .select('id, title, slug, excerpt, image_url, created_at')
-    .eq('status', 'published')
-    .order('created_at', { ascending: false });
+  return withCache('blogs_published_all', async () => {
+    const { data, error } = await supabase
+      .from('blogs')
+      .select('id, title, slug, excerpt, image_url, created_at')
+      .eq('status', 'published')
+      .order('created_at', { ascending: false });
 
-  if (error) {
-    console.error('Error fetching published blogs:', error);
-    return [];
-  }
-  return data || [];
+    if (error) {
+      console.error('Error fetching published blogs:', error);
+      return [];
+    }
+    return data || [];
+  });
 }
 
 /**
  * Fetch a single blog post by slug.
  */
 export async function getBlogBySlug(slug) {
-  const { data, error } = await supabase
-    .from('blogs')
-    .select('id, title, slug, excerpt, content, image_url, status, seo_title, seo_description, created_at, updated_at')
-    .eq('slug', slug)
-    .eq('status', 'published')
-    .single();
+  return withCache('blogs_slug_' + slug, async () => {
+    const { data, error } = await supabase
+      .from('blogs')
+      .select('id, title, slug, excerpt, content, image_url, status, seo_title, seo_description, created_at, updated_at')
+      .eq('slug', slug)
+      .eq('status', 'published')
+      .single();
 
-  if (error) {
-    console.error('Error fetching blog post:', error);
-    return null;
-  }
-  return data;
+    if (error) {
+      console.error('Error fetching blog post:', error);
+      return null;
+    }
+    return data;
+  });
 }
 
 // ─── Admin Queries ────────────────────────────────────────
@@ -88,6 +93,7 @@ export async function createBlog(blogData) {
     .single();
 
   if (error) throw error;
+  clearCache('blogs_');
   return data;
 }
 
@@ -103,6 +109,7 @@ export async function updateBlog(id, blogData) {
     .single();
 
   if (error) throw error;
+  clearCache('blogs_');
   return data;
 }
 
@@ -116,4 +123,5 @@ export async function deleteBlog(id) {
     .eq('id', id);
 
   if (error) throw error;
+  clearCache('blogs_');
 }

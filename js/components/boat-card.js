@@ -151,8 +151,16 @@ export function renderBoatCard(boat, options = {}) {
         </div>
       ` : '';
 
+      const pricingPayload = {
+        id: boat.id,
+        boat_hourly_rate: boat.boat_hourly_rate,
+        captain_hourly_rate: boat.captain_hourly_rate,
+        minimum_charter_duration: boat.minimum_charter_duration,
+        boat_prices: pricingTiers
+      };
+
       return `
-    <div class="group @container bg-surface-container-lowest border border-outline-variant rounded-xl overflow-hidden card-hover flex flex-col flex-grow w-full relative" data-boat-id="${boat.id}" data-boat="${escapeHtml(JSON.stringify(boat))}">
+    <div class="group @container boat-card bg-surface-container-lowest border border-outline-variant rounded-xl overflow-hidden card-hover flex flex-col flex-grow w-full relative" data-boat-id="${boat.id}" data-boat-name="${name}" data-boat="${escapeHtml(JSON.stringify(pricingPayload))}">
       <div class="relative w-full aspect-[16/8.5] overflow-hidden group/carousel">
         <div class="flex w-full h-full overflow-x-auto snap-x snap-mandatory [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden" id="carousel-${boat.id}">
           ${imagesHtml}
@@ -181,7 +189,7 @@ export function renderBoatCard(boat, options = {}) {
         <div class="flex flex-wrap items-center gap-2 text-[10px] text-on-surface-variant mb-2">
           ${boat.length_ft ? `<span class="flex items-center gap-0.5"><span class="material-symbols-outlined text-[12px]">straighten</span>${boat.length_ft}ft</span>` : ''}
           ${boat.capacity ? `<span class="flex items-center gap-0.5"><span class="material-symbols-outlined text-[12px]">group</span>${boat.capacity} guests</span>` : ''}
-          ${boat.location ? `<button class="flex items-center gap-0.5 truncate max-w-[110px] text-left hover:text-secondary transition-colors cursor-pointer" onclick="window.__showBoatLocationMap('${escapeHtml(boat.name)}', '${escapeHtml(boat.location)}')"><span class="material-symbols-outlined text-[12px]">location_on</span><span class="truncate">${escapeHtml(boat.location)}</span></button>` : ''}
+          ${boat.location ? `<button type="button" class="card-location-btn flex items-center gap-0.5 truncate max-w-[110px] text-left hover:text-secondary transition-colors cursor-pointer" data-boat-name="${name}" data-boat-location="${escapeHtml(boat.location)}"><span class="material-symbols-outlined text-[12px]">location_on</span><span class="truncate">${escapeHtml(boat.location)}</span></button>` : ''}
         </div>
 
         ${hasPrices ? `
@@ -234,8 +242,17 @@ export function renderBoatCard(boat, options = {}) {
 export function initBoatCards(container) {
   if (!container) return;
 
-  // Expose location map globally for inline onclick handlers
+  // Expose location map globally for backwards compatibility and bind card location buttons safely (apostrophe-safe)
   window.__showBoatLocationMap = (name, address) => showBoatLocationMap(name, address);
+
+  container.querySelectorAll('.card-location-btn:not([data-bound])').forEach(btn => {
+    btn.setAttribute('data-bound', 'true');
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      showBoatLocationMap(btn.dataset.boatName || 'Yacht', btn.dataset.boatLocation || '');
+    });
+  });
 
   // Favorite buttons
   container.querySelectorAll('.favorite-btn:not([data-bound])').forEach(btn => {

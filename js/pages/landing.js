@@ -30,15 +30,15 @@ async function initLandingPage() {
       if (experienceType === 'luxury') {
         // Luxury: Only show boats >= 70ft
         const result = await getBoats({ minLength: 70, limit: 6, sortBy: 'length_desc', sortOrder: 'desc' });
-        boats = result.boats;
+        boats = result.data || [];
       } else if (experienceType === 'corporate' || experienceType === 'bachelor') {
         // Corporate / Bachelor: Need high capacity boats
         const result = await getBoats({ minCapacity: 12, limit: 6, sortBy: 'capacity_desc', sortOrder: 'desc' });
-        boats = result.boats;
+        boats = result.data || [];
       } else if (experienceType === 'proposals' || experienceType === 'sunset') {
         // Romantic / Sunsets: smaller, sleeker boats usually
         const result = await getBoats({ maxLength: 60, limit: 6, sortBy: 'length_asc', sortOrder: 'asc' });
-        boats = result.boats;
+        boats = result.data || [];
       } else {
         // Default (Birthday, Family Day): Just show best sellers/featured
         boats = await getFeaturedBoats(6);
@@ -86,4 +86,8 @@ async function initLandingPage() {
 }
 
 // Start the page
-document.addEventListener('DOMContentLoaded', initLandingPage);
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', initLandingPage);
+} else {
+  initLandingPage();
+}

@@ -4,7 +4,7 @@
  * while falling back cleanly to cached versions when offline.
  */
 
-const CACHE_NAME = 'yrsf-main-v30';
+const CACHE_NAME = 'yrsf-main-v31';
 const ASSETS_TO_CACHE = [
   '/',
   '/index.html',
@@ -86,8 +86,8 @@ self.addEventListener('push', (event) => {
       const payload = event.data.json();
       const options = {
         body: payload.body || 'You have a new reservation.',
-        icon: '/images/favicon.png',
-        badge: '/images/favicon.png',
+        icon: '/logo.png',
+        badge: '/logo.png',
         vibrate: [200, 100, 200],
         data: payload.url || '/admin/dashboard.html'
       };

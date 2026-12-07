@@ -35,16 +35,6 @@ async function initAddonsPage() {
                    featured.map(a => renderFeaturedAddonCard(a)).join('');
 
       grid.innerHTML = html;
-
-      // Add hover effects matching approved design
-      grid.querySelectorAll('.card-hover').forEach(card => {
-        card.addEventListener('mouseenter', () => {
-          card.style.transform = 'translateY(-4px)';
-        });
-        card.addEventListener('mouseleave', () => {
-          card.style.transform = 'translateY(0)';
-        });
-      });
     } else if (grid) {
       grid.innerHTML = `
         <div class="col-span-full text-center py-xl">
@@ -55,6 +45,14 @@ async function initAddonsPage() {
     }
   } catch (error) {
     console.error('Error loading addons:', error);
+    if (grid) {
+      grid.innerHTML = `
+        <div class="col-span-full text-center py-xl">
+          <span class="material-symbols-outlined text-[48px] text-outline-variant mb-4 block">cloud_off</span>
+          <p class="font-body-lg text-body-lg text-on-surface-variant">Unable to load add-ons right now. Please refresh or message us on WhatsApp.</p>
+        </div>
+      `;
+    }
   }
 
   initLazyLoading();

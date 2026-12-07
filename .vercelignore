@@ -1,9 +1,23 @@
-# Ignore large data dumps and scratch scripts for fast static deployments
+# Ignore large data dumps, dev/test utilities, and scratch scripts for fast, clean deployments
 yachts_rows.csv
 miami_activity_blog_posts_long.csv
 scratch/
 timetree-proxy/
 bridge/
+supabase/
+src/
 *.py
 *.sql
+*.patch
+*.ps1
+test*.js
+test*.mjs
+temp*.js
+patch_admin.js
+check_db.js
+live-dash*.html
+zoom-test.html
+calendar_online.html
+urls.txt
+TODO.md
 .gemini/

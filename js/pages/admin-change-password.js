@@ -5,7 +5,7 @@
 import { supabase } from '../config/supabase.js';
 import { getSession } from '../services/auth.js';
 
-document.addEventListener('DOMContentLoaded', async () => {
+async function initChangePasswordPage() {
   const session = await getSession();
   if (!session) {
     window._isRedirecting = true;
@@ -105,7 +105,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   function hideError() {
     if (errorBox) errorBox.classList.add('hidden');
   }
-});
 
   // Handle Logout
   const logoutBtn = document.getElementById("logout-btn");
@@ -115,4 +114,11 @@ document.addEventListener('DOMContentLoaded', async () => {
       window.location.href = "/admin/index.html";
     });
   }
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', initChangePasswordPage);
+} else {
+  initChangePasswordPage();
+}
 

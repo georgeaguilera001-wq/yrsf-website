@@ -6,11 +6,12 @@ import { initNavbar } from '../components/navbar.js';
 import { initFooter } from '../components/footer.js';
 import { initToastContainer } from '../components/toast.js';
 import { getFeaturedBoats, getBoatCount } from '../services/boats.js';
-import { getAllSettings } from '../services/settings.js';
-import { renderBoatCard, initBoatCards } from '../components/boat-card.js?v=20260811v2249';
+import { getPublicSettings } from '../services/settings.js';
+import { renderBoatCard, initBoatCards } from '../components/boat-card.js';
 import { initLazyLoading } from '../utils/lazy-load.js';
-import { renderSkeletons } from '../utils/dom.js';
+import { renderSkeletons, debounce } from '../utils/dom.js';
 import { initMarinaMap } from '../components/map.js';
+import { ensureLeaflet } from '../utils/leaflet-loader.js';
 import { openModal } from '../components/modal.js';
 
 window.showBookingProcess = (e) => {
@@ -82,10 +83,10 @@ async function initHomePage() {
     }
   }
 
-  // 2. Load hero settings & boats concurrently
+  // 2. Load hero settings & boats concurrently (fetches ONLY public settings keys)
   const loadSettingsPromise = (async () => {
     try {
-      const settings = await getAllSettings();
+      const settings = await getPublicSettings();
       if (settings.hero_bg_image?.value) {
         const urls = settings.hero_bg_image.value.split(',').map(s => s.trim()).filter(Boolean);
         const videoEl = document.getElementById('hero-bg-video');
@@ -133,13 +134,19 @@ async function initHomePage() {
           
           if (isVid) {
             if (videoEl) {
-              videoEl.src = url;
+              if (videoEl.getAttribute('src') !== url && !videoEl.querySelector(`source[src="${url}"]`)) {
+                videoEl.src = url;
+                videoEl.load();
+              }
+              videoEl.classList.remove('hidden');
               videoEl.style.setProperty('display', 'block', 'important');
+              videoEl.play().catch(() => {});
             }
             if (imgEl) imgEl.style.setProperty('display', 'none', 'important');
-          } else {
+          } else if (url) {
             if (imgEl) {
-              imgEl.src = url;
+              if (imgEl.getAttribute('src') !== url) imgEl.src = url;
+              imgEl.classList.remove('hidden');
               imgEl.style.setProperty('display', 'block', 'important');
             }
             if (videoEl) videoEl.style.setProperty('display', 'none', 'important');
@@ -148,15 +155,16 @@ async function initHomePage() {
       }
       if (settings.hero_tagline?.value) {
         const el = document.getElementById('hero-tagline');
-        if (el) el.textContent = settings.hero_tagline.value;
+        if (el && el.textContent !== settings.hero_tagline.value) el.textContent = settings.hero_tagline.value;
       }
       if (settings.hero_title?.value) {
         const el = document.getElementById('hero-title');
-        if (el) el.innerHTML = settings.hero_title.value.trim() + '&nbsp;<img src="/images/cursive-heart.png" alt="Heart" class="inline-block w-[1.2em] h-auto align-middle -mt-2 pointer-events-none select-none">';
+        const nextTitleHtml = settings.hero_title.value.trim() + '&nbsp;<img src="/images/cursive-heart.png" alt="Heart" class="inline-block w-[1.2em] h-auto align-middle -mt-2 pointer-events-none select-none">';
+        if (el && el.innerHTML !== nextTitleHtml) el.innerHTML = nextTitleHtml;
       }
       if (settings.hero_description?.value) {
         const el = document.getElementById('hero-description');
-        if (el) el.textContent = settings.hero_description.value;
+        if (el && el.textContent !== settings.hero_description.value) el.textContent = settings.hero_description.value;
       }
 
       // Instagram Embed Settings
@@ -258,14 +266,14 @@ async function initHomePage() {
         const el = document.getElementById('expert-image-1');
         if (el) {
           el.src = settings.expert_image_1.value;
-          el.dataset.src = settings.expert_image_1.value;
+          el.classList.add('loaded');
         }
       }
       if (settings.expert_image_2?.value) {
         const el = document.getElementById('expert-image-2');
         if (el) {
           el.src = settings.expert_image_2.value;
-          el.dataset.src = settings.expert_image_2.value;
+          el.classList.add('loaded');
         }
       }
     } catch (err) {
@@ -290,15 +298,18 @@ async function initHomePage() {
           { id: 'home-size-under40', min: 0, max: 39 },
           { id: 'home-size-40-60', min: 40, max: 60 },
           { id: 'home-size-60-80', min: 61, max: 80 },
+          { id: 'home-size-80-100', min: 81, max: 99 },
           { id: 'home-size-100plus', min: 100, max: Infinity },
         ];
         const activeSizes = sizeChecks.filter(s => document.getElementById(s.id)?.checked);
 
         let filtered = allBoats.filter(boat => {
-          // Price filter
-          const minPrice = boat.boat_prices?.length
-            ? Math.min(...boat.boat_prices.map(p => parseFloat(p.price || 0)))
-            : 0;
+          // Price filter (use computed min_price which respects day-of-week & hourly rates)
+          const minPrice = Number(boat.min_price) || (
+            boat.boat_prices?.length
+              ? Math.min(...boat.boat_prices.map(p => parseFloat(p.price || 0)).filter(p => p > 0))
+              : 0
+          ) || 0;
           if (maxPrice < 10000 && minPrice > maxPrice) return false;
 
           // Size filter (only if any checked)
@@ -312,17 +323,9 @@ async function initHomePage() {
 
         // Sort
         if (sortVal === 'price_asc') {
-          filtered.sort((a, b) => {
-            const aMin = a.boat_prices?.length ? Math.min(...a.boat_prices.map(p => parseFloat(p.price || 0))) : 0;
-            const bMin = b.boat_prices?.length ? Math.min(...b.boat_prices.map(p => parseFloat(p.price || 0))) : 0;
-            return aMin - bMin;
-          });
+          filtered.sort((a, b) => (Number(a.min_price) || 0) - (Number(b.min_price) || 0));
         } else if (sortVal === 'price_desc') {
-          filtered.sort((a, b) => {
-            const aMin = a.boat_prices?.length ? Math.min(...a.boat_prices.map(p => parseFloat(p.price || 0))) : 0;
-            const bMin = b.boat_prices?.length ? Math.min(...b.boat_prices.map(p => parseFloat(p.price || 0))) : 0;
-            return bMin - aMin;
-          });
+          filtered.sort((a, b) => (Number(b.min_price) || 0) - (Number(a.min_price) || 0));
         } else if (sortVal === 'size_desc') {
           filtered.sort((a, b) => (b.length_ft || 0) - (a.length_ft || 0));
         }
@@ -346,7 +349,7 @@ async function initHomePage() {
 
       if (allBoats.length > 0) {
         renderFiltered();
-      } else if (!grid?.querySelector('.boat-card')) {
+      } else if (!grid?.querySelector('[data-boat-id]')) {
         grid.innerHTML = `
           <div class="col-span-full text-center py-xl">
             <span class="material-symbols-outlined text-[48px] text-outline-variant mb-4">sailing</span>
@@ -356,21 +359,22 @@ async function initHomePage() {
       }
 
       // Wire up controls
+      const debouncedRenderFiltered = debounce(renderFiltered, 80);
       document.getElementById('home-sort-select')?.addEventListener('change', renderFiltered);
       document.getElementById('home-price-range')?.addEventListener('input', (e) => {
-        const val = parseInt(e.target.value);
+        const val = parseInt(e.target.value, 10);
         const label = document.getElementById('home-price-label');
         if (label) label.textContent = val >= 10000 ? '$10,000+' : `$${val.toLocaleString()}`;
-        renderFiltered();
+        debouncedRenderFiltered();
       });
-      document.querySelectorAll('#home-size-under40, #home-size-40-60, #home-size-60-80, #home-size-100plus')
+      document.querySelectorAll('#home-size-under40, #home-size-40-60, #home-size-60-80, #home-size-80-100, #home-size-100plus')
         .forEach(el => el.addEventListener('change', renderFiltered));
       document.querySelectorAll('.home-addon-check')
         .forEach(el => el.addEventListener('change', renderFiltered));
 
     } catch (error) {
       console.error('Error loading featured boats:', error);
-      if (grid && !grid.querySelector('.boat-card')) {
+      if (grid && !grid.querySelector('[data-boat-id]')) {
         grid.innerHTML = `
           <div class="col-span-full text-center py-xl">
             <span class="material-symbols-outlined text-[48px] text-outline-variant mb-4">cloud_off</span>
@@ -402,20 +406,28 @@ async function initHomePage() {
   // 3. Initialize lazy loading for all images immediately
   initLazyLoading();
 
-  // 4. Initialize interactive map in the background (non-blocking)
-  const initMapWhenIdle = () => {
-    const checkL = setInterval(() => {
-      if (typeof L !== 'undefined') {
-        clearInterval(checkL);
-        initMarinaMap().catch(() => {});
-      }
-    }, 150);
-  };
-
-  if ('requestIdleCallback' in window) {
-    requestIdleCallback(() => setTimeout(initMapWhenIdle, 300));
-  } else {
-    setTimeout(initMapWhenIdle, 600);
+  // 4. Lazy-load Leaflet & Marina Map only when user scrolls near #marina-map
+  const mapEl = document.getElementById('marina-map');
+  if (mapEl) {
+    let mapStarted = false;
+    const startMap = () => {
+      if (mapStarted) return;
+      mapStarted = true;
+      ensureLeaflet()
+        .then(() => initMarinaMap())
+        .catch(() => {});
+    };
+    if ('IntersectionObserver' in window) {
+      const mapObs = new IntersectionObserver((entries) => {
+        if (entries.some(e => e.isIntersecting)) {
+          mapObs.disconnect();
+          startMap();
+        }
+      }, { rootMargin: '600px 0px' });
+      mapObs.observe(mapEl);
+    } else {
+      setTimeout(startMap, 1200);
+    }
   }
 }
 

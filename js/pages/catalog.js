@@ -6,15 +6,13 @@ import { initNavbar } from '../components/navbar.js';
 import { initFooter } from '../components/footer.js';
 import { initToastContainer } from '../components/toast.js';
 import { getBoats } from '../services/boats.js';
-import { renderBoatCard, initBoatCards } from '../components/boat-card.js?v=20260811v2249';
+import { renderBoatCard, initBoatCards } from '../components/boat-card.js';
 import { renderFilterBar, initFilterBar } from '../components/filter-bar.js';
 import { initLazyLoading } from '../utils/lazy-load.js';
 import { getUrlParam, setUrlParams, renderSkeletons } from '../utils/dom.js';
-import { getFavorites, isFavorite } from '../utils/favorites.js';
-import { clearCache } from '../utils/cache.js';
+import { getFavorites } from '../utils/favorites.js';
 
 async function initCatalogPage() {
-  clearCache('boats_');
   initNavbar('boats');
   initFooter();
   initToastContainer();
@@ -49,20 +47,31 @@ async function initCatalogPage() {
     }
   }
 
-  // Restore search from URL
+  // Restore search & sort from URL
   const urlSearch = getUrlParam('search');
   if (urlSearch) {
     const searchInput = document.getElementById('search-input');
     if (searchInput) searchInput.value = urlSearch;
   }
+  const urlSort = getUrlParam('sort');
+  if (urlSort) {
+    const sortSelect = document.getElementById('sort-select');
+    if (sortSelect && Array.from(sortSelect.options).some(o => o.value === urlSort)) {
+      sortSelect.value = urlSort;
+    }
+  }
 
-  /** Progressive Grid Render: inserts boat cards batch by batch so mobile rendering never freezes or blocks */
+  let renderGeneration = 0;
+
+  /** Progressive Grid Render: inserts boat cards batch by batch with cancellation guard so concurrent calls never duplicate cards */
   function renderProgressiveGrid(boats) {
     if (!grid) return;
+    const myGen = ++renderGeneration;
     grid.innerHTML = '';
     let idx = 0;
     const batchSize = window.innerWidth < 1024 ? 4 : 8;
     function nextBatch() {
+      if (myGen !== renderGeneration) return;
       const slice = boats.slice(idx, idx + batchSize);
       if (slice.length === 0) return;
       const html = slice.map(boat => renderBoatCard(boat)).join('');
@@ -134,10 +143,10 @@ async function initCatalogPage() {
           const buildShareData = async () => {
             let phone = '13059902192';
             try {
-              const { getAllSettings } = await import('../services/settings.js');
-              const settings = await getAllSettings();
-              if (settings.whatsapp_number?.value) {
-                phone = settings.whatsapp_number.value.replace(/\D/g, '');
+              const { getSetting } = await import('../services/settings.js');
+              const waSetting = await getSetting('whatsapp_number');
+              if (waSetting?.value) {
+                phone = String(waSetting.value).replace(/\D/g, '');
               }
             } catch(e) {}
             
@@ -235,21 +244,21 @@ async function initCatalogPage() {
     gridSlider.addEventListener('input', (e) => {
       const val = parseInt(e.target.value, 10);
       
-      // Remove all grid-cols classes for md and lg breakpoints
+      // Remove all grid-cols classes for md, lg, and xl breakpoints
       const classesToRemove = Array.from(grid.classList).filter(c => 
-        c.startsWith('lg:grid-cols-') || c.startsWith('md:grid-cols-')
+        c.startsWith('xl:grid-cols-') || c.startsWith('lg:grid-cols-') || c.startsWith('md:grid-cols-')
       );
       grid.classList.remove(...classesToRemove);
       
       // Apply new grid columns (making cards smaller or larger)
-      // md gets slightly fewer columns than lg to keep cards legible on tablets
+      grid.classList.add(`xl:grid-cols-${val}`);
       grid.classList.add(`lg:grid-cols-${val}`);
       grid.classList.add(`md:grid-cols-${Math.max(2, val - 1)}`);
     });
   }
 
   // Initial load
-  await loadBoats({ search: urlSearch || '' });
+  await loadBoats({ search: urlSearch || '', sortBy: urlSort || 'length_asc' });
 }
 
 if (document.readyState === 'loading') {

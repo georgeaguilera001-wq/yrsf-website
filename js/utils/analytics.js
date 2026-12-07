@@ -52,6 +52,7 @@ if (typeof document !== "undefined") {
   // Use capture phase (true) to intercept before stopPropagation
   document.addEventListener("click", function(e) {
     const target = e.target;
+    if (!(target instanceof Element)) return;
 
     // --- whatsapp_click ---
     const waTarget = target.closest('a[href*="wa.me"], a[href*="api.whatsapp.com"], [onclick*="wa.me"], [onclick*="api.whatsapp.com"], .whatsapp-btn, [id*="whatsapp"]:not(#cal-book-whatsapp-btn):not(#whatsapp-book-btn)');
@@ -71,7 +72,7 @@ if (typeof document !== "undefined") {
     }
 
     // --- phone_click ---
-    const phoneTarget = target.closest('a[href^="tel:"]');
+    const phoneTarget = target.closest('a[href^="tel:"], [onclick*="tel:"]');
     if (phoneTarget) {
       const label = phoneTarget.closest('#footer-container') ? 'Footer Phone' : (phoneTarget.closest('#main-nav') || phoneTarget.closest('#mobile-menu') ? 'Navbar Phone' : 'Page Phone');
       fireGA4Event("phone_click", {

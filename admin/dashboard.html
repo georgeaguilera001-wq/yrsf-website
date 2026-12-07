@@ -11,20 +11,22 @@
   <meta name="apple-mobile-web-app-capable" content="yes"/>
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
   <meta name="apple-mobile-web-app-title" content="YRSF Admin"/>
-  <link rel="apple-touch-icon" href="https://yachtrentalsofsouthflorida.com/admin/logo.png?v=3"/>
-  <link rel="apple-touch-icon-precomposed" href="https://yachtrentalsofsouthflorida.com/admin/logo.png?v=3"/>
-  <link rel="apple-touch-icon" sizes="180x180" href="https://yachtrentalsofsouthflorida.com/admin/logo.png?v=3"/>
-  <link rel="apple-touch-icon" sizes="152x152" href="https://yachtrentalsofsouthflorida.com/admin/logo.png?v=3"/>
-  <link rel="apple-touch-icon" sizes="120x120" href="https://yachtrentalsofsouthflorida.com/admin/logo.png?v=3"/>
-  <link rel="icon" href="https://yachtrentalsofsouthflorida.com/admin/logo.png?v=3" type="image/png"/>
+  <link rel="apple-touch-icon" href="/admin/logo.png"/>
+  <link rel="apple-touch-icon-precomposed" href="/admin/logo.png"/>
+  <link rel="apple-touch-icon" sizes="180x180" href="/admin/logo.png"/>
+  <link rel="apple-touch-icon" sizes="152x152" href="/admin/logo.png"/>
+  <link rel="apple-touch-icon" sizes="120x120" href="/admin/logo.png"/>
+  <link rel="icon" href="/admin/logo.png" type="image/png"/>
   <script>
     if ('serviceWorker' in navigator) {
+      const hadController = !!navigator.serviceWorker.controller;
       navigator.serviceWorker.register('/admin/sw.js', { scope: '/admin/' }).then(reg => {
         reg.update();
       }).catch(e => console.warn('SW reg failed:', e));
       let refreshing = false;
       navigator.serviceWorker.addEventListener('controllerchange', () => {
-        if (!refreshing) {
+        const hasOpenModal = !!document.querySelector('[id$="-modal"]:not(.hidden), .modal-overlay.active');
+        if (hadController && !refreshing && !hasOpenModal) {
           refreshing = true;
           window.location.reload();
         }
@@ -36,7 +38,7 @@
   <link rel="preload" href="/css/tailwind.css" as="style"/>
   <link rel="stylesheet" href="/css/tailwind.css"/>
   <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&display=swap" rel="stylesheet"/>
-  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet"/>
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400..600,0..1,0&display=block" rel="stylesheet"/>
   <link rel="stylesheet" href="/css/shared.css"/>
   <link rel="stylesheet" href="/css/admin.css"/>
 
@@ -4006,7 +4008,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://unpkg.com/html2pdf.js@0.10.1/dist/html2pdf.bundle.min.js"></script>
   <!-- Admin Module Setup -->
-  <script type="module" src="/js/pages/admin-dashboard.js?v=20261204v1711"></script>
+  <script type="module" src="/js/pages/admin-dashboard.js?v=20261207v1100"></script>
   <script>
     // -- Sidebar Drag-and-Drop Reordering -------------------------------------
     // -- Dynamic Sidebar Menu Editor ------------------------------------------

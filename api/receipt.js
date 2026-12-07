@@ -12,6 +12,7 @@ function escapeHtml(str) {
 
 module.exports = async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
   
   const id = req.query.id || req.query.booking_id;
 
@@ -337,7 +338,7 @@ module.exports = async (req, res) => {
   <div class="invoice-card">
     <div class="brand-header">
       <div>
-        <img src="https://yachtrentalsofsouthflorida.com/img/logo-wide.png" alt="Yacht Rentals of South Florida" style="height: 48px; width: auto; display: block; margin-bottom: 8px;" />
+        <img src="/img/logo-wide.png" alt="Yacht Rentals of South Florida" style="height: 48px; width: auto; display: block; margin-bottom: 8px;" />
         <div class="company-title">Yacht Rentals of South Florida</div>
         <div class="company-sub">Miami, FL &bull; (305) 990-2192 &bull; pay@sfyachtrentals.com</div>
       </div>

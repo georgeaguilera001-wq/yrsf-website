@@ -41,6 +41,10 @@
                          "destination":  "/sunset-cruise.html"
                      },
                      {
+                         "source":  "/proposals",
+                         "destination":  "/proposals.html"
+                     },
+                     {
                          "source":  "/luxury-yachts",
                          "destination":  "/luxury-yachts.html"
                      },
@@ -51,6 +55,22 @@
                      {
                          "source":  "/map",
                          "destination":  "/map.html"
+                     },
+                     {
+                         "source":  "/blog",
+                         "destination":  "/blog.html"
+                     },
+                     {
+                         "source":  "/post",
+                         "destination":  "/post.html"
+                     },
+                     {
+                         "source":  "/list-your-boat",
+                         "destination":  "/list-your-boat.html"
+                     },
+                     {
+                         "source":  "/checkout",
+                         "destination":  "/checkout.html"
                      },
                      {
                          "source":  "/boats/:slug",
@@ -130,6 +150,15 @@
                     },
                     {
                         "source":  "/images/(.*)",
+                        "headers":  [
+                                        {
+                                            "key":  "Cache-Control",
+                                            "value":  "public, max-age=2592000"
+                                        }
+                                    ]
+                    },
+                    {
+                        "source":  "/img/(.*)",
                         "headers":  [
                                         {
                                             "key":  "Cache-Control",

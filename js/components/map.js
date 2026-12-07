@@ -42,10 +42,10 @@ function getDistanceMiles(lat1, lon1, lat2, lon2) {
 
 function buildPopupHtml(locName, boatList, distanceMiles = null, rawNames = []) {
   let html = `<div class="p-2 min-w-[250px] max-w-[300px]">
-    <h3 class="font-headline-md text-secondary font-bold mb-1">${locName}</h3>`;
+    <h3 class="font-headline-md text-secondary font-bold mb-1">${escapeHtml(locName)}</h3>`;
   
   if (rawNames && rawNames.length > 0 && rawNames[0] !== locName) {
-    html += `<div style="font-size:11px; color:#475569; margin-bottom:6px;">📍 Docks: <b>${rawNames.join(', ')}</b></div>`;
+    html += `<div style="font-size:11px; color:#475569; margin-bottom:6px;">📍 Docks: <b>${escapeHtml(rawNames.join(', '))}</b></div>`;
   }
 
   if (distanceMiles !== null) {
@@ -59,12 +59,13 @@ function buildPopupHtml(locName, boatList, distanceMiles = null, rawNames = []) 
     <div class="space-y-3 max-h-[250px] overflow-y-auto pr-2 custom-scrollbar">`;
 
   boatList.forEach(boat => {
+    const thumb = boat.primary_image_url || 'https://placehold.co/120x120/1e293b/94a3b8?text=Yacht';
     html += `
-      <a href="/boat.html?slug=${boat.slug}" class="flex items-center gap-3 p-2 hover:bg-surface-container rounded-lg transition-colors border border-transparent hover:border-outline-variant" style="text-decoration:none;">
-        <img src="${boat.primary_image_url}" class="w-12 h-12 rounded object-cover flex-shrink-0" alt="${boat.name}">
+      <a href="/boat.html?slug=${encodeURIComponent(boat.slug || '')}" class="flex items-center gap-3 p-2 hover:bg-surface-container rounded-lg transition-colors border border-transparent hover:border-outline-variant" style="text-decoration:none;">
+        <img src="${escapeHtml(thumb)}" loading="lazy" decoding="async" onerror="this.onerror=null;this.src='https://placehold.co/120x120/1e293b/94a3b8?text=Yacht';" class="w-12 h-12 rounded object-cover flex-shrink-0" alt="${escapeHtml(boat.name || 'Yacht')}">
         <div class="flex-1 min-w-0">
-          <h4 class="font-label-md text-sm truncate text-on-surface" style="margin:0;">${boat.name}</h4>
-          <p class="text-xs text-on-surface-variant truncate" style="margin:0;">Up to ${boat.capacity} guests</p>
+          <h4 class="font-label-md text-sm truncate text-on-surface" style="margin:0;">${escapeHtml(boat.name || 'Yacht')}</h4>
+          <p class="text-xs text-on-surface-variant truncate" style="margin:0;">Up to ${boat.capacity || 12} guests</p>
         </div>
         <span class="material-symbols-outlined text-sm text-secondary">chevron_right</span>
       </a>

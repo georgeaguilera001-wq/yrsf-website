@@ -4,9 +4,10 @@
  */
 
 import { supabase } from '../config/supabase.js';
-import { renderNavbar } from '../components/navbar.js';
-import { renderFooter } from '../components/footer.js';
-import { slugify } from '../utils/formatters.js';
+import { initNavbar } from '../components/navbar.js';
+import { initFooter } from '../components/footer.js';
+import { slugify, escapeHtml } from '../utils/dom.js';
+import { ensureLeaflet } from '../utils/leaflet-loader.js';
 
 function initListYourBoatPage() {
   const urlParams = new URLSearchParams(window.location.search);
@@ -14,22 +15,17 @@ function initListYourBoatPage() {
 
   // 1. Render Navbar & Footer (only if not embedded inside Admin Portal)
   const navContainer = document.getElementById('navbar-container');
-  if (navContainer) {
-    navContainer.innerHTML = renderNavbar('');
-    if (isAdminEmbed) navContainer.style.display = 'none';
-  }
-
   const footerContainer = document.getElementById('footer-container');
-  if (footerContainer) {
-    footerContainer.innerHTML = renderFooter();
-    if (isAdminEmbed) footerContainer.style.display = 'none';
-  }
-
   if (isAdminEmbed) {
+    if (navContainer) navContainer.style.display = 'none';
+    if (footerContainer) footerContainer.style.display = 'none';
     const headerEl = document.querySelector('header');
     if (headerEl) headerEl.style.display = 'none';
     const mainEl = document.querySelector('main');
     if (mainEl) mainEl.className = 'w-full pb-8';
+  } else {
+    initNavbar('');
+    initFooter();
   }
 
   // 2. Address Verification & Interactive Map Preview
@@ -43,8 +39,14 @@ function initListYourBoatPage() {
   let previewMarker = null;
   let debounceTimer = null;
 
-  function showPreviewMap(lat, lon, titleText) {
-    if (!mapWrapper || typeof L === 'undefined') return;
+  async function showPreviewMap(lat, lon, titleText) {
+    if (!mapWrapper) return;
+    try {
+      await ensureLeaflet();
+    } catch (e) {
+      return;
+    }
+    if (typeof L === 'undefined') return;
     mapWrapper.classList.remove('hidden');
     if (coordsDisplay) coordsDisplay.textContent = `${lat.toFixed(5)}, ${lon.toFixed(5)}`;
     
@@ -58,7 +60,7 @@ function initListYourBoatPage() {
     }
     if (previewMarker) previewMap.removeLayer(previewMarker);
     previewMarker = L.marker([lat, lon]).addTo(previewMap);
-    previewMarker.bindPopup(`<div class="font-bold text-secondary text-xs">📍 ${titleText}</div>`).openPopup();
+    previewMarker.bindPopup(`<div class="font-bold text-secondary text-xs">📍 ${escapeHtml(titleText)}</div>`).openPopup();
     setTimeout(() => previewMap.invalidateSize(), 200);
   }
 
@@ -94,7 +96,7 @@ function initListYourBoatPage() {
           data.forEach(item => {
             const el = document.createElement('div');
             el.className = 'p-3 hover:bg-surface-container-low cursor-pointer border-b border-outline-variant text-xs flex items-start gap-2 transition-colors text-left';
-            el.innerHTML = `<span class="material-symbols-outlined text-secondary text-sm shrink-0 mt-0.5">location_on</span><span class="font-medium text-on-surface">${item.display_name}</span>`;
+            el.innerHTML = `<span class="material-symbols-outlined text-secondary text-sm shrink-0 mt-0.5">location_on</span><span class="font-medium text-on-surface">${escapeHtml(item.display_name)}</span>`;
             el.addEventListener('click', () => {
               let cleanAddress = item.display_name;
               const parts = cleanAddress.split(',').map(p => p.trim());
@@ -106,8 +108,10 @@ function initListYourBoatPage() {
               
               const lat = parseFloat(item.lat);
               const lon = parseFloat(item.lon);
-              localStorage.setItem(`geocode_${cleanAddress.toLowerCase()}`, JSON.stringify([lat, lon]));
-              localStorage.setItem(`geocode_${cleanAddress.split(',')[0].trim().toLowerCase()}`, JSON.stringify([lat, lon]));
+              try {
+                const geoKey = `yrsf_geo_v2_${cleanAddress.toLowerCase().trim()}`;
+                localStorage.setItem(geoKey, JSON.stringify({ lat, lng: lon }));
+              } catch (e) {}
               
               locIcon.textContent = 'verified';
               locIcon.className = 'absolute right-3 top-1/2 -translate-y-1/2 material-symbols-outlined text-green-600';
@@ -139,7 +143,7 @@ function initListYourBoatPage() {
 
   function addCustomAmenity() {
     if (!customAmenityInput || !customAmenitiesList) return;
-    const val = customAmenityInput.value.trim();
+    const val = customAmenityInput.value.replace(/\|/g, '').trim();
     if (!val) return;
 
     // Check if amenity already exists
@@ -151,11 +155,12 @@ function initListYourBoatPage() {
       return;
     }
 
+    const safeVal = escapeHtml(val);
     const badge = document.createElement('label');
     badge.className = 'flex items-center gap-2 px-3 py-1.5 bg-secondary/10 text-secondary border border-secondary/30 rounded-full cursor-pointer text-xs font-bold transition-all hover:bg-secondary/20 shadow-sm animate-fade-in';
     badge.innerHTML = `
-      <input type="checkbox" name="amenity" value="${val}|star" checked class="rounded text-secondary focus:ring-secondary"/>
-      ✨ ${val}
+      <input type="checkbox" name="amenity" value="${safeVal}|star" checked class="rounded text-secondary focus:ring-secondary"/>
+      ✨ ${safeVal}
       <button type="button" class="remove-custom font-bold ml-1 text-on-surface-variant hover:text-red-600 text-sm leading-none">&times;</button>
     `;
 
@@ -267,15 +272,32 @@ function initListYourBoatPage() {
         }];
         if (img2) imagesToInsert.push({ boat_id: boatId, url: img2, alt_text: `${boatName} gallery view 2`, is_primary: false, sort_order: 1 });
         if (img3) imagesToInsert.push({ boat_id: boatId, url: img3, alt_text: `${boatName} gallery view 3`, is_primary: false, sort_order: 2 });
-        await supabase.from('boat_images').insert(imagesToInsert);
+        const { error: imgErr } = await supabase.from('boat_images').insert(imagesToInsert);
+        if (imgErr) console.warn('Warning inserting boat_images:', imgErr);
 
-        // Insert Prices
+        // Insert Prices (populate day-of-week columns too so catalog cards compute min_price properly)
+        const makePriceRow = (hours, rate, sortIdx) => ({
+          boat_id: boatId,
+          duration_label: `${hours} Hours`,
+          duration_hours: hours,
+          price: rate,
+          price_mon: rate,
+          price_tue: rate,
+          price_wed: rate,
+          price_thu: rate,
+          price_fri: rate,
+          price_sat: rate,
+          price_sun: rate,
+          is_popular: (popularTier === `${hours} Hours`),
+          sort_order: sortIdx
+        });
         const pricesToInsert = [
-          { boat_id: boatId, duration_label: '4 Hours', duration_hours: 4, price: price4, is_popular: (popularTier === '4 Hours'), sort_order: 0 },
-          { boat_id: boatId, duration_label: '6 Hours', duration_hours: 6, price: price6, is_popular: (popularTier === '6 Hours'), sort_order: 1 },
-          { boat_id: boatId, duration_label: '8 Hours', duration_hours: 8, price: price8, is_popular: (popularTier === '8 Hours'), sort_order: 2 }
+          makePriceRow(4, price4, 0),
+          makePriceRow(6, price6, 1),
+          makePriceRow(8, price8, 2)
         ];
-        await supabase.from('boat_prices').insert(pricesToInsert);
+        const { error: priceErr } = await supabase.from('boat_prices').insert(pricesToInsert);
+        if (priceErr) console.warn('Warning inserting boat_prices:', priceErr);
 
         // Insert Amenities
         const checkedAmenities = Array.from(document.querySelectorAll('input[name="amenity"]:checked'));
@@ -284,7 +306,8 @@ function initListYourBoatPage() {
             const [name, icon] = checkbox.value.split('|');
             return { boat_id: boatId, name: name.trim(), icon: icon ? icon.trim() : 'check_circle' };
           });
-          await supabase.from('boat_amenities').insert(amenitiesToInsert);
+          const { error: amenErr } = await supabase.from('boat_amenities').insert(amenitiesToInsert);
+          if (amenErr) console.warn('Warning inserting boat_amenities:', amenErr);
         }
 
         // Show Celebration Modal

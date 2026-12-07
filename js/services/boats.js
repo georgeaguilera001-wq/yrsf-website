@@ -37,9 +37,10 @@ export async function getBoats({
       `, { count: 'exact' })
       .eq('status', 'active');
 
-    // Search
-    if (search) {
-      query = query.or(`name.ilike.%${search}%,manufacturer.ilike.%${search}%,model.ilike.%${search}%,short_description.ilike.%${search}%`);
+    // Search (sanitize PostgREST .or() delimiters)
+    const safeSearch = search ? String(search).replace(/[,()%]/g, ' ').trim() : '';
+    if (safeSearch) {
+      query = query.or(`name.ilike.%${safeSearch}%,manufacturer.ilike.%${safeSearch}%,model.ilike.%${safeSearch}%,short_description.ilike.%${safeSearch}%`);
     }
 
     // Filters
@@ -66,8 +67,8 @@ export async function getBoats({
 
     let { data, error, count } = await query;
 
-    if (error || !data || data.length === 0) {
-      console.warn('Main join query returned empty or error, falling back to direct boats table query:', error);
+    if (error) {
+      console.warn('Main join query returned error, falling back to direct boats table query:', error);
       
       let fbQuery = supabase
         .from('boats')
@@ -75,8 +76,8 @@ export async function getBoats({
         .eq('status', 'active');
 
       // Search
-      if (search) {
-        fbQuery = fbQuery.or(`name.ilike.%${search}%,manufacturer.ilike.%${search}%,model.ilike.%${search}%,short_description.ilike.%${search}%`);
+      if (safeSearch) {
+        fbQuery = fbQuery.or(`name.ilike.%${safeSearch}%,manufacturer.ilike.%${safeSearch}%,model.ilike.%${safeSearch}%,short_description.ilike.%${safeSearch}%`);
       }
 
       // Filters
@@ -105,10 +106,13 @@ export async function getBoats({
       if (fb.data && fb.data.length > 0) {
         data = fb.data;
         count = fb.count;
-        // Fetch prices and images separately to ensure they show up
+        // Fetch prices and images only for the matched boat IDs
         try {
-          const { data: allPrices } = await supabase.from('boat_prices').select('boat_id, duration_hours, duration_label, price, price_mon, price_tue, price_wed, price_thu, price_fri, price_sat, price_sun, sort_order');
-          const { data: allImages } = await supabase.from('boat_images').select('boat_id, url, alt_text, is_primary');
+          const boatIds = data.map(b => b.id);
+          const [{ data: allPrices }, { data: allImages }] = await Promise.all([
+            supabase.from('boat_prices').select('boat_id, duration_hours, duration_label, price, price_mon, price_tue, price_wed, price_thu, price_fri, price_sat, price_sun, sort_order').in('boat_id', boatIds),
+            supabase.from('boat_images').select('boat_id, url, alt_text, is_primary, sort_order').in('boat_id', boatIds)
+          ]);
           data.forEach(b => {
             b.boat_prices = (allPrices || []).filter(p => p.boat_id === b.id);
             b.boat_images = (allImages || []).filter(i => i.boat_id === b.id);
@@ -128,16 +132,18 @@ export async function getBoats({
         const sorted = [...tiers].sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
         const lowestTier = sorted[0];
         const dayPrices = [lowestTier.price_mon, lowestTier.price_tue, lowestTier.price_wed, lowestTier.price_thu, lowestTier.price_fri, lowestTier.price_sat, lowestTier.price_sun].map(Number);
-        min_price = Math.min(...dayPrices.filter(p => p > 0)) || dayPrices[0];
+        const validDayPrices = dayPrices.filter(p => !isNaN(p) && p > 0);
+        min_price = validDayPrices.length > 0 ? Math.min(...validDayPrices) : (Number(lowestTier.price) || 0);
         min_price_label = `${lowestTier.duration_hours} Hours`;
       } else {
         min_price = ((boat.boat_hourly_rate || 0) + (boat.captain_hourly_rate || 0)) * (boat.minimum_charter_duration || 4);
         min_price_label = `${boat.minimum_charter_duration || 4} Hours`;
       }
+      const primaryImg = boat.boat_images?.find(img => img.is_primary) || boat.boat_images?.[0];
       return {
         ...boat,
-        primary_image_url: boat.boat_images?.[0]?.url || '',
-        primary_image_alt: boat.boat_images?.[0]?.alt_text || boat.name,
+        primary_image_url: primaryImg?.url || '',
+        primary_image_alt: primaryImg?.alt_text || boat.name,
         min_price,
         min_price_label
       };
@@ -158,11 +164,11 @@ export async function getBoats({
  * Fetch lightweight boat data specifically for the Marina Map to avoid huge payloads.
  */
 export async function getMapBoats({ limit = 500, offset = 0 } = {}) {
-  const cacheKey = 'map_boats_' + limit + '_' + offset;
+  const cacheKey = 'map_boats_v2_' + limit + '_' + offset;
   return withCache(cacheKey, async () => {
     let { data, error, count } = await supabase
       .from('boats')
-      .select('id, name, slug, length_ft, capacity, location', { count: 'exact' })
+      .select('id, name, slug, length_ft, capacity, location, boat_images(url, is_primary)', { count: 'exact' })
       .eq('status', 'active')
       .range(offset, offset + limit - 1);
 
@@ -170,7 +176,19 @@ export async function getMapBoats({ limit = 500, offset = 0 } = {}) {
       console.warn('Error fetching map boats:', error);
       return { data: [], count: 0 };
     }
-    return { data: data || [], count: count || 0 };
+    const mapped = (data || []).map(boat => {
+      const primaryImg = boat.boat_images?.find(img => img.is_primary) || boat.boat_images?.[0];
+      return {
+        id: boat.id,
+        name: boat.name,
+        slug: boat.slug,
+        length_ft: boat.length_ft,
+        capacity: boat.capacity,
+        location: boat.location,
+        primary_image_url: primaryImg?.url || ''
+      };
+    });
+    return { data: mapped, count: count || 0 };
   });
 }
 
@@ -189,34 +207,15 @@ export async function getBoatBySlug(slug) {
         boat_images(id, url, alt_text, is_primary, sort_order),
         boat_amenities(id, name, icon),
         boat_specs(id, label, value, icon, sort_order),
-        boat_prices(id, duration_hours, duration_label, price, price_mon, price_tue, price_wed, price_thu, price_fri, price_sat, price_sun, sort_order)
+        boat_prices(id, duration_hours, duration_label, price, price_mon, price_tue, price_wed, price_thu, price_fri, price_sat, price_sun, is_popular, sort_order)
       `)
       .eq('slug', slug)
       .eq('status', 'active')
       .single();
 
     if (error) {
-      console.warn('Error fetching boat, falling back to legacy query:', error);
-      const fallback = await supabase
-        .from('boats')
-        .select(`
-          id, name, slug, short_description, description, manufacturer, model, length_ft, capacity, cabins, year, location, status, is_featured, is_best_seller, sort_order,
-          ical_feed_url, ical_feed_label, seo_title, seo_description, seo_keywords, photo_link, vessel_id, calendar_url,
-          boat_hourly_rate, captain_hourly_rate, minimum_charter_duration,
-          boat_images(id, url, alt_text, is_primary, sort_order),
-          boat_amenities(id, name, icon),
-          boat_specs(id, label, value, icon, sort_order),
-          boat_prices(id, duration_hours, duration_label, price, price_mon, price_tue, price_wed, price_thu, price_fri, price_sat, price_sun, sort_order)
-        `)
-        .eq('slug', slug)
-        .eq('status', 'active')
-        .single();
-        
-      data = fallback.data;
-      if (fallback.error) {
-        console.error('Fallback failed:', fallback.error);
-        return null;
-      }
+      console.warn('Error fetching boat by slug:', error);
+      return null;
     }
 
     // Sort related data
@@ -276,23 +275,25 @@ export async function getFeaturedBoats(limit = 6) {
         const sorted = [...tiers].sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
         const lowestTier = sorted[0];
         const dayPrices = [lowestTier.price_mon, lowestTier.price_tue, lowestTier.price_wed, lowestTier.price_thu, lowestTier.price_fri, lowestTier.price_sat, lowestTier.price_sun].map(Number);
-        min_price = Math.min(...dayPrices.filter(p => p > 0)) || dayPrices[0];
+        const validDayPrices = dayPrices.filter(p => !isNaN(p) && p > 0);
+        min_price = validDayPrices.length > 0 ? Math.min(...validDayPrices) : (Number(lowestTier.price) || 0);
         min_price_label = `${lowestTier.duration_hours} Hours`;
       } else {
         min_price = ((boat.boat_hourly_rate || 0) + (boat.captain_hourly_rate || 0)) * (boat.minimum_charter_duration || 4);
         min_price_label = `${boat.minimum_charter_duration || 4} Hours`;
       }
+      const primaryImg = boat.boat_images?.find(img => img.is_primary) || boat.boat_images?.[0];
       return {
         ...boat,
-        primary_image_url: boat.boat_images?.[0]?.url || '',
-        primary_image_alt: boat.boat_images?.[0]?.alt_text || boat.name,
+        primary_image_url: primaryImg?.url || '',
+        primary_image_alt: primaryImg?.alt_text || boat.name,
         min_price,
         min_price_label
       };
     }).sort((a, b) => (a.length_ft || 0) - (b.length_ft || 0));
 
     try {
-      localStorage.setItem('yrsf_featured_boats', JSON.stringify(result));
+      localStorage.setItem('yrsf_featured_boats', JSON.stringify(result.slice(0, 6)));
     } catch(e) {}
 
     return result;
@@ -301,12 +302,14 @@ export async function getFeaturedBoats(limit = 6) {
 
 /** Get total count of active boats */
 export async function getBoatCount() {
-  const { count, error } = await supabase
-    .from('boats')
-    .select('id', { count: 'exact', head: true })
-    .eq('status', 'active');
+  return withCache('boats_active_count', async () => {
+    const { count, error } = await supabase
+      .from('boats')
+      .select('id', { count: 'exact', head: true })
+      .eq('status', 'active');
 
-  return error ? 0 : count;
+    return error ? 0 : (count || 0);
+  });
 }
 
 /** Quick search for autocomplete */
@@ -378,25 +381,8 @@ export async function getBoatById(id) {
     .single();
 
   if (error) {
-    console.warn('Error fetching boat by ID, falling back to legacy query:', error);
-    const fallback = await supabase
-      .from('boats')
-      .select(`
-        *,
-        boat_hourly_rate, captain_hourly_rate, minimum_charter_duration,
-        boat_images(id, url, alt_text, is_primary, sort_order),
-        boat_amenities(id, name, icon),
-        boat_specs(id, label, value, icon, sort_order),
-        boat_prices(id, duration_hours, duration_label, price, price_mon, price_tue, price_wed, price_thu, price_fri, price_sat, price_sun, sort_order)
-      `)
-      .eq('id', id)
-      .single();
-      
-    data = fallback.data;
-    if (fallback.error) {
-       console.error('Fallback failed:', fallback.error);
-       return null;
-    }
+    console.warn('Error fetching boat by ID:', error);
+    return null;
   }
 
   if (data) {

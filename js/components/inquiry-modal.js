@@ -1,4 +1,4 @@
-﻿/**
+/**
  * YRSF — Boat Charter Inquiry Modal Component
  * Opens a customer-facing inquiry popup when viewing a boat or card.
  */
@@ -140,9 +140,9 @@ export function openInquiryModal({ boatName = 'General Charter Inquiry', boatId 
   }
 
   container.querySelector('#inquiry-close-btn').onclick = closeModal;
-  container.addEventListener('click', (e) => {
+  container.onclick = (e) => {
     if (e.target === container) closeModal();
-  });
+  };
 
   const form = container.querySelector('#boat-inquiry-form');
   form.onsubmit = async (e) => {

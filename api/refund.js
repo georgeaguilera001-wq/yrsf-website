@@ -6,7 +6,7 @@ module.exports = async (req, res) => {
   res.setHeader('Access-Control-Allow-Credentials', true);
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'OPTIONS,POST');
-  res.setHeader('Access-Control-Allow-Headers', 'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version');
+  res.setHeader('Access-Control-Allow-Headers', 'Authorization, X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version');
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
@@ -31,6 +31,17 @@ module.exports = async (req, res) => {
     }
 
     const supabase = createClient(supabaseUrl, supabaseKey);
+
+    // Require authenticated admin/staff Supabase session
+    const authHeader = req.headers.authorization || req.headers.Authorization || '';
+    if (!authHeader.startsWith('Bearer ')) {
+      return res.status(401).json({ error: 'Unauthorized: admin session required to issue refunds.' });
+    }
+    const jwt = authHeader.slice(7).trim();
+    const { data: authData, error: authErr } = await supabase.auth.getUser(jwt);
+    if (authErr || !authData?.user) {
+      return res.status(401).json({ error: 'Unauthorized: invalid or expired session.' });
+    }
 
     // 1. Fetch booking to get stripe_session_id and current refund amount
     const { data: booking, error: fetchErr } = await supabase

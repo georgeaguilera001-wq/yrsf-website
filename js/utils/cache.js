@@ -7,6 +7,40 @@
 const memoryCache = new Map();
 const inFlightRequests = new Map();
 const DEFAULT_TTL = 5 * 60 * 1000; // 5 minutes
+const STORAGE_PREFIX = 'yrsf_cache_v5_';
+
+function isCacheableValue(data) {
+  if (data == null) return false;
+  if (Array.isArray(data)) return data.length > 0;
+  if (typeof data === 'object') {
+    if (Array.isArray(data.data)) return data.data.length > 0;
+    return Object.keys(data).length > 0;
+  }
+  return true;
+}
+
+function pruneExpiredSessionCache(now = Date.now(), ttlMs = DEFAULT_TTL) {
+  try {
+    const toDelete = [];
+    for (let i = 0; i < sessionStorage.length; i++) {
+      const k = sessionStorage.key(i);
+      if (!k || !k.startsWith('yrsf_cache_')) continue;
+      if (!k.startsWith(STORAGE_PREFIX)) {
+        toDelete.push(k);
+        continue;
+      }
+      try {
+        const parsed = JSON.parse(sessionStorage.getItem(k));
+        if (!parsed || !parsed.time || now - parsed.time >= ttlMs) {
+          toDelete.push(k);
+        }
+      } catch {
+        toDelete.push(k);
+      }
+    }
+    toDelete.forEach(k => sessionStorage.removeItem(k));
+  } catch (e) {}
+}
 
 /**
  * Execute an async fetcher function with caching and request deduplication.
@@ -23,23 +57,24 @@ export async function withCache(key, fetcher, ttlMs = DEFAULT_TTL) {
     if (now - item.time < ttlMs) {
       return item.data;
     }
+    memoryCache.delete(key);
   }
 
-  // 2. Check sessionStorage (instant retrieval across page navigations!)
+  // 2. Check sessionStorage (instant retrieval across page navigations)
+  const storageKey = STORAGE_PREFIX + key;
   try {
-    const stored = sessionStorage.getItem('yrsf_cache_v5_' + key);
+    const stored = sessionStorage.getItem(storageKey);
     if (stored && stored !== 'undefined' && stored !== 'null') {
       const item = JSON.parse(stored);
-      if (now - item.time < ttlMs) {
+      if (item && now - item.time < ttlMs) {
         memoryCache.set(key, item);
         return item.data;
       }
+      sessionStorage.removeItem(storageKey);
     }
-  } catch (e) {
-    // sessionStorage might be restricted or quota exceeded
-  }
+  } catch (e) {}
 
-  // 3. Deduplicate simultaneous identical requests (e.g., navbar and footer asking for settings simultaneously)
+  // 3. Deduplicate simultaneous identical requests
   if (inFlightRequests.has(key)) {
     return inFlightRequests.get(key);
   }
@@ -48,14 +83,17 @@ export async function withCache(key, fetcher, ttlMs = DEFAULT_TTL) {
   const promise = (async () => {
     try {
       const data = await fetcher();
-      const isEmptyArray = Array.isArray(data) && data.length === 0;
-      const isEmptyObj = data && typeof data === 'object' && Array.isArray(data.data) && data.data.length === 0;
-      if (!isEmptyArray && !isEmptyObj && data != null) {
+      if (isCacheableValue(data)) {
         const item = { time: Date.now(), data };
         memoryCache.set(key, item);
         try {
-          sessionStorage.setItem('yrsf_cache_v5_' + key, JSON.stringify(item));
-        } catch (e) {}
+          sessionStorage.setItem(storageKey, JSON.stringify(item));
+        } catch (quotaErr) {
+          pruneExpiredSessionCache(Date.now(), ttlMs);
+          try {
+            sessionStorage.setItem(storageKey, JSON.stringify(item));
+          } catch (e) {}
+        }
       }
       return data;
     } finally {
@@ -78,13 +116,14 @@ export function clearCache(prefix = '') {
   }
   try {
     const keysToRemove = [];
+    const targetPrefix = STORAGE_PREFIX + prefix;
+    const legacyPrefix = 'yrsf_cache_' + prefix;
     for (let i = 0; i < sessionStorage.length; i++) {
       const k = sessionStorage.key(i);
-      if (k && k.startsWith('yrsf_cache_' + prefix)) {
+      if (k && (k.startsWith(targetPrefix) || (!prefix && k.startsWith('yrsf_cache_')) || k.startsWith(legacyPrefix))) {
         keysToRemove.push(k);
       }
     }
     keysToRemove.forEach(k => sessionStorage.removeItem(k));
   } catch (e) {}
 }
-

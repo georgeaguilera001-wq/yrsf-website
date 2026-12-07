@@ -1,4 +1,4 @@
-﻿/**
+/**
  * YRSF — Boat Detail Page Logic
  */
 
@@ -7,7 +7,8 @@ import { initFooter } from '../components/footer.js';
 import { initToastContainer, showToast } from '../components/toast.js';
 import { getBoatBySlug, getBoats } from '../services/boats.js';
 import { renderImageGallery, openLightbox } from '../components/image-gallery.js';
-import { renderBoatCard, initBoatCards } from '../components/boat-card.js?v=20260811v2249';
+import { renderBoatCard, initBoatCards } from '../components/boat-card.js';
+import { showBoatLocationMap } from '../components/location-map-modal.js';
 import { initLazyLoading } from '../utils/lazy-load.js';
 import { formatPrice, escapeHtml, getUrlParam, $ } from '../utils/dom.js';
 import { isFavorite, toggleFavorite } from '../utils/favorites.js';
@@ -21,8 +22,10 @@ async function initBoatDetailPage() {
   initFooter();
   initToastContainer();
 
-  // Get slug from URL: /boats/55ft-azimut or ?slug=55ft-azimut
-  let slug = getUrlParam('slug');
+  window.__showBoatLocationMap = (name, address) => showBoatLocationMap(name, address);
+
+  // Get slug from URL: /boats/55ft-azimut or ?slug=55ft-azimut or SSR injected slug
+  let slug = getUrlParam('slug') || window.INJECTED_BOAT_SLUG || '';
   if (!slug) {
     // Try to parse from path: /boats/55ft-azimut
     const pathParts = window.location.pathname.split('/').filter(Boolean);
@@ -96,24 +99,26 @@ async function loadSimilarBoats(boatId, boatLength) {
       initBoatCards(similarGrid);
       initLazyLoading();
       
-      let scrollInterval;
+      let scrollInterval = null;
+      let scrollDir = 0;
       similarGrid.addEventListener('mousemove', (e) => {
         const rect = similarGrid.getBoundingClientRect();
         const x = e.clientX - rect.left;
-        const edgeSize = 150; // pixels from edge to trigger scroll (width of roughly half a card)
-        
+        const edgeSize = 150;
+        const nextDir = x > rect.width - edgeSize ? 1 : (x < edgeSize ? -1 : 0);
+        if (nextDir === scrollDir) return;
+        scrollDir = nextDir;
         clearInterval(scrollInterval);
-        
-        // Slower scrolling: 4px every 15ms
-        if (x > rect.width - edgeSize) {
-          scrollInterval = setInterval(() => { similarGrid.scrollBy({ left: 4, behavior: 'auto' }) }, 15);
-        } else if (x < edgeSize) {
-          scrollInterval = setInterval(() => { similarGrid.scrollBy({ left: -4, behavior: 'auto' }) }, 15);
+        scrollInterval = null;
+        if (scrollDir !== 0) {
+          scrollInterval = setInterval(() => { similarGrid.scrollBy({ left: 4 * scrollDir, behavior: 'auto' }); }, 16);
         }
       });
       
       similarGrid.addEventListener('mouseleave', () => {
+        scrollDir = 0;
         clearInterval(scrollInterval);
+        scrollInterval = null;
       });
     }
   } catch (err) {
@@ -178,11 +183,14 @@ function populateBoatDetail(boat) {
   const locationEl = $('#boat-location');
   if (locationEl && boat.location) {
     locationEl.innerHTML = `
-      <button class="flex items-center gap-1.5 hover:text-secondary transition-colors cursor-pointer text-left max-w-full whitespace-nowrap overflow-hidden" onclick="window.__showBoatLocationMap('${escapeHtml(boat.name)}', '${escapeHtml(boat.location)}')">
+      <button type="button" id="detail-location-map-btn" class="flex items-center gap-1.5 hover:text-secondary transition-colors cursor-pointer text-left max-w-full whitespace-nowrap overflow-hidden">
         <span class="material-symbols-outlined text-[16px] md:text-[20px] shrink-0">location_on</span>
         <span class="whitespace-nowrap overflow-hidden">${escapeHtml(boat.location)}</span>
       </button>
     `;
+    document.getElementById('detail-location-map-btn')?.addEventListener('click', () => {
+      showBoatLocationMap(boat.name || 'Yacht', boat.location);
+    });
   }
   // --- Quick Specs ---
   const quickSpecs = $('#quick-specs');
@@ -270,13 +278,21 @@ function populateBoatDetail(boat) {
     let dailyEventsMap = new Map();
 
     try {
-      // 1. Fetch manual bookings from the bookings table
-      const { data: bookings } = await supabase
-        .from('bookings')
-        .select('booking_date, start_time, status')
-        .or(`boat_id.eq.${boat.id},boat_name.ilike.${boat.name}`)
-        .in('status', ['confirmed', 'completed']);
-      (bookings || []).forEach(b => {
+      const quotedName = `"${String(boat.name || '').replace(/"/g, '\\"')}"`;
+      const [bookingsRes, settingRes] = await Promise.all([
+        supabase
+          .from('bookings')
+          .select('booking_date, start_time, status')
+          .or(`boat_id.eq.${boat.id},boat_name.ilike.${quotedName}`)
+          .in('status', ['confirmed', 'completed']),
+        supabase
+          .from('site_settings')
+          .select('value')
+          .eq('key', 'cached_ical_events')
+          .single()
+      ]);
+
+      (bookingsRes.data || []).forEach(b => {
         if (b.booking_date) {
           const dStr = b.booking_date.split('T')[0];
           if (!dailyEventsMap.has(dStr)) dailyEventsMap.set(dStr, []);
@@ -286,20 +302,10 @@ function populateBoatDetail(boat) {
           });
         }
       });
-    } catch (err) {
-      console.warn('Could not fetch manual bookings for availability calendar:', err);
-    }
 
-    try {
-      // 2. Pull iCal-synced external events
-      const { data: setting } = await supabase
-        .from('site_settings')
-        .select('value')
-        .eq('key', 'cached_ical_events')
-        .single();
-      const icalEvents = setting?.value || [];
+      const icalEvents = Array.isArray(settingRes.data?.value) ? settingRes.data.value : [];
       icalEvents.forEach(ev => {
-        if (ev.boat_id === boat.id || (ev.boat_name && ev.boat_name.toLowerCase() === boat.name.toLowerCase())) {
+        if (ev.boat_id === boat.id || (ev.boat_name && ev.boat_name.toLowerCase() === (boat.name || '').toLowerCase())) {
           if (ev.booking_date) {
             const dStr = ev.booking_date.split('T')[0];
             if (!dailyEventsMap.has(dStr)) dailyEventsMap.set(dStr, []);
