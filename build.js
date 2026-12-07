@@ -106,11 +106,14 @@ async function build() {
   const escapedPlainDesc = escapeAttr(plainDescText);
 
   const bgImageUrls = String(settings.hero_bg_image || '');
-  const firstUrl = bgImageUrls.split(',')[0].trim();
+  const rawFirstUrl = (bgImageUrls.split(/(?<!;base64),(?=\s*(?:https?:\/\/|data:image\/|\/))/i)[0] || '').trim();
+  const firstUrl = rawFirstUrl.startsWith('data:image/')
+    ? '/api/boat-image?setting=hero_bg_image&idx=0'
+    : rawFirstUrl;
   const isVid = Boolean(firstUrl && (/\.(mp4|mov|webm)$/i.test(firstUrl) || firstUrl.includes('video/')));
 
   const ogImage = (!isVid && firstUrl)
-    ? escapeAttr(firstUrl)
+    ? escapeAttr(firstUrl.startsWith('/') ? `https://www.sfyachtrentals.com${firstUrl}` : firstUrl)
     : 'https://www.sfyachtrentals.com/images/social_preview.jpg';
 
   html = html.replace(/<title>.*?<\/title>/, `<title>${escapedPlainTitle} | YRSF</title>`);
@@ -149,8 +152,10 @@ async function build() {
     html = html.replace(/\{\{HERO_PRELOAD\}\}/g, () => '');
   }
 
-  const expImg1 = String(settings.expert_image_1 || '').trim();
-  const expImg2 = String(settings.expert_image_2 || '').trim();
+  const rawExpImg1 = String(settings.expert_image_1 || '').trim();
+  const rawExpImg2 = String(settings.expert_image_2 || '').trim();
+  const expImg1 = rawExpImg1.startsWith('data:image/') ? '/api/boat-image?setting=expert_image_1' : rawExpImg1;
+  const expImg2 = rawExpImg2.startsWith('data:image/') ? '/api/boat-image?setting=expert_image_2' : rawExpImg2;
 
   html = html.replace(/\{\{EXPERT_SECTION_DISPLAY\}\}/g, () => settings.expert_title ? '' : 'hidden');
   html = html.replace(/\{\{EXPERT_TAGLINE\}\}/g, () => settings.expert_tagline ? String(settings.expert_tagline) : '');

@@ -4,28 +4,23 @@
  * while falling back cleanly to cached versions when offline.
  */
 
-const CACHE_NAME = 'yrsf-main-v32';
+const CACHE_NAME = 'yrsf-main-v33';
 const ASSETS_TO_CACHE = [
   '/',
   '/index.html',
   '/ourfleet',
   '/css/tailwind.css',
   '/css/shared.css',
-  '/js/pages/home.js'
+  '/js/pages/home.js',
+  '/js/services/fleet-bootstrap.js'
 ];
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
   event.waitUntil(
-    caches.open(CACHE_NAME).then(async (cache) => {
-      for (const asset of ASSETS_TO_CACHE) {
-        try {
-          await cache.add(asset);
-        } catch (err) {
-          console.warn('SW cache add skipped:', asset, err);
-        }
-      }
-    })
+    caches.open(CACHE_NAME).then((cache) =>
+      Promise.allSettled(ASSETS_TO_CACHE.map((asset) => cache.add(asset)))
+    )
   );
 });
 
@@ -46,6 +41,12 @@ self.addEventListener('activate', (event) => {
 // Stale-While-Revalidate strategy for blazing fast loads while keeping data fresh
 self.addEventListener('fetch', (event) => {
   if (event.request.url.includes('supabase.co') || event.request.method !== 'GET') {
+    return;
+  }
+
+  const reqUrl = new URL(event.request.url);
+  // Never intercept dynamic serverless API endpoints (except immutable /api/boat-image)
+  if (reqUrl.pathname.startsWith('/api/') && reqUrl.pathname !== '/api/boat-image') {
     return;
   }
   

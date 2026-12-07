@@ -1,6 +1,6 @@
 import { getMapBoats } from '../services/boats.js';
 import { loadSavedCoords, normalizeAddress, resolveBoatCoords } from '../services/geo.js';
-import { escapeHtml } from '../utils/dom.js';
+import { escapeHtml, optimizeImageUrl } from '../utils/dom.js';
 
 function getMarinaZone(locationName) {
   const norm = (locationName || 'Miami River').trim().toLowerCase();
@@ -59,7 +59,7 @@ function buildPopupHtml(locName, boatList, distanceMiles = null, rawNames = []) 
     <div class="space-y-3 max-h-[250px] overflow-y-auto pr-2 custom-scrollbar">`;
 
   boatList.forEach(boat => {
-    const thumb = boat.primary_image_url || 'https://placehold.co/120x120/1e293b/94a3b8?text=Yacht';
+    const thumb = optimizeImageUrl(boat.primary_image_url, 160) || 'https://placehold.co/120x120/1e293b/94a3b8?text=Yacht';
     html += `
       <a href="/boat.html?slug=${encodeURIComponent(boat.slug || '')}" class="flex items-center gap-3 p-2 hover:bg-surface-container rounded-lg transition-colors border border-transparent hover:border-outline-variant" style="text-decoration:none;">
         <img src="${escapeHtml(thumb)}" loading="lazy" decoding="async" onerror="this.onerror=null;this.src='https://placehold.co/120x120/1e293b/94a3b8?text=Yacht';" class="w-12 h-12 rounded object-cover flex-shrink-0" alt="${escapeHtml(boat.name || 'Yacht')}">

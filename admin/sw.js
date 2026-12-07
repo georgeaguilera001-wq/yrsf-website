@@ -4,7 +4,7 @@
  * while falling back cleanly to cached versions when offline.
  */
 
-const CACHE_NAME = 'yrsf-admin-v31';
+const CACHE_NAME = 'yrsf-admin-v32';
 const ASSETS_TO_CACHE = [
   '/admin/dashboard.html',
   '/admin/index.html',
@@ -23,15 +23,9 @@ const ASSETS_TO_CACHE = [
 self.addEventListener('install', (event) => {
   self.skipWaiting();
   event.waitUntil(
-    caches.open(CACHE_NAME).then(async (cache) => {
-      for (const asset of ASSETS_TO_CACHE) {
-        try {
-          await cache.add(asset);
-        } catch (err) {
-          console.warn('SW cache add skipped:', asset, err);
-        }
-      }
-    })
+    caches.open(CACHE_NAME).then((cache) =>
+      Promise.allSettled(ASSETS_TO_CACHE.map((asset) => cache.add(asset)))
+    )
   );
 });
 
@@ -57,8 +51,14 @@ self.addEventListener('fetch', (event) => {
   }
 
   const url = new URL(event.request.url);
+  if (url.pathname.startsWith('/api/') && url.pathname !== '/api/boat-image') {
+    return;
+  }
+
   const isStaticAsset = url.pathname.startsWith('/css/') ||
+                        url.pathname.startsWith('/js/') ||
                         url.pathname.startsWith('/img/') ||
+                        url.pathname === '/api/boat-image' ||
                         url.pathname.endsWith('.png') ||
                         url.pathname.endsWith('.jpg') ||
                         url.pathname.endsWith('.jpeg') ||

@@ -20,9 +20,11 @@
   <script>
     if ('serviceWorker' in navigator) {
       const hadController = !!navigator.serviceWorker.controller;
-      navigator.serviceWorker.register('/admin/sw.js', { scope: '/admin/' }).then(reg => {
-        reg.update();
-      }).catch(e => console.warn('SW reg failed:', e));
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('/admin/sw.js', { scope: '/admin/' }).then(reg => {
+          reg.update();
+        }).catch(e => console.warn('SW reg failed:', e));
+      });
       let refreshing = false;
       navigator.serviceWorker.addEventListener('controllerchange', () => {
         const hasOpenModal = !!document.querySelector('[id$="-modal"]:not(.hidden), .modal-overlay.active');
@@ -35,6 +37,10 @@
   </script>
   <link rel="preconnect" href="https://fonts.googleapis.com"/>
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin/>
+  <link rel="preconnect" href="https://udacadmmeyvykiiptsvb.supabase.co"/>
+  <link rel="modulepreload" href="/js/pages/admin-dashboard.js?v=20261207v1250"/>
+  <link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.1/+esm"/>
   <link rel="preload" href="/css/tailwind.css" as="style"/>
   <link rel="stylesheet" href="/css/tailwind.css"/>
   <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&display=swap" rel="stylesheet"/>
@@ -4033,7 +4039,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://unpkg.com/html2pdf.js@0.10.1/dist/html2pdf.bundle.min.js"></script>
   <!-- Admin Module Setup -->
-  <script type="module" src="/js/pages/admin-dashboard.js?v=20261207v1200"></script>
+  <script type="module" src="/js/pages/admin-dashboard.js?v=20261207v1250"></script>
   <script>
     // -- Sidebar Drag-and-Drop Reordering -------------------------------------
     // -- Dynamic Sidebar Menu Editor ------------------------------------------

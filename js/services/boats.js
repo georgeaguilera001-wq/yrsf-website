@@ -5,6 +5,69 @@
 
 import { supabase } from '../config/supabase.js';
 import { withCache, clearCache } from '../utils/cache.js';
+import { getPublicFleetBundle, invalidatePublicFleetBundle } from './fleet-bootstrap.js';
+
+function normalizeImgUrl(url, id) {
+  if (!url || typeof url !== 'string') return '';
+  const trimmed = url.trim();
+  if (trimmed.startsWith('data:image/') && id) {
+    return `/api/boat-image?id=${encodeURIComponent(id)}`;
+  }
+  return trimmed;
+}
+
+function invalidateAllBoatCaches() {
+  clearCache('boats_');
+  clearCache('boat_');
+  clearCache('map_boats');
+  invalidatePublicFleetBundle();
+}
+
+function applyClientFiltersAndSort(allBoats, {
+  search = '',
+  sortBy = 'length_asc',
+  minCapacity = null,
+  maxCapacity = null,
+  minLength = null,
+  maxLength = null,
+  limit = 50,
+  offset = 0
+} = {}) {
+  const q = String(search || '').trim().toLowerCase();
+  let list = (allBoats || []).filter(b => {
+    if (q) {
+      const hay = `${b.name || ''} ${b.manufacturer || ''} ${b.model || ''} ${b.short_description || ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    if (minCapacity && (b.capacity || 0) < Number(minCapacity)) return false;
+    if (maxCapacity && (b.capacity || 0) > Number(maxCapacity)) return false;
+    if (minLength && (b.length_ft || 0) < Number(minLength)) return false;
+    if (maxLength && (b.length_ft || 0) > Number(maxLength)) return false;
+    return true;
+  });
+
+  const totalMatched = list.length;
+
+  list = [...list];
+  if (sortBy === 'price_asc') {
+    list.sort((a, b) => (a.min_price || 0) - (b.min_price || 0));
+  } else if (sortBy === 'price_desc') {
+    list.sort((a, b) => (b.min_price || 0) - (a.min_price || 0));
+  } else if (sortBy === 'length_asc') {
+    list.sort((a, b) => (a.length_ft || 0) - (b.length_ft || 0));
+  } else if (sortBy === 'length_desc') {
+    list.sort((a, b) => (b.length_ft || 0) - (a.length_ft || 0));
+  } else if (sortBy === 'capacity_desc') {
+    list.sort((a, b) => (b.capacity || 0) - (a.capacity || 0));
+  } else {
+    list.sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
+  }
+
+  return {
+    data: list.slice(offset, offset + limit),
+    count: totalMatched
+  };
+}
 
 // ─── Public Queries ───────────────────────────────────────
 
@@ -23,6 +86,17 @@ export async function getBoats({
   limit = 50,
   offset = 0
 } = {}) {
+  try {
+    const bundle = await getPublicFleetBundle();
+    if (bundle && Array.isArray(bundle.boats)) {
+      return applyClientFiltersAndSort(bundle.boats, {
+        search, sortBy, minCapacity, maxCapacity, minLength, maxLength, limit, offset
+      });
+    }
+  } catch (_) {
+    // Fallback to direct Supabase query below
+  }
+
   const cacheKey = 'boats_' + JSON.stringify({ search, sortBy, sortOrder, minCapacity, maxCapacity, minLength, maxLength, limit, offset });
   return withCache(cacheKey, async () => {
     let query = supabase
@@ -32,7 +106,7 @@ export async function getBoats({
         length_ft, capacity, cabins, year, location, status,
         is_featured, is_best_seller, sort_order,
         boat_hourly_rate, captain_hourly_rate, minimum_charter_duration,
-        boat_images(url, alt_text, is_primary),
+        boat_images(id, url, alt_text, is_primary, sort_order),
         boat_prices(id, duration_hours, duration_label, price, price_mon, price_tue, price_wed, price_thu, price_fri, price_sat, price_sun, sort_order)
       `, { count: 'exact' })
       .eq('status', 'active');
@@ -139,9 +213,14 @@ export async function getBoats({
         min_price = ((boat.boat_hourly_rate || 0) + (boat.captain_hourly_rate || 0)) * (boat.minimum_charter_duration || 4);
         min_price_label = `${boat.minimum_charter_duration || 4} Hours`;
       }
-      const primaryImg = boat.boat_images?.find(img => img.is_primary) || boat.boat_images?.[0];
+      const slimImgs = (boat.boat_images || []).slice(0, 5).map(img => ({
+        ...img,
+        url: normalizeImgUrl(img.url, img.id)
+      }));
+      const primaryImg = slimImgs.find(img => img.is_primary) || slimImgs[0];
       return {
         ...boat,
+        boat_images: slimImgs,
         primary_image_url: primaryImg?.url || '',
         primary_image_alt: primaryImg?.alt_text || boat.name,
         min_price,
@@ -164,11 +243,27 @@ export async function getBoats({
  * Fetch lightweight boat data specifically for the Marina Map to avoid huge payloads.
  */
 export async function getMapBoats({ limit = 500, offset = 0 } = {}) {
+  try {
+    const bundle = await getPublicFleetBundle();
+    if (bundle && Array.isArray(bundle.boats)) {
+      const slice = bundle.boats.slice(offset, offset + limit).map(boat => ({
+        id: boat.id,
+        name: boat.name,
+        slug: boat.slug,
+        length_ft: boat.length_ft,
+        capacity: boat.capacity,
+        location: boat.location,
+        primary_image_url: boat.primary_image_url || ''
+      }));
+      return { data: slice, count: bundle.boats.length };
+    }
+  } catch (_) {}
+
   const cacheKey = 'map_boats_v2_' + limit + '_' + offset;
   return withCache(cacheKey, async () => {
     let { data, error, count } = await supabase
       .from('boats')
-      .select('id, name, slug, length_ft, capacity, location, boat_images(url, is_primary)', { count: 'exact' })
+      .select('id, name, slug, length_ft, capacity, location, boat_images(id, url, is_primary)', { count: 'exact' })
       .eq('status', 'active')
       .range(offset, offset + limit - 1);
 
@@ -185,7 +280,7 @@ export async function getMapBoats({ limit = 500, offset = 0 } = {}) {
         length_ft: boat.length_ft,
         capacity: boat.capacity,
         location: boat.location,
-        primary_image_url: primaryImg?.url || ''
+        primary_image_url: normalizeImgUrl(primaryImg?.url || '', primaryImg?.id)
       };
     });
     return { data: mapped, count: count || 0 };
@@ -218,9 +313,11 @@ export async function getBoatBySlug(slug) {
       return null;
     }
 
-    // Sort related data
+    // Sort related data and convert any base64 blobs to streaming binary URLs
     if (data) {
-      data.boat_images?.sort((a, b) => a.sort_order - b.sort_order);
+      data.boat_images = (data.boat_images || [])
+        .sort((a, b) => a.sort_order - b.sort_order)
+        .map(img => ({ ...img, url: normalizeImgUrl(img.url, img.id) }));
       data.boat_specs?.sort((a, b) => a.sort_order - b.sort_order);
       data.boat_prices?.sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
     }
@@ -231,6 +328,17 @@ export async function getBoatBySlug(slug) {
 
 /** Fetch featured, active boats with primary image and lowest price */
 export async function getFeaturedBoats(limit = 6) {
+  try {
+    const bundle = await getPublicFleetBundle();
+    if (bundle && Array.isArray(bundle.boats)) {
+      const featured = bundle.boats
+        .filter(b => b.is_featured || b.is_best_seller)
+        .sort((a, b) => (a.length_ft || 0) - (b.length_ft || 0))
+        .slice(0, limit);
+      return featured;
+    }
+  } catch (_) {}
+
   return withCache('boats_featured_' + limit, async () => {
     let { data, error } = await supabase
       .from('boats')
@@ -238,7 +346,7 @@ export async function getFeaturedBoats(limit = 6) {
         id, name, slug, short_description, manufacturer,
         length_ft, capacity, location, is_featured, is_best_seller, sort_order,
         boat_hourly_rate, captain_hourly_rate, minimum_charter_duration,
-        boat_images(url, alt_text, is_primary),
+        boat_images(id, url, alt_text, is_primary),
         boat_prices(id, duration_hours, duration_label, price, price_mon, price_tue, price_wed, price_thu, price_fri, price_sat, price_sun, sort_order)
       `)
       .eq('status', 'active')
@@ -282,9 +390,14 @@ export async function getFeaturedBoats(limit = 6) {
         min_price = ((boat.boat_hourly_rate || 0) + (boat.captain_hourly_rate || 0)) * (boat.minimum_charter_duration || 4);
         min_price_label = `${boat.minimum_charter_duration || 4} Hours`;
       }
-      const primaryImg = boat.boat_images?.find(img => img.is_primary) || boat.boat_images?.[0];
+      const slimImgs = (boat.boat_images || []).slice(0, 5).map(img => ({
+        ...img,
+        url: normalizeImgUrl(img.url, img.id)
+      }));
+      const primaryImg = slimImgs.find(img => img.is_primary) || slimImgs[0];
       return {
         ...boat,
+        boat_images: slimImgs,
         primary_image_url: primaryImg?.url || '',
         primary_image_alt: primaryImg?.alt_text || boat.name,
         min_price,
@@ -302,6 +415,11 @@ export async function getFeaturedBoats(limit = 6) {
 
 /** Get total count of active boats */
 export async function getBoatCount() {
+  try {
+    const bundle = await getPublicFleetBundle();
+    if (bundle && typeof bundle.count === 'number') return bundle.count;
+  } catch (_) {}
+
   return withCache('boats_active_count', async () => {
     const { count, error } = await supabase
       .from('boats')
@@ -334,7 +452,7 @@ export async function getAllBoats() {
       id, name, slug, vessel_id, manufacturer, length_ft, capacity, location,
       status, is_featured, is_best_seller, sort_order, ical_feed_url, ical_feed_label,
         boat_hourly_rate, captain_hourly_rate, minimum_charter_duration,
-        boat_images(url, alt_text, is_primary),
+        boat_images(id, url, alt_text, is_primary),
         boat_prices(id, duration_hours, duration_label, price, price_mon, price_tue, price_wed, price_thu, price_fri, price_sat, price_sun, sort_order)
       `)
       .order('sort_order', { ascending: true });
@@ -347,7 +465,7 @@ export async function getAllBoats() {
         id, name, slug, vessel_id, manufacturer, length_ft, capacity, location,
         status, is_featured, is_best_seller, sort_order, ical_feed_url, ical_feed_label,
         boat_hourly_rate, captain_hourly_rate, minimum_charter_duration,
-        boat_images(url, alt_text, is_primary)
+        boat_images(id, url, alt_text, is_primary)
       `)
       .order('sort_order', { ascending: true });
     
@@ -358,11 +476,20 @@ export async function getAllBoats() {
     }
   }
 
-  return (data || []).map(boat => ({
-    ...boat,
-    primary_image_url: boat.boat_images?.find(img => img.is_primary)?.url || boat.boat_images?.[0]?.url || '',
-    min_price: ((boat.boat_hourly_rate || 0) + (boat.captain_hourly_rate || 0)) * (boat.minimum_charter_duration || 4)
-  }));
+  return (data || []).map(boat => {
+    const primaryObj = boat.boat_images?.find(img => img.is_primary) || boat.boat_images?.[0];
+    const primaryUrl = normalizeImgUrl(primaryObj?.url || '', primaryObj?.id);
+    const slimImages = (boat.boat_images || []).map(img => ({
+      ...img,
+      url: normalizeImgUrl(img.url, img.id)
+    }));
+    return {
+      ...boat,
+      boat_images: slimImages,
+      primary_image_url: primaryUrl,
+      min_price: ((boat.boat_hourly_rate || 0) + (boat.captain_hourly_rate || 0)) * (boat.minimum_charter_duration || 4)
+    };
+  });
 }
 
 /** Get a single boat by ID (admin - includes hidden boats) */
@@ -405,6 +532,7 @@ export async function createBoat(boatData) {
   if (error) throw error;
   clearCache('boats_');
   clearCache('boat_');
+  invalidateAllBoatCaches();
   return data;
 }
 
@@ -420,6 +548,7 @@ export async function updateBoat(id, boatData) {
   if (error) throw error;
   clearCache('boats_');
   clearCache('boat_');
+  invalidateAllBoatCaches();
   return data;
 }
 
@@ -433,6 +562,7 @@ export async function deleteBoat(id) {
   if (error) throw error;
   clearCache('boats_');
   clearCache('boat_');
+  invalidateAllBoatCaches();
 }
 
 /** Replace all images for a boat */
@@ -458,6 +588,7 @@ export async function updateBoatImages(boatId, images) {
   if (error) throw error;
   clearCache('boats_');
   clearCache('boat_');
+  invalidateAllBoatCaches();
 }
 
 
@@ -481,6 +612,7 @@ export async function updateBoatAmenities(boatId, amenities) {
   if (error) throw error;
   clearCache('boats_');
   clearCache('boat_');
+  invalidateAllBoatCaches();
 }
 
 /** Replace all specs for a boat */
@@ -505,6 +637,7 @@ export async function updateBoatSpecs(boatId, specs) {
   if (error) throw error;
   clearCache('boats_');
   clearCache('boat_');
+  invalidateAllBoatCaches();
 }
 
 // ─── Dynamic Pricing CRUD ─────────────────────────────────
@@ -555,6 +688,7 @@ export async function updateBoatPrices(boatId, prices) {
   }
   clearCache('boats_');
   clearCache('boat_');
+  invalidateAllBoatCaches();
 }
 
 /** Legacy alias for backwards compatibility */
@@ -586,6 +720,7 @@ export async function updateBoatDateOverrides(boatId, overrides) {
   */
   clearCache('boats_');
   clearCache('boat_');
+  invalidateAllBoatCaches();
 }
 
 /** Get pricing tiers for a boat */

@@ -5,6 +5,7 @@
 
 import { supabase } from '../config/supabase.js';
 import { withCache, clearCache } from '../utils/cache.js';
+import { getPublicFleetBundle, invalidatePublicFleetBundle } from './fleet-bootstrap.js';
 
 // ─── Settings ─────────────────────────────────────────────
 
@@ -82,6 +83,14 @@ function persistPublicSettingsToLocal(settingsMap) {
 
 /** Fetch public-safe settings only (avoids downloading large internal caches or sensitive keys on public pages). */
 export async function getPublicSettings() {
+  try {
+    const bundle = await getPublicFleetBundle();
+    if (bundle && bundle.settings && Object.keys(bundle.settings).length > 0) {
+      persistPublicSettingsToLocal(bundle.settings);
+      return bundle.settings;
+    }
+  } catch (_) {}
+
   return withCache('public_settings_v2', async () => {
     const { data, error } = await supabase
       .from('site_settings')
@@ -103,12 +112,13 @@ export async function getPublicSettings() {
   });
 }
 
-/** Fetch all settings (admin). Returns { key: value } */
+/** Fetch all settings (admin) excluding massive cached_ical_events blob. Returns { key: value } */
 export async function getAllSettings() {
   return withCache('all_settings', async () => {
     const { data, error } = await supabase
       .from('site_settings')
-      .select('key, value');
+      .select('key, value')
+      .neq('key', 'cached_ical_events');
 
     if (error) {
       console.error('Error fetching all settings:', error);
@@ -134,6 +144,7 @@ export async function updateSetting(key, value) {
 
   if (error) throw error;
   clearCache();
+  invalidatePublicFleetBundle();
 }
 
 /** Upsert multiple settings at once (admin) */
@@ -143,6 +154,7 @@ export async function updateSettings(settingsObject) {
   );
   await Promise.all(promises);
   clearCache();
+  invalidatePublicFleetBundle();
 }
 
 // ─── Navigation ───────────────────────────────────────────

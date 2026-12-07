@@ -6,6 +6,7 @@ import { initNavbar } from '../components/navbar.js';
 import { initFooter } from '../components/footer.js';
 import { initToastContainer } from '../components/toast.js';
 import { getBoats } from '../services/boats.js';
+import { peekCachedFleetBundle } from '../services/fleet-bootstrap.js';
 import { renderBoatCard, initBoatCards } from '../components/boat-card.js';
 import { renderFilterBar, initFilterBar } from '../components/filter-bar.js';
 import { initLazyLoading } from '../utils/lazy-load.js';
@@ -69,18 +70,24 @@ async function initCatalogPage() {
     const myGen = ++renderGeneration;
     grid.innerHTML = '';
     let idx = 0;
-    const batchSize = window.innerWidth < 1024 ? 4 : 8;
+    const firstBatchSize = window.innerWidth < 1024 ? 6 : 12;
+    const nextBatchSize = 12;
     function nextBatch() {
       if (myGen !== renderGeneration) return;
-      const slice = boats.slice(idx, idx + batchSize);
+      const size = idx === 0 ? firstBatchSize : nextBatchSize;
+      const slice = boats.slice(idx, idx + size);
       if (slice.length === 0) return;
-      const html = slice.map(boat => renderBoatCard(boat)).join('');
+      const startIdx = idx;
+      const html = slice.map((boat, localIdx) => {
+        const gIdx = startIdx + localIdx;
+        return renderBoatCard(boat, { eager: gIdx < 5, highPriority: gIdx < 2 });
+      }).join('');
       grid.insertAdjacentHTML('beforeend', html);
       initBoatCards(grid);
       initLazyLoading();
-      idx += batchSize;
+      idx += size;
       if (idx < boats.length) {
-        requestAnimationFrame(() => setTimeout(nextBatch, 15));
+        requestAnimationFrame(nextBatch);
       }
     }
     nextBatch();
@@ -90,15 +97,21 @@ async function initCatalogPage() {
   async function loadBoats(filters = {}) {
     if (!grid) return;
 
-    // Check instant cache if no filters applied yet
+    // Check instant cache if no filters applied yet (populated even if visitor only opened homepage first!)
     const isDefaultFilter = !filters.search && (!filters.sortBy || filters.sortBy === 'length_asc') && !filters.minCapacity && !filters.maxCapacity && !filters.minLength && !filters.maxLength;
     if (isDefaultFilter && !showFavorites) {
       try {
-        const cachedPublic = localStorage.getItem('yrsf_public_fleet_cache');
-        if (cachedPublic && cachedPublic !== 'undefined') {
-          const parsed = JSON.parse(cachedPublic);
-          if (parsed && parsed.length > 0) {
-            renderProgressiveGrid(parsed);
+        const instantBundle = peekCachedFleetBundle();
+        if (instantBundle && Array.isArray(instantBundle.boats) && instantBundle.boats.length > 0) {
+          renderProgressiveGrid(instantBundle.boats);
+          if (countEl) countEl.textContent = `${instantBundle.boats.length}  yacht${instantBundle.boats.length !== 1 ? 's' : ''} found`;
+        } else {
+          const cachedPublic = localStorage.getItem('yrsf_public_fleet_cache');
+          if (cachedPublic && cachedPublic !== 'undefined') {
+            const parsed = JSON.parse(cachedPublic);
+            if (parsed && parsed.length > 0) {
+              renderProgressiveGrid(parsed);
+            }
           }
         }
       } catch(e) {}

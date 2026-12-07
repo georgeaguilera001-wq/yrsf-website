@@ -5,7 +5,7 @@
 
 import { isFavorite, toggleFavorite } from '../utils/favorites.js';
 import { contactOnWhatsApp } from '../utils/share.js';
-import { formatPrice, escapeHtml, placeholderSrc } from '../utils/dom.js';
+import { formatPrice, escapeHtml, placeholderSrc, optimizeImageUrl } from '../utils/dom.js';
 import { openInquiryModal } from './inquiry-modal.js';
 import { showBoatLocationMap } from './location-map-modal.js';
 
@@ -124,24 +124,59 @@ export function renderBoatCard(boat, options = {}) {
       if (isVideo) {
         imagesHtml = `
           <a href="/boat.html?slug=${slug}" class="w-full h-full shrink-0 snap-center relative block">
-            <video data-src="${imgUrl}" class="lazy-image w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 pointer-events-none" muted playsinline loop></video>
+            <video data-src="${imgUrl}" preload="metadata" class="lazy-image w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 pointer-events-none" muted playsinline loop></video>
             <div class="absolute inset-0 bg-black/20 flex items-center justify-center pointer-events-none group-hover:bg-black/30 transition-colors">
               <span class="material-symbols-outlined text-white text-3xl drop-shadow-md">play_circle</span>
             </div>
           </a>
         `;
       } else {
-        imagesHtml = images.map((img, index) => `
-          <a href="/boat.html?slug=${slug}" class="w-full h-full shrink-0 snap-center relative block bg-surface-container-low">
-            <img
-              class="lazy-image w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-              data-src="${img.url}"
-              alt="${escapeHtml(img.alt_text || imgAlt)}"
-              decoding="async"
-              onerror="this.onerror=null;this.src='https://placehold.co/600x400/1e293b/94a3b8?text=No+Photo';"
-            />
-          </a>
-        `).join('');
+        const isEagerCard = Boolean(options.eager);
+        const isHighPriority = Boolean(options.highPriority);
+        imagesHtml = images.map((img, index) => {
+          const sizedUrl = escapeHtml(optimizeImageUrl(img.url, 640));
+          const altSafe = escapeHtml(img.alt_text || imgAlt);
+          // Only load Slide 1 initially; Slides 2-5 load on demand when user hovers/touches/scrolls carousel
+          if (index === 0 && isEagerCard) {
+            return `
+              <a href="/boat.html?slug=${slug}" class="w-full h-full shrink-0 snap-center relative block bg-surface-container-low">
+                <img
+                  class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                  src="${sizedUrl}"
+                  alt="${altSafe}"
+                  ${isHighPriority ? 'fetchpriority="high"' : ''}
+                  decoding="async"
+                  onerror="this.onerror=null;this.src='https://placehold.co/600x400/1e293b/94a3b8?text=No+Photo';"
+                />
+              </a>
+            `;
+          }
+          if (index === 0) {
+            return `
+              <a href="/boat.html?slug=${slug}" class="w-full h-full shrink-0 snap-center relative block bg-surface-container-low">
+                <img
+                  class="lazy-image w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                  data-src="${sizedUrl}"
+                  alt="${altSafe}"
+                  loading="lazy"
+                  decoding="async"
+                  onerror="this.onerror=null;this.src='https://placehold.co/600x400/1e293b/94a3b8?text=No+Photo';"
+                />
+              </a>
+            `;
+          }
+          return `
+            <a href="/boat.html?slug=${slug}" class="w-full h-full shrink-0 snap-center relative block bg-surface-container-low">
+              <img
+                class="lazy-image w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                data-carousel-src="${sizedUrl}"
+                alt="${altSafe}"
+                decoding="async"
+                onerror="this.onerror=null;this.classList.add('loaded');this.src='https://placehold.co/600x400/1e293b/94a3b8?text=No+Photo';"
+              />
+            </a>
+          `;
+        }).join('');
       }
 
       const dotsCount = (!isVideo && images.length > 1) ? images.length : 0;
@@ -244,6 +279,28 @@ export function initBoatCards(container) {
 
   // Expose location map globally for backwards compatibility and bind card location buttons safely (apostrophe-safe)
   window.__showBoatLocationMap = (name, address) => showBoatLocationMap(name, address);
+
+  // Hydrate secondary carousel slides (Slides 2-5) ONLY when the visitor hovers, touches, or scrolls that card's carousel
+  container.querySelectorAll('[id^="carousel-"]:not([data-carousel-bound])').forEach(carousel => {
+    carousel.setAttribute('data-carousel-bound', 'true');
+    let slidesHydrated = false;
+    const hydrateSlides = () => {
+      if (slidesHydrated) return;
+      slidesHydrated = true;
+      carousel.querySelectorAll('img[data-carousel-src]').forEach(img => {
+        const src = img.getAttribute('data-carousel-src');
+        if (!src) return;
+        img.removeAttribute('data-carousel-src');
+        img.onload = () => img.classList.add('loaded');
+        img.src = src;
+        if (img.complete && img.naturalWidth > 0) img.classList.add('loaded');
+      });
+    };
+    const wrap = carousel.parentElement || carousel;
+    wrap.addEventListener('pointerenter', hydrateSlides, { passive: true, once: true });
+    wrap.addEventListener('touchstart', hydrateSlides, { passive: true, once: true });
+    carousel.addEventListener('scroll', hydrateSlides, { passive: true, once: true });
+  });
 
   container.querySelectorAll('.card-location-btn:not([data-bound])').forEach(btn => {
     btn.setAttribute('data-bound', 'true');

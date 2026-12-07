@@ -17,7 +17,7 @@ export function initLazyLoading() {
       observer.unobserve(entry.target);
     });
   }, {
-    rootMargin: '800px 0px', // Preload 800px before visible for instant feel
+    rootMargin: '320px 0px', // Preload just ahead of scroll without starving above-the-fold images
     threshold: 0.01
   });
 

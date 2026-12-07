@@ -2,7 +2,7 @@
  * YRSF — Image Gallery & Lightbox Component
  */
 
-import { placeholderSrc, escapeHtml } from '../utils/dom.js';
+import { placeholderSrc, escapeHtml, optimizeImageUrl } from '../utils/dom.js';
 
 let lightboxState = { images: [], currentIndex: 0 };
 
@@ -37,7 +37,7 @@ export function renderImageGallery(images, options = {}) {
       ` : `
         <img
           class="w-full h-full object-cover aspect-video md:aspect-auto md:h-[320px] rounded-xl md:rounded-none"
-          src="${escapeHtml(mainImage.url)}"
+          src="${escapeHtml(optimizeImageUrl(mainImage.url, 1200))}"
           alt="${escapeHtml(mainImage.alt_text || '')}"
           fetchpriority="high"
           decoding="async"
@@ -60,7 +60,7 @@ export function renderImageGallery(images, options = {}) {
         ` : `
           <img
             class="lazy-image w-full h-full object-cover aspect-video md:aspect-auto md:h-[156px] rounded-xl md:rounded-none"
-            data-src="${escapeHtml(img.url)}"
+            data-src="${escapeHtml(optimizeImageUrl(img.url, 600))}"
             alt="${escapeHtml(img.alt_text || '')}"
             src="${placeholderSrc(300, 200)}"
             loading="lazy"

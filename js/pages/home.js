@@ -7,6 +7,7 @@ import { initFooter } from '../components/footer.js';
 import { initToastContainer } from '../components/toast.js';
 import { getFeaturedBoats, getBoatCount } from '../services/boats.js';
 import { getPublicSettings } from '../services/settings.js';
+import { peekCachedFleetBundle } from '../services/fleet-bootstrap.js';
 import { renderBoatCard, initBoatCards } from '../components/boat-card.js';
 import { initLazyLoading } from '../utils/lazy-load.js';
 import { renderSkeletons, debounce } from '../utils/dom.js';
@@ -62,19 +63,32 @@ async function initHomePage() {
 
   const grid = document.getElementById('featured-boats');
 
-  // 1. Instant 0ms SWR Pre-render from localStorage
+  // 1. Instant 0ms SWR Pre-render from localStorage / memory bundle
+  const instantBundle = peekCachedFleetBundle();
+  if (instantBundle && typeof instantBundle.count === 'number' && instantBundle.count > 0) {
+    const countEl = document.getElementById('dynamic-fleet-size');
+    if (countEl) countEl.textContent = `${instantBundle.count} Boats`;
+    const countDescEl = document.getElementById('dynamic-fleet-description-count');
+    if (countDescEl) countDescEl.textContent = `${instantBundle.count}`;
+  }
   if (grid) {
     try {
-      const cachedBoats = localStorage.getItem('yrsf_featured_boats');
-      if (cachedBoats && cachedBoats !== 'undefined' && cachedBoats !== 'null') {
-        const boats = JSON.parse(cachedBoats);
-        if (Array.isArray(boats) && boats.length > 0) {
-          grid.innerHTML = boats.map(boat => renderBoatCard(boat)).join('');
-          initBoatCards(grid);
-          initLazyLoading();
-        } else {
-          grid.innerHTML = renderSkeletons(4);
+      let cachedList = null;
+      if (instantBundle && Array.isArray(instantBundle.boats) && instantBundle.boats.length > 0) {
+        cachedList = instantBundle.boats
+          .filter(b => b.is_featured || b.is_best_seller)
+          .sort((a, b) => (a.length_ft || 0) - (b.length_ft || 0))
+          .slice(0, 6);
+      } else {
+        const cachedBoats = localStorage.getItem('yrsf_featured_boats');
+        if (cachedBoats && cachedBoats !== 'undefined' && cachedBoats !== 'null') {
+          cachedList = JSON.parse(cachedBoats);
         }
+      }
+      if (Array.isArray(cachedList) && cachedList.length > 0) {
+        grid.innerHTML = cachedList.map((boat, idx) => renderBoatCard(boat, { eager: idx < 4, highPriority: idx < 2 })).join('');
+        initBoatCards(grid);
+        initLazyLoading();
       } else {
         grid.innerHTML = renderSkeletons(4);
       }
@@ -88,7 +102,7 @@ async function initHomePage() {
     try {
       const settings = await getPublicSettings();
       if (settings.hero_bg_image?.value) {
-        const urls = settings.hero_bg_image.value.split(',').map(s => s.trim()).filter(Boolean);
+        const urls = String(settings.hero_bg_image.value).split(/(?<!;base64),(?=\s*(?:https?:\/\/|data:image\/|\/))/i).map(s => s.trim()).filter(Boolean);
         const videoEl = document.getElementById('hero-bg-video');
         const imgEl = document.getElementById('hero-bg-img');
         const bgContainer = imgEl ? imgEl.parentElement : null;
@@ -334,7 +348,7 @@ async function initHomePage() {
         const toShow = filtered.slice(0, 6);
 
         if (toShow.length > 0) {
-          grid.innerHTML = toShow.map(boat => renderBoatCard(boat)).join('');
+          grid.innerHTML = toShow.map((boat, idx) => renderBoatCard(boat, { eager: idx < 4, highPriority: idx < 2 })).join('');
           initBoatCards(grid);
           initLazyLoading();
         } else {

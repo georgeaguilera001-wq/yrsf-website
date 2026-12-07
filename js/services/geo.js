@@ -16,6 +16,7 @@
  * is worse than no pin.
  */
 import { supabase } from '../config/supabase.js';
+import { getPublicFleetBundle, peekCachedFleetBundle, invalidatePublicFleetBundle } from './fleet-bootstrap.js';
 
 export const BOAT_COORDS_SETTINGS_KEY = 'boat_location_coords';
 
@@ -72,7 +73,22 @@ async function fetchSavedCoordsMap() {
 /** Load the shared admin-confirmed coordinates (fetched once per page load). */
 export function loadSavedCoords({ refresh = false } = {}) {
   if (!savedCoordsPromise || refresh) {
-    savedCoordsPromise = fetchSavedCoordsMap().catch(err => {
+    if (!refresh) {
+      const cachedBundle = peekCachedFleetBundle();
+      if (cachedBundle && cachedBundle.coords && Object.keys(cachedBundle.coords).length > 0) {
+        savedCoordsPromise = Promise.resolve(cachedBundle.coords);
+        return savedCoordsPromise;
+      }
+    }
+    savedCoordsPromise = (async () => {
+      if (!refresh) {
+        try {
+          const bundle = await getPublicFleetBundle();
+          if (bundle && bundle.coords) return bundle.coords;
+        } catch (_) {}
+      }
+      return await fetchSavedCoordsMap();
+    })().catch(err => {
       console.warn('[geo] Could not load saved boat coordinates:', err);
       savedCoordsPromise = null;
       return {};
@@ -117,6 +133,7 @@ export async function saveBoatCoords(address, lat, lng, source = 'admin') {
 
   savedCoordsPromise = Promise.resolve(latest);
   writeLocalCache(key, coords);
+  invalidatePublicFleetBundle();
   try { sessionStorage.removeItem(MISS_CACHE_PREFIX + key); } catch {}
   return coords;
 }

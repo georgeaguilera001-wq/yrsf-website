@@ -37,6 +37,10 @@ body {
   font-feature-settings: 'liga';
 }
 
+html.icons-loading .material-symbols-outlined {
+  color: transparent !important;
+}
+
 html {
   scroll-behavior: smooth;
 }

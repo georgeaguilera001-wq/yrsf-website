@@ -597,9 +597,9 @@ return; // Redirect in progress
   const emailEl = document.getElementById('admin-user-email');
   if (emailEl && user?.email) emailEl.textContent = user.email;
 
-  // Pre-fetch settings to make modals instant (declared here to avoid TDZ)
+  // Pre-fetch settings in background without blocking initial dashboard UI reveal
   let settingsCache = null;
-  try { settingsCache = await getAllSettings(); } catch(e) { console.warn('Settings pre-fetch failed:', e); }
+  getAllSettings().then(s => { settingsCache = s; }).catch(e => console.warn('Settings pre-fetch failed:', e));
 
   // ─── Logout ─────────────────────────────────────────
   document.getElementById('logout-btn')?.addEventListener('click', async () => {
@@ -1179,14 +1179,11 @@ return; // Redirect in progress
   // ─── Dashboard ──────────────────────────────────────
   async function loadDashboard() {
     try {
-      await initInquiriesMonitor();
-
-      // ── Greeting ──────────────────────────────────────────────────────────
+      // ── Greeting (instant synchronous paint) ──────────────────────────────
       const greetingEl = document.getElementById('dashboard-greeting');
       const quoteEl    = document.getElementById('dashboard-quote');
 
       if (greetingEl) {
-        // Try full name from metadata, fall back to the part before @ in email
         const fullName = user?.user_metadata?.full_name
           || user?.user_metadata?.name
           || (user?.email ? user.email.split('@')[0].replace(/[._]/g, ' ') : null);
@@ -1195,7 +1192,6 @@ return; // Redirect in progress
           ? fullName.trim().split(' ')[0]
           : 'Captain';
 
-        // Time-of-day greeting
         const hr = new Date().getHours();
         const timeGreet = hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening';
 
@@ -1218,11 +1214,16 @@ return; // Redirect in progress
         quoteEl.textContent = quotes[Math.floor(Math.random() * quotes.length)];
       }
 
-      const [boats, addons, testimonials, faqs] = await Promise.all([
-        supabase.from('boats').select('id', { count: 'exact', head: true }).eq('status', 'active'),
-        supabase.from('addons').select('id', { count: 'exact', head: true }).eq('status', 'active'),
-        supabase.from('testimonials').select('id', { count: 'exact', head: true }).eq('is_active', true),
-        supabase.from('faqs').select('id', { count: 'exact', head: true }).eq('is_active', true)
+      // Fire inquiries, stats counts, bookings, and staff clock all concurrently instead of 3 sequential awaits
+      const [, [boats, addons, testimonials, faqs]] = await Promise.all([
+        initInquiriesMonitor(),
+        Promise.all([
+          supabase.from('boats').select('id', { count: 'exact', head: true }).eq('status', 'active'),
+          supabase.from('addons').select('id', { count: 'exact', head: true }).eq('status', 'active'),
+          supabase.from('testimonials').select('id', { count: 'exact', head: true }).eq('is_active', true),
+          supabase.from('faqs').select('id', { count: 'exact', head: true }).eq('is_active', true)
+        ]),
+        loadBookings()
       ]);
 
       document.getElementById('stat-boats').textContent = boats.count || 0;
@@ -1230,8 +1231,6 @@ return; // Redirect in progress
       document.getElementById('stat-testimonials').textContent = testimonials.count || 0;
       document.getElementById('stat-faqs').textContent = faqs.count || 0;
 
-      // Load bookings for the Upcoming Reservations widget
-      await loadBookings();
       if (typeof window.loadDashStaffTimeclock === 'function') window.loadDashStaffTimeclock();
 
     } catch (error) {
@@ -3081,11 +3080,51 @@ EXTRACTION RULES:
         galleryUploadInput.click();
       };
 
+      async function compressRasterImageBlob(blob, origName = 'photo.jpg') {
+        const mime = blob?.type || '';
+        const isRaster = /^image\/(jpeg|jpg|png|webp)$/i.test(mime) || /\.(jpe?g|png|webp)$/i.test(origName);
+        if (!isRaster || blob.size < 260 * 1024 || typeof document === 'undefined') {
+          return { blob, ext: null, contentType: mime || 'image/jpeg' };
+        }
+        return new Promise((resolve) => {
+          const img = new Image();
+          const objUrl = URL.createObjectURL(blob);
+          img.onload = () => {
+            URL.revokeObjectURL(objUrl);
+            const maxDim = 1920;
+            let { width, height } = img;
+            if (width > maxDim || height > maxDim) {
+              const ratio = Math.min(maxDim / width, maxDim / height);
+              width = Math.round(width * ratio);
+              height = Math.round(height * ratio);
+            }
+            const canvas = document.createElement('canvas');
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) return resolve({ blob, ext: null, contentType: mime || 'image/jpeg' });
+            ctx.drawImage(img, 0, 0, width, height);
+            canvas.toBlob((outBlob) => {
+              if (outBlob && outBlob.size < blob.size) {
+                resolve({ blob: outBlob, ext: '.webp', contentType: 'image/webp' });
+              } else {
+                resolve({ blob, ext: null, contentType: mime || 'image/jpeg' });
+              }
+            }, 'image/webp', 0.84);
+          };
+          img.onerror = () => {
+            URL.revokeObjectURL(objUrl);
+            resolve({ blob, ext: null, contentType: mime || 'image/jpeg' });
+          };
+          img.src = objUrl;
+        });
+      }
+
       galleryUploadInput.onchange = async (e) => {
         const files = Array.from(e.target.files || []);
         if (files.length === 0) return;
 
-        showToast(`Uploading ${files.length} photo(s)/video(s) from your gallery...`, 'info', 4000);
+        showToast(`Optimizing & uploading ${files.length} photo(s)/video(s)...`, 'info', 4000);
 
         for (const file of files) {
           const tempPreviewUrl = URL.createObjectURL(file);
@@ -3094,14 +3133,20 @@ EXTRACTION RULES:
           renderPhotoManager();
 
           try {
-            const cleanName = file.name.replace(/[^a-zA-Z0-9.\-_]/g, '');
+            const optimized = await compressRasterImageBlob(file, file.name);
+            let cleanName = file.name.replace(/[^a-zA-Z0-9.\-_]/g, '');
+            if (optimized.ext) {
+              cleanName = cleanName.replace(/\.[a-zA-Z0-9]+$/, '') + optimized.ext;
+            }
             const fileName = `${Date.now()}-${Math.random().toString(36).substring(2, 7)}-${cleanName}`;
             const filePath = `boats/${fileName}`;
-            const contentType = file.type || (file.name.match(/\.(mp4|mov|webm)$/i) ? 'video/mp4' : 'image/jpeg');
+            const contentType = optimized.ext
+              ? optimized.contentType
+              : (file.type || (file.name.match(/\.(mp4|mov|webm)$/i) ? 'video/mp4' : 'image/jpeg'));
 
             const { data: uploadData, error: uploadError } = await supabase.storage
               .from('images')
-              .upload(filePath, file, { cacheControl: '3600', upsert: false, contentType });
+              .upload(filePath, optimized.blob, { cacheControl: '31536000', upsert: false, contentType });
 
             if (uploadError) {
               throw new Error(uploadError.message);
@@ -3276,15 +3321,19 @@ EXTRACTION RULES:
 
                   if (!dlRes.ok) return;
 
-                  const blob = await dlRes.blob();
-                  const cleanName = f.name.replace(/[^a-zA-Z0-9.\-_]/g, '');
+                  const rawBlob = await dlRes.blob();
+                  const optimized = await compressRasterImageBlob(rawBlob, f.name);
+                  let cleanName = f.name.replace(/[^a-zA-Z0-9.\-_]/g, '');
+                  if (optimized.ext) {
+                    cleanName = cleanName.replace(/\.[a-zA-Z0-9]+$/, '') + optimized.ext;
+                  }
                   const fileName = `${Date.now()}-${Math.random().toString(36).substring(2, 7)}-${cleanName}`;
                   const filePath = `boats/${fileName}`;
-                  const contentType = blob.type || 'image/jpeg';
+                  const contentType = optimized.ext ? optimized.contentType : (rawBlob.type || 'image/jpeg');
 
                   const { error: uploadError } = await supabase.storage
                     .from('images')
-                    .upload(filePath, blob, { cacheControl: '3600', upsert: false, contentType });
+                    .upload(filePath, optimized.blob, { cacheControl: '31536000', upsert: false, contentType });
 
                   if (!uploadError) {
                     const { data: { publicUrl } } = supabase.storage.from('images').getPublicUrl(filePath);
@@ -13792,18 +13841,26 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
   }
   // Auto-redirect to last active module or default
   const lastMod = localStorage.getItem('adminLastModule');
+  let initialSectionOpened = 'dashboard';
   if (lastMod && window.hasPermission && window.hasPermission(lastMod, 'access')) {
+    initialSectionOpened = lastMod;
     window.showAdminSection(lastMod);
   } else if (window.hasPermission && !window.hasPermission('dashboard', 'access')) {
     const firstAllowed = Array.from(document.querySelectorAll('.admin-sidebar li[data-nav-id]'))
       .map(li => li.getAttribute('data-nav-id'))
       .find(mod => window.hasPermission(mod, 'access'));
-    if (firstAllowed) window.showAdminSection(firstAllowed);
+    if (firstAllowed) {
+      initialSectionOpened = firstAllowed;
+      window.showAdminSection(firstAllowed);
+    }
   } else {
     window.showAdminSection('dashboard');
   }
 
-  loadDashboard();
+  // Avoid duplicate loadDashboard() call when showAdminSection('dashboard') already invoked it
+  if (initialSectionOpened !== 'dashboard') {
+    loadDashboard();
+  }
   loadCommissions();
   updateZapierStatusPill();
   loadQuoSettings();

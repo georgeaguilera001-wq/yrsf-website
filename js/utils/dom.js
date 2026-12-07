@@ -131,3 +131,34 @@ export function safeJsonParse(str, fallback = null) {
     return fallback;
   }
 }
+
+/**
+ * Resize cloud-hosted image URLs (Google Drive / lh3.googleusercontent.com, Unsplash)
+ * to match card or thumbnail dimensions instead of downloading 1600px+ originals.
+ */
+export function optimizeImageUrl(url, width = 640) {
+  if (!url || typeof url !== 'string') return '';
+  const trimmed = url.trim();
+  if (!trimmed || trimmed.startsWith('data:')) return trimmed;
+
+  // Google Drive / Google Photos CDN (=w1600 -> =w640 or =w160)
+  if (trimmed.includes('lh3.googleusercontent.com/d/')) {
+    if (/=w\d+\b/.test(trimmed)) {
+      return trimmed.replace(/=w\d+\b/, `=w${width}`);
+    }
+    return `${trimmed}=w${width}`;
+  }
+
+  // Unsplash dynamic width/quality
+  if (trimmed.includes('images.unsplash.com/')) {
+    try {
+      const u = new URL(trimmed);
+      u.searchParams.set('w', String(width));
+      if (!u.searchParams.has('q')) u.searchParams.set('q', '75');
+      u.searchParams.set('auto', 'format');
+      return u.toString();
+    } catch {}
+  }
+
+  return trimmed;
+}
