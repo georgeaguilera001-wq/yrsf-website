@@ -11,12 +11,34 @@ function escapeAttr(str) {
 
 async function fetchPublicHeroSettings(supabaseUrl, supabaseKey) {
   if (!supabaseUrl || !supabaseKey) return {};
+  const publicKeys = [
+    'hero_title', 'hero_tagline', 'hero_description', 'hero_bg_image',
+    'expert_title', 'expert_tagline', 'expert_description',
+    'expert_bullet_1', 'expert_bullet_2', 'expert_image_1', 'expert_image_2'
+  ];
+
+  // 1. Prefer @supabase/supabase-js when installed (e.g. Vercel build environment)
   try {
-    const publicKeys = [
-      'hero_title', 'hero_tagline', 'hero_description', 'hero_bg_image',
-      'expert_title', 'expert_tagline', 'expert_description',
-      'expert_bullet_1', 'expert_bullet_2', 'expert_image_1', 'expert_image_2'
-    ];
+    const { createClient } = require('@supabase/supabase-js');
+    const supabase = createClient(supabaseUrl, supabaseKey);
+    const { data, error } = await supabase
+      .from('site_settings')
+      .select('key, value')
+      .in('key', publicKeys);
+    if (!error && Array.isArray(data)) {
+      const settings = {};
+      data.forEach(row => {
+        settings[row.key] = row.value?.value ?? row.value;
+      });
+      return settings;
+    }
+  } catch (_) {
+    // Fall through to native fetch when node_modules is not installed locally
+  }
+
+  // 2. Fallback to built-in fetch
+  if (typeof fetch !== 'function') return {};
+  try {
     const url = `${supabaseUrl.replace(/\/$/, '')}/rest/v1/site_settings?select=key,value&key=in.(${publicKeys.join(',')})`;
     const res = await fetch(url, {
       headers: {
@@ -53,7 +75,7 @@ async function build() {
 
   if (!supabaseUrl || !supabaseKey) {
     try {
-      const configPath = path.join(process.cwd(), 'js/config/supabase.js');
+      const configPath = path.join(__dirname, 'js/config/supabase.js');
       const configContent = fs.readFileSync(configPath, 'utf8');
       if (!supabaseUrl) supabaseUrl = configContent.match(/SUPABASE_URL\s*=\s*['"]([^'"]+)['"]/)?.[1];
       if (!supabaseKey) supabaseKey = configContent.match(/SUPABASE_ANON_KEY\s*=\s*['"]([^'"]+)['"]/)?.[1];
@@ -62,8 +84,12 @@ async function build() {
 
   const settings = await fetchPublicHeroSettings(supabaseUrl, supabaseKey);
 
-  const templatePath = path.join(process.cwd(), 'src/index.template.html');
-  const indexPath = path.join(process.cwd(), 'index.html');
+  const templatePath = path.join(__dirname, 'src/index.template.html');
+  const indexPath = path.join(__dirname, 'index.html');
+  if (!fs.existsSync(templatePath)) {
+    console.warn('Template src/index.template.html not found; keeping existing index.html.');
+    return;
+  }
   let html = fs.readFileSync(templatePath, 'utf8');
 
   const rawTitle = settings.hero_title ? String(settings.hero_title).trim() : '';

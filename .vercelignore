@@ -5,7 +5,6 @@ scratch/
 timetree-proxy/
 bridge/
 supabase/
-src/
 *.py
 *.sql
 *.patch
