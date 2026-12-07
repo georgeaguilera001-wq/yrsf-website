@@ -19,6 +19,8 @@ import { resolveBoatCoords, saveBoatCoords, getSavedCoords, geocodeAddress, norm
 import { ensureLeaflet } from '../utils/leaflet-loader.js';
 import { initGroupBookingController, getBookingGroupInfo, getPortalUrlForBooking, renderGroupCharterBadgeHtml, parseGroupCharterTag } from '../components/group-booking.js';
 import { buildSmartBoatSeoCopy, generateAiBoatSeoCopy } from '../utils/seo-boat-generator.js';
+import { openWhatsAppBoatAgentModal, renderEmbeddedWhatsAppAgentBannerHtml } from '../components/whatsapp-boat-modal.js';
+import { normalizeAmenities, pickAmenityIcon, buildBoatSpecs } from '../utils/whatsapp-boat-agent.js';
 
 // Expose showToast & supabase globally
 window.showToast = showToast;
@@ -523,7 +525,7 @@ return; // Redirect in progress
           document.querySelectorAll('#add-booking-btn, #day-events-add-booking-btn').forEach(b => b?.classList.add('hidden'));
         }
         if (!window.hasPermission('fleet', 'create_edit')) {
-          document.querySelectorAll('#add-boat-btn, #fix-map-pins-btn').forEach(b => b?.classList.add('hidden'));
+          document.querySelectorAll('#add-boat-btn, #ai-whatsapp-boat-btn, #fix-map-pins-btn').forEach(b => b?.classList.add('hidden'));
         }
         if (!window.hasPermission('addons', 'create_edit')) {
           document.querySelectorAll('#add-addon-btn').forEach(b => b?.classList.add('hidden'));
@@ -762,6 +764,7 @@ return; // Redirect in progress
       addBoatBtn?.classList.remove('hidden');
       addAddonBtn?.classList.add('hidden');
       const canEditFleet = typeof window.hasPermission !== 'function' || window.hasPermission('fleet', 'create_edit');
+      document.getElementById('ai-whatsapp-boat-btn')?.classList.toggle('hidden', !canEditFleet);
       document.getElementById('fix-map-pins-btn')?.classList.toggle('hidden', !canEditFleet);
     } else {
       addonsTab.classList.remove('hidden');
@@ -775,6 +778,7 @@ return; // Redirect in progress
 
       addAddonBtn?.classList.remove('hidden');
       addBoatBtn?.classList.add('hidden');
+      document.getElementById('ai-whatsapp-boat-btn')?.classList.add('hidden');
       document.getElementById('fix-map-pins-btn')?.classList.add('hidden');
     }
   };
@@ -1447,8 +1451,39 @@ return; // Redirect in progress
     renderNextBatch();
   }
 
-  // Add Boat button
+  function launchWhatsAppBoatAgent(opts = {}) {
+    openWhatsAppBoatAgentModal({
+      supabase,
+      openModal,
+      closeModal,
+      showToast,
+      getAllBoats,
+      createBoat,
+      updateBoatImages,
+      updateBoatPrices,
+      updateBoatAmenities,
+      updateBoatSpecs,
+      resolveBoatCoords,
+      saveBoatCoords,
+      getAdminAuthHeaders,
+      boatOwnersCache,
+      saveBoatOwnerPartners,
+      onFleetUpdated: () => {
+        clearCache('boat');
+        loaded.dashboard = false;
+        loadFleet(true);
+      },
+      openBoatEditor,
+      onPopulateManualEditor: (draft) => openBoatEditor(null, { prefillDraft: draft }),
+      ...opts
+    });
+  }
+
+  window.openWhatsAppBoatAgent = () => launchWhatsAppBoatAgent();
+
+  // Add Boat & AI WhatsApp Boat Setup buttons
   document.getElementById('add-boat-btn')?.addEventListener('click', () => openBoatEditor(null));
+  document.getElementById('ai-whatsapp-boat-btn')?.addEventListener('click', () => launchWhatsAppBoatAgent());
 
   // "Fix Map Pins": find and save exact coordinates for every boat address that doesn't
   // have a saved pin yet, so the public website map places each boat icon correctly.
@@ -1526,7 +1561,7 @@ return; // Redirect in progress
     }
   }
 
-  async function openBoatEditor(boatId) {
+  async function openBoatEditor(boatId, editorOpts = {}) {
     let boat = null;
     if (boatId) {
       boat = await getBoatById(boatId);
@@ -1536,8 +1571,40 @@ return; // Redirect in progress
       }
     }
 
-    const isNew = !boat;
-    const boatOwnerRule = (boat && (boatOwnersCache[boat.id] || boatOwnersCache[boat.name])) || {};
+    const isNew = !boatId;
+    if (isNew && editorOpts.prefillDraft) {
+      const d = editorOpts.prefillDraft;
+      boat = {
+        name: d.name,
+        slug: d.slug,
+        length_ft: d.length_ft,
+        capacity: d.capacity,
+        location: d.location,
+        short_description: d.short_description,
+        description: d.description,
+        seo_title: d.seo_title,
+        seo_description: d.seo_description,
+        seo_keywords: d.seo_keywords,
+        status: d.status || 'hidden',
+        ical_feed_url: d.ical_feed_url,
+        ical_feed_label: d.ical_feed_label,
+        photo_link: d.photo_link,
+        captain_hourly_rate: d.captain_hourly_rate,
+        manufacturer: d.manufacturer,
+        year: d.year,
+        cabins: d.cabins,
+        boat_images: d.photos || [],
+        boat_prices: d.tiers || [],
+        boat_amenities: d.amenities || [],
+        boat_specs: d.specs || []
+      };
+    }
+
+    const boatOwnerRule = (!isNew && boat && (boatOwnersCache[boat.id] || boatOwnersCache[boat.name]))
+      || (editorOpts.prefillDraft ? {
+        owner_name: editorOpts.prefillDraft.owner_name || '',
+        owner_phone: editorOpts.prefillDraft.owner_contact || ''
+      } : {});
     const title = isNew ? 'Add New Yacht' : `Edit ${boat.name}`;
 
     const html = `
@@ -1545,6 +1612,8 @@ return; // Redirect in progress
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
           <h2 class="font-headline text-headline-lg text-on-surface">${title}</h2>
         </div>
+
+        ${isNew && !editorOpts.prefillDraft ? renderEmbeddedWhatsAppAgentBannerHtml() : ''}
 
         <!-- Edit Boat Navigation Tabs -->
         <div class="flex items-center gap-6 border-b border-outline-variant mb-6 sticky top-0 bg-white z-20 pt-1" id="edit-boat-tabs-bar">
@@ -1596,6 +1665,25 @@ return; // Redirect in progress
                 </div>
               </div>
             </div>
+
+            <!-- What's Included / Onboard Amenities -->
+            <div class="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h4 class="font-headline text-sm font-extrabold text-slate-900 flex items-center gap-1.5">
+                    <span class="material-symbols-outlined text-secondary text-lg">verified</span>
+                    What's Included &amp; Onboard Amenities
+                  </h4>
+                  <p class="text-xs text-slate-600">Shown on the yacht's public Amenities tab (e.g. Ice &amp; Water, Floating Mat, Bluetooth Sound, Jet Ski, AC).</p>
+                </div>
+                <div class="flex items-center gap-1.5">
+                  <input type="text" id="edit-boat-new-amenity-input" placeholder="Add included item..." class="admin-field px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs w-44"/>
+                  <button type="button" id="edit-boat-add-amenity-btn" class="px-3 py-1.5 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg text-xs font-bold text-slate-800 cursor-pointer">+ Add</button>
+                </div>
+              </div>
+              <div id="edit-boat-amenities-list" class="flex flex-wrap gap-1.5"></div>
+            </div>
+
             <!-- AI & Smart SEO Description Auto-Generator -->
             <div class="p-4 rounded-xl bg-purple-50/70 border border-purple-200 space-y-3">
               <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -1884,6 +1972,129 @@ return; // Redirect in progress
 
     openModal(html, { maxWidth: '820px', closeOnOverlay: false });
 
+    // Embedded AI WhatsApp Setup Agent Banner inside "Add New Yacht"
+    if (isNew && !editorOpts.prefillDraft) {
+      let embeddedScreenshots = [];
+      const embTextarea = document.getElementById('embedded-wa-message-input');
+      const embStrip = document.getElementById('embedded-wa-screenshots-strip');
+      const embFileInput = document.getElementById('embedded-wa-screenshot-input');
+
+      const renderEmbShots = () => {
+        if (!embStrip) return;
+        if (embeddedScreenshots.length === 0) {
+          embStrip.classList.add('hidden');
+          embStrip.innerHTML = '';
+          return;
+        }
+        embStrip.classList.remove('hidden');
+        embStrip.innerHTML = embeddedScreenshots.map((img, i) => `
+          <div class="relative w-16 h-16 rounded-lg overflow-hidden border border-purple-200 bg-white">
+            <img src="${img.previewUrl}" class="w-full h-full object-cover"/>
+            <button type="button" data-rm-emb-shot="${i}" class="absolute top-1 right-1 w-4 h-4 rounded-full bg-red-500 text-white text-[10px] flex items-center justify-center cursor-pointer">&times;</button>
+          </div>
+        `).join('');
+        embStrip.querySelectorAll('[data-rm-emb-shot]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            embeddedScreenshots.splice(parseInt(btn.getAttribute('data-rm-emb-shot'), 10), 1);
+            renderEmbShots();
+          });
+        });
+      };
+
+      const addEmbShot = (file) => {
+        if (!file || !file.type.startsWith('image/')) return;
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+          const dataUrl = String(ev.target.result || '');
+          const base64 = dataUrl.split(',')[1] || '';
+          if (!base64) return;
+          embeddedScreenshots.push({ mimeType: file.type, data: base64, previewUrl: dataUrl });
+          renderEmbShots();
+        };
+        reader.readAsDataURL(file);
+      };
+
+      document.getElementById('embedded-wa-attach-btn')?.addEventListener('click', () => embFileInput?.click());
+      embFileInput?.addEventListener('change', (e) => {
+        Array.from(e.target.files || []).forEach(addEmbShot);
+        embFileInput.value = '';
+      });
+      embTextarea?.addEventListener('paste', (e) => {
+        const items = (e.clipboardData || e.originalEvent?.clipboardData)?.items || [];
+        for (const item of items) {
+          if (item.type && item.type.startsWith('image/')) {
+            const f = item.getAsFile();
+            if (f) {
+              addEmbShot(f);
+              showToast('Rate screenshot attached!', 'info');
+            }
+          }
+        }
+      });
+
+      document.getElementById('embedded-wa-run-btn')?.addEventListener('click', () => {
+        const msg = embTextarea?.value.trim() || '';
+        if (!msg && embeddedScreenshots.length === 0) {
+          showToast('Paste the boat owner WhatsApp message (or attach a rate screenshot) first.', 'warning');
+          embTextarea?.focus();
+          return;
+        }
+        const oName = document.getElementById('embedded-wa-owner-name')?.value.trim() || '';
+        const oContact = document.getElementById('embedded-wa-owner-contact')?.value.trim() || '';
+        launchWhatsAppBoatAgent({
+          initialMessage: msg,
+          initialScreenshots: embeddedScreenshots,
+          initialOwnerName: oName,
+          initialOwnerContact: oContact,
+          autoAnalyzeOnOpen: true
+        });
+      });
+    }
+
+    // What's Included / Amenities Editor State
+    let currentAmenities = normalizeAmenities(boat?.boat_amenities || []);
+    const amenitiesListEl = document.getElementById('edit-boat-amenities-list');
+    const newAmenityInputEl = document.getElementById('edit-boat-new-amenity-input');
+    const addAmenityBtnEl = document.getElementById('edit-boat-add-amenity-btn');
+
+    function renderEditorAmenities() {
+      if (!amenitiesListEl) return;
+      if (currentAmenities.length === 0) {
+        amenitiesListEl.innerHTML = `<span class="text-xs text-slate-400">No items added yet — type an included perk above (e.g. Ice &amp; Water, Floating Mat, Bluetooth Sound).</span>`;
+        return;
+      }
+      amenitiesListEl.innerHTML = currentAmenities.map((a, idx) => `
+        <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white border border-slate-200 text-xs font-medium text-slate-800">
+          <span class="material-symbols-outlined text-[14px] text-secondary">${escapeHtml(a.icon || 'check_circle')}</span>
+          ${escapeHtml(a.name)}
+          <button type="button" data-rm-editor-amenity="${idx}" class="text-slate-400 hover:text-red-600 font-bold ml-0.5 cursor-pointer">&times;</button>
+        </span>
+      `).join('');
+      amenitiesListEl.querySelectorAll('[data-rm-editor-amenity]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          currentAmenities.splice(parseInt(btn.getAttribute('data-rm-editor-amenity'), 10), 1);
+          renderEditorAmenities();
+        });
+      });
+    }
+
+    function addEditorAmenity() {
+      const val = newAmenityInputEl?.value.trim();
+      if (!val) return;
+      currentAmenities = normalizeAmenities([...currentAmenities, { name: val, icon: pickAmenityIcon(val) }]);
+      if (newAmenityInputEl) newAmenityInputEl.value = '';
+      renderEditorAmenities();
+    }
+
+    addAmenityBtnEl?.addEventListener('click', addEditorAmenity);
+    newAmenityInputEl?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        addEditorAmenity();
+      }
+    });
+    renderEditorAmenities();
+
     // Tab Switching Listener
     const tabBtns = document.querySelectorAll('.edit-boat-tab-btn');
     const panelGeneral = document.getElementById('edit-boat-panel-general');
@@ -2024,6 +2235,8 @@ return; // Redirect in progress
           } else {
             const val = parseFloat(e.target.value) || 0;
             window.__pricingTiers[index][field] = val;
+            delete window.__pricingTiers[index].wholesale_price;
+            delete window.__pricingTiers[index]._calc;
             if (field.startsWith('price_')) {
               window.__pricingTiers[index]['price'] = val;
             }
@@ -3540,6 +3753,27 @@ EXTRACTION RULES:
           }));
         if (cleanImages.length > 0 || !isNew) {
           await updateBoatImages(savedBoat.id, cleanImages);
+        }
+
+        // Save What's Included / Amenities & Vessel Specs
+        if (currentAmenities.length > 0 || !isNew) {
+          try {
+            await updateBoatAmenities(savedBoat.id, currentAmenities);
+          } catch (amErr) {
+            console.warn('Could not save boat amenities:', amErr);
+          }
+        }
+        if (isNew) {
+          const specsToSave = (boat?.boat_specs && boat.boat_specs.length > 0)
+            ? boat.boat_specs
+            : buildBoatSpecs(boatData);
+          if (specsToSave.length > 0) {
+            try {
+              await updateBoatSpecs(savedBoat.id, specsToSave);
+            } catch (spErr) {
+              console.warn('Could not save boat specs:', spErr);
+            }
+          }
         }
 
         // Save Pricing Tiers / Rates to boat_prices

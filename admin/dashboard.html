@@ -39,7 +39,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin/>
   <link rel="preconnect" href="https://udacadmmeyvykiiptsvb.supabase.co"/>
-  <link rel="modulepreload" href="/js/pages/admin-dashboard.js?v=20261207v1250"/>
+  <link rel="modulepreload" href="/js/pages/admin-dashboard.js?v=20261207v1505"/>
   <link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.1/+esm"/>
   <link rel="preload" href="/css/tailwind.css" as="style"/>
   <link rel="stylesheet" href="/css/tailwind.css"/>
@@ -896,7 +896,10 @@
             <span class="text-[10px] font-label font-extrabold uppercase tracking-[0.16em] text-secondary block mb-1">Vessel &amp; Concierge Inventory</span>
             <h1 class="font-headline text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">Fleet &amp; Services</h1>
           </div>
-          <div class="flex items-center gap-2.5">
+          <div class="flex flex-wrap items-center gap-2.5">
+            <button type="button" id="ai-whatsapp-boat-btn" title="Paste an owner's WhatsApp message to set up 1 or multiple yachts automatically" class="bg-purple-600 hover:bg-purple-700 text-white px-4 py-2.5 rounded-xl font-label text-xs font-bold transition-all flex items-center gap-2 shadow-sm cursor-pointer">
+              <span class="material-symbols-outlined text-[18px]">smart_toy</span> AI WhatsApp Setup
+            </button>
             <button class="bg-[#0b1528] hover:bg-[#162744] text-white px-4 py-2.5 rounded-xl font-label text-xs font-bold transition-all flex items-center gap-2 shadow-sm cursor-pointer" id="add-boat-btn">
               <span class="material-symbols-outlined text-[18px] text-[#38bdf8]">add</span> Add Yacht
             </button>
@@ -4039,7 +4042,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://unpkg.com/html2pdf.js@0.10.1/dist/html2pdf.bundle.min.js"></script>
   <!-- Admin Module Setup -->
-  <script type="module" src="/js/pages/admin-dashboard.js?v=20261207v1250"></script>
+  <script type="module" src="/js/pages/admin-dashboard.js?v=20261207v1505"></script>
   <script>
     // -- Sidebar Drag-and-Drop Reordering -------------------------------------
     // -- Dynamic Sidebar Menu Editor ------------------------------------------
@@ -4346,6 +4349,10 @@
         </button>
       </div>
       <div class="grid grid-cols-2 gap-3 mb-2">
+        <button onclick="document.getElementById('quick-create-modal').classList.add('hidden'); if(window.showAdminSection) window.showAdminSection('fleet'); if(typeof window.openWhatsAppBoatAgent === 'function') window.openWhatsAppBoatAgent(); else document.getElementById('ai-whatsapp-boat-btn')?.click();" class="col-span-2 flex items-center justify-center gap-2.5 p-3.5 rounded-2xl bg-purple-50 hover:bg-purple-100 text-purple-900 transition-all border border-purple-200 cursor-pointer">
+          <span class="material-symbols-outlined text-purple-600 text-[24px]">smart_toy</span>
+          <span class="font-label text-xs font-bold">AI WhatsApp Boat Setup</span>
+        </button>
         <button onclick="document.getElementById('quick-create-modal').classList.add('hidden'); if(window.showAdminSection) window.showAdminSection('bookings'); setTimeout(() => { if(typeof window.openNewBookingModal === 'function') window.openNewBookingModal(); else document.getElementById('add-booking-btn')?.click(); }, 150);" class="flex flex-col items-center justify-center gap-2 p-4 rounded-2xl bg-slate-50 hover:bg-sky-50 text-slate-800 hover:text-secondary transition-all border border-slate-200/80 hover:border-sky-200 cursor-pointer">
           <span class="material-symbols-outlined text-secondary text-[28px]">calendar_add_on</span>
           <span class="font-label text-xs font-bold">New Booking</span>
