@@ -57,11 +57,42 @@ export function normalizeSouthFloridaLocation(rawLoc) {
   return trimmed;
 }
 
-// ─── Slug Generation & Collision Protection ──────────────────────────────────
+// ─── Slug & Standard "X FT" Yacht Name Formatting ───────────────────────────
+
+/**
+ * Ensures every yacht name starts with "<SIZE> FT " by default (e.g. "55 FT Azimut Flybridge")
+ * whenever the vessel length is known, without duplicating trailing/leading size markers.
+ */
+export function formatStandardBoatName(rawName, lengthFt, manufacturer = '', model = '') {
+  const raw = String(rawName || '').trim();
+  const len = parseInt(lengthFt, 10) || (() => {
+    const m = raw.match(/\b(\d{2,3})\s*(?:ft\.?|foot|feet|['’])/i) || raw.match(/^(\d{2,3})\b/);
+    return m ? parseInt(m[1], 10) : null;
+  })();
+
+  if (!len || len <= 0) {
+    return raw || [manufacturer, model].filter(Boolean).join(' ').trim() || 'Luxury Yacht';
+  }
+
+  let remainder = raw
+    .replace(new RegExp(`^${len}\\s*[-–]?\\s*(?:ft\\.?|foot|feet|['’])?(?=\\s|[-–:]|$)\\s*[-–:]?\\s*`, 'i'), '')
+    .replace(/^\d{2,3}\s*[-–]?\s*(?:ft\.?|foot|feet|['’])\s*[-–:]?\s*/i, '')
+    .replace(/\s+[-–]?\s*\d{2,3}\s*(?:ft\.?|foot|feet|['’])\.?$/i, '')
+    .replace(new RegExp(`\\s+${len}$`), '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!remainder) {
+    remainder = [manufacturer, model].filter(Boolean).join(' ').trim() || 'Luxury Yacht';
+  }
+
+  return `${len} FT ${remainder}`.trim();
+}
 
 export function slugifyBoatName(text) {
   return String(text || '')
     .toLowerCase()
+    .replace(/\b(\d{2,3})\s*ft\b/g, '$1ft')
     .replace(/['’]/g, 'ft-')
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/-+/g, '-')
@@ -476,8 +507,9 @@ export function parseWhatsAppBoatsFallback(messageText = '') {
       .split(/\s+[-–|]\s+(?:\d+\s*(?:pax|guests?|people|personas)|\$)/i)[0]
       .trim();
     if (cleanTitle.length > 60) {
-      cleanTitle = `${length_ft ? `${length_ft}' ` : ''}${manufacturer || 'Luxury Yacht'}`.trim();
+      cleanTitle = `${length_ft ? `${length_ft} FT ` : ''}${manufacturer || 'Luxury Yacht'}`.trim();
     }
+    cleanTitle = formatStandardBoatName(cleanTitle, length_ft, manufacturer);
 
     // Capacity
     const capMatch = block.match(/\b(?:max\.?\s*|up\s*to\s*|hasta\s*)?(\d{1,2})\s*(?:guests?|pax|people|passengers?|ppl|personas?)\b/i);
@@ -704,7 +736,7 @@ Your job is to extract EVERY yacht in the message into clean, complete, English 
 CRITICAL EXTRACTION RULES:
 1. MULTI-BOAT DETECTION: Extract every distinct boat/yacht mentioned. If the owner states a shared marina/location, shared "what's included" list, or owner contact info once at the top/bottom of the message, inherit those shared values onto each boat unless a boat specifies its own.
 2. TRANSLATE TO POLISHED ENGLISH: If any amenities, notes, or details are in Spanish (e.g. "hielo, agua, tapete flotante, sonido bluetooth, 2 camarotes, gasolina incluida a velocidad lenta"), translate them into clean luxury English ("Ice & Water", "Floating Water Mat", "Bluetooth Sound System", "2 Cabins", "Fuel Included (Slow Cruise)").
-3. YACHT NAME FORMAT: Format "name" cleanly like "55' Azimut Flybridge" or "48' Sea Ray Sundancer" (include length + brand/model or vessel nickname if given).
+3. YACHT NAME FORMAT (MANDATORY): Every yacht "name" MUST start with the vessel size followed by a space and uppercase "FT", then the brand/model or yacht name — for example "55 FT Azimut Flybridge", "48 FT Sea Ray Sundancer", or "68 FT Sunseeker Predator".
 4. CAPACITY DEFAULT: Use the exact max guest capacity stated (e.g. "13 pax", "12 guests"). Only if omitted, default to 13.
 5. BROKER / WHOLESALE PRICING (NO MARKUP MATH!):
    - Extract ONLY the owner's raw broker/wholesale cost per duration (e.g. 4, 6, 8 hours) across Monday–Sunday ("broker_mon" through "broker_sun").
@@ -735,7 +767,7 @@ Return ONLY valid raw JSON matching this exact schema:
   },
   "boats": [
     {
-      "name": "55' Azimut Flybridge",
+      "name": "55 FT Azimut Flybridge",
       "length_ft": 55,
       "capacity": 13,
       "manufacturer": "Azimut",
@@ -837,14 +869,15 @@ Return ONLY valid raw JSON matching this exact schema:
 
   // Finalize every draft through deterministic pricing, marina normalization, unique slugs & SEO safety net
   const finalizedBoats = rawBoats.map((raw, idx) => {
-    const rawName = String(raw.name || '').trim() || `Luxury Yacht ${idx + 1}`;
+    const initialRawName = String(raw.name || '').trim() || `Luxury Yacht ${idx + 1}`;
     const length_ft = parseInt(raw.length_ft, 10) || (() => {
-      const m = rawName.match(/\b(\d{2,3})\s*(?:ft|foot|feet|['’])/i);
+      const m = initialRawName.match(/\b(\d{2,3})\s*(?:ft\.?|foot|feet|['’])/i);
       return m ? parseInt(m[1], 10) : null;
     })();
     const capacity = parseInt(raw.capacity, 10) || 13;
     const manufacturer = String(raw.manufacturer || '').trim();
     const model = String(raw.model || '').trim();
+    const rawName = formatStandardBoatName(initialRawName, length_ft, manufacturer, model);
     const year = parseInt(raw.year, 10) || null;
     const cabins = parseInt(raw.cabins, 10) || null;
     const bathrooms = parseInt(raw.bathrooms, 10) || null;

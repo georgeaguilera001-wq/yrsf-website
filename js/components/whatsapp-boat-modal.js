@@ -15,7 +15,8 @@ import {
   normalizeAmenities,
   pickAmenityIcon,
   buildBoatSpecs,
-  ensureUniqueSlug
+  ensureUniqueSlug,
+  formatStandardBoatName
 } from '../utils/whatsapp-boat-agent.js';
 import { DEFAULT_CAPTAIN_HOURLY_RATE, DEFAULT_MARKUP_RATE } from '../utils/pricing.js';
 
@@ -263,7 +264,7 @@ export function renderEmbeddedWhatsAppAgentBannerHtml() {
       <textarea
         id="embedded-wa-message-input"
         rows="4"
-        placeholder="Paste owner WhatsApp message here (or press Ctrl+V to paste a pricing screenshot)...&#10;Example: 55' Azimut - 13 guests - Miami Beach Marina. Includes ice, water, floating mat, Bluetooth. Broker price: 4h $1,400 / 6h $1,800 / 8h $2,200. Photos: https://drive.google.com/..."
+        placeholder="Paste owner WhatsApp message here (or press Ctrl+V to paste a pricing screenshot)...&#10;Example: 55 FT Azimut - 13 guests - Miami Beach Marina. Includes ice, water, floating mat, Bluetooth. Broker price: 4h $1,400 / 6h $1,800 / 8h $2,200. Photos: https://drive.google.com/..."
         class="admin-field w-full px-3.5 py-2.5 bg-white border border-purple-200 rounded-xl text-xs text-slate-800 leading-relaxed mb-2.5 focus:ring-purple-500 focus:border-purple-500"
       ></textarea>
 
@@ -925,6 +926,11 @@ export function openWhatsAppBoatAgentModal({
         const field = input.getAttribute('data-draft-field').split(':')[1];
         if (['length_ft', 'capacity', 'cabins', 'year'].includes(field)) {
           draft[field] = parseInt(e.target.value, 10) || null;
+          if (field === 'length_ft' && draft.length_ft) {
+            draft.name = formatStandardBoatName(draft.name, draft.length_ft, draft.manufacturer, draft.model);
+            const nameEl = cardEl.querySelector(`[data-draft-field="${idx}:name"]`);
+            if (nameEl) nameEl.value = draft.name;
+          }
         } else {
           draft[field] = e.target.value;
         }
