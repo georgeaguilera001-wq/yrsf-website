@@ -76,17 +76,27 @@ module.exports = async (req, res) => {
 
   async function attachBoatImage(booking) {
     if (!booking || !booking.boat_id) return booking;
-    const { data: img } = await supabase.from('boat_images').select('url').eq('boat_id', booking.boat_id).eq('is_primary', true).maybeSingle();
-    if (img) booking.boat_image = img.url;
-    else {
+    const [imgRes, boatRes] = await Promise.all([
+      supabase.from('boat_images').select('url').eq('boat_id', booking.boat_id).eq('is_primary', true).maybeSingle(),
+      supabase.from('boats').select('location').eq('id', booking.boat_id).maybeSingle()
+    ]);
+    if (imgRes && imgRes.data) {
+      booking.boat_image = imgRes.data.url;
+    } else {
       const { data: fallbackImg } = await supabase.from('boat_images').select('url').eq('boat_id', booking.boat_id).limit(1).maybeSingle();
       if (fallbackImg) booking.boat_image = fallbackImg.url;
+    }
+    if (boatRes && boatRes.data && boatRes.data.location) {
+      booking.boat_location = String(boatRes.data.location).trim();
     }
     return booking;
   }
 
   // --- GET CHECKOUT DETAILS ---
   if (req.method === 'GET') {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
     try {
       const { id, ids } = req.query;
       const selectCols = 'id, boat_id, boat_name, booking_date, start_time, duration_hours, total_price, deposit_amount, status, guest_count, customer_name, customer_email, customer_phone, special_requests';
@@ -365,7 +375,7 @@ module.exports = async (req, res) => {
       }
 
       let amountToCharge = 0;
-      let descriptionText = `Date: ${booking.booking_date || 'TBD'}`;
+      let descriptionText = `Date: ${booking.booking_date || 'TBD'}${booking.start_time ? ` @ ${booking.start_time}` : ''}${booking.duration_hours ? ` (${booking.duration_hours} hrs)` : ''}`;
 
       // Optionally update customer info if provided in request
       const { customer_name, customer_email, customer_phone, guest_count, customer_addons } = req.body;

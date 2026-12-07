@@ -122,9 +122,17 @@
             </div>
             
             <div>
-              <p class="text-xs text-on-surface-variant font-bold uppercase tracking-wider mb-0.5">Date & Time</p>
+              <p class="text-xs text-on-surface-variant font-bold uppercase tracking-wider mb-0.5">Date &amp; Time</p>
               <p class="font-bold text-on-surface flex items-center gap-2"><span class="material-symbols-outlined text-secondary text-sm">calendar_month</span> <span id="summ-date">...</span></p>
               <p class="font-bold text-on-surface flex items-center gap-2 mt-1"><span class="material-symbols-outlined text-secondary text-sm">schedule</span> <span id="summ-time">...</span> (<span id="summ-duration">...</span> hours)</p>
+            </div>
+
+            <div id="summ-location-block" class="hidden">
+              <p class="text-xs text-on-surface-variant font-bold uppercase tracking-wider mb-0.5">Boat Address</p>
+              <button type="button" id="summ-location-btn" class="font-bold text-on-surface hover:text-secondary transition-colors flex items-start gap-2 text-left text-sm">
+                <span class="material-symbols-outlined text-secondary text-sm shrink-0 mt-0.5">location_on</span>
+                <span id="summ-location">...</span>
+              </button>
             </div>
           </div>
 
@@ -161,6 +169,6 @@
 
   <footer id="footer-container" class="mt-auto"></footer>
 
-  <script type="module" src="/js/pages/checkout.js?v=20261204v1640"></script>
+  <script type="module" src="/js/pages/checkout.js?v=20261207v1200"></script>
 </body>
 </html>

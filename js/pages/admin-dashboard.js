@@ -17,7 +17,7 @@ import { calculateCharterPricing } from '../utils/pricing.js';
 import { clearCache } from '../utils/cache.js';
 import { resolveBoatCoords, saveBoatCoords, getSavedCoords, geocodeAddress, normalizeAddress, loadSavedCoords, searchSouthFloridaAddresses } from '../services/geo.js';
 import { ensureLeaflet } from '../utils/leaflet-loader.js';
-import { initGroupBookingController, getBookingGroupInfo, renderGroupCharterBadgeHtml, parseGroupCharterTag } from '../components/group-booking.js';
+import { initGroupBookingController, getBookingGroupInfo, getPortalUrlForBooking, renderGroupCharterBadgeHtml, parseGroupCharterTag } from '../components/group-booking.js';
 import { buildSmartBoatSeoCopy, generateAiBoatSeoCopy } from '../utils/seo-boat-generator.js';
 
 // Expose showToast & supabase globally
@@ -44,6 +44,36 @@ window.closeBookingModal = function() {
   if (bModal) {
     bModal.classList.add('hidden');
     bModal.style.display = 'none';
+  }
+  document.body.style.overflow = '';
+};
+
+window.syncBookingFormLabels = function() {
+  const idVal = document.getElementById('booking-id')?.value || '';
+  const statusVal = document.getElementById('book-status')?.value || 'confirmed';
+  const isInquiry = statusVal === 'inquiry';
+
+  const phoneEl = document.getElementById('book-cust-phone');
+  if (phoneEl) phoneEl.required = !isInquiry;
+
+  const nameEl = document.getElementById('book-cust-name');
+  if (nameEl) nameEl.required = !isInquiry;
+
+  const submitLabel = document.getElementById('save-booking-submit-label');
+  if (submitLabel) {
+    submitLabel.textContent = (idVal && isInquiry) ? 'Save Portal Changes' : 'Save Booking';
+  }
+
+  const topPortalBtn = document.getElementById('top-send-portal-btn');
+  if (topPortalBtn && !topPortalBtn.innerHTML.includes('admin-spinner')) {
+    topPortalBtn.innerHTML = idVal
+      ? '<span class="material-symbols-outlined text-[16px]">travel_explore</span> Update &amp; Share Portal'
+      : '<span class="material-symbols-outlined text-[16px]">travel_explore</span> Generate &amp; Send Portal';
+  }
+
+  const liveBanner = document.getElementById('live-portal-edit-banner');
+  if (liveBanner) {
+    liveBanner.classList.toggle('hidden', !(idVal && isInquiry));
   }
 };
 
@@ -127,13 +157,16 @@ window.openNewBookingModal = async function(prefill = {}) {
     if (discEl) discEl.value = '0';
 
     const payEl = document.getElementById('book-pay-method');
-    if (payEl) payEl.value = prefill.payMethod || '';
+    if (payEl) payEl.value = prefill.payMethod || 'none';
+    document.getElementById('stripe-portal-container')?.classList.add('hidden');
+    document.getElementById('live-portal-edit-banner')?.classList.add('hidden');
 
     const statusEl = document.getElementById('book-status');
     if (statusEl) {
       statusEl.value = prefill.status || 'confirmed';
       statusEl.dispatchEvent(new Event('change'));
     }
+    if (typeof window.syncBookingFormLabels === 'function') window.syncBookingFormLabels();
 
     const leadStatusEl = document.getElementById('book-lead-status');
     if (leadStatusEl) leadStatusEl.value = prefill.leadStatus || 'Draft Quote';
@@ -7474,26 +7507,36 @@ EXTRACTION RULES:
     const pillToday = document.getElementById('filter-book-today');
     const pillTomorrow = document.getElementById('filter-book-tomorrow');
     const pillWeek = document.getElementById('filter-book-week');
+    const pillPastMonth = document.getElementById('filter-book-past-month');
+    const pillPortals = document.getElementById('filter-book-portals');
     const datePicker = document.getElementById('manifest-date-picker');
     const searchInput = document.getElementById('manifest-search');
 
     function updateFilterPills(activeId) {
-      [pillAll, pillToday, pillTomorrow, pillWeek, document.getElementById('filter-book-past-month')].forEach(btn => {
+      [pillAll, pillToday, pillTomorrow, pillWeek, pillPastMonth, pillPortals].forEach(btn => {
         if (!btn) return;
+        const isPortalsBtn = btn.id === 'filter-book-portals';
+        const flexExtra = isPortalsBtn ? ' inline-flex items-center gap-1.5 cursor-pointer' : ' cursor-pointer';
         if (btn.id === activeId) {
-          btn.className = 'px-3.5 py-1.5 rounded-lg bg-secondary text-on-secondary text-xs font-bold transition-all shadow-sm';
+          btn.className = 'px-3.5 py-1.5 rounded-lg bg-secondary text-on-secondary text-xs font-bold transition-all shadow-sm' + flexExtra;
         } else {
-          btn.className = 'px-3.5 py-1.5 rounded-lg bg-surface-container text-on-surface-variant hover:bg-surface-container-high text-xs font-bold transition-all';
+          btn.className = 'px-3.5 py-1.5 rounded-lg bg-surface-container text-on-surface-variant hover:bg-surface-container-high text-xs font-bold transition-all' + flexExtra;
         }
       });
+      const portalCountBadge = document.getElementById('filter-book-portals-count');
+      if (portalCountBadge) {
+        portalCountBadge.className = activeId === 'filter-book-portals'
+          ? 'px-1.5 py-0.5 rounded-full bg-white text-secondary text-[10px] font-extrabold'
+          : 'px-1.5 py-0.5 rounded-full bg-blue-100 text-sky-800 text-[10px] font-extrabold';
+      }
     }
 
     if (pillAll) pillAll.addEventListener('click', () => { currentManifestFilter = 'all'; updateFilterPills('filter-book-all'); renderManifestTable(); });
     if (pillToday) pillToday.addEventListener('click', () => { currentManifestFilter = 'today'; updateFilterPills('filter-book-today'); renderManifestTable(); });
     if (pillTomorrow) pillTomorrow.addEventListener('click', () => { currentManifestFilter = 'tomorrow'; updateFilterPills('filter-book-tomorrow'); renderManifestTable(); });
     if (pillWeek) pillWeek.addEventListener('click', () => { currentManifestFilter = 'week'; updateFilterPills('filter-book-week'); renderManifestTable(); });
-    const pillPastMonth = document.getElementById('filter-book-past-month');
     if (pillPastMonth) pillPastMonth.addEventListener('click', () => { currentManifestFilter = 'past_month'; updateFilterPills('filter-book-past-month'); renderManifestTable(); });
+    if (pillPortals) pillPortals.addEventListener('click', () => { currentManifestFilter = 'portals'; updateFilterPills('filter-book-portals'); renderManifestTable(); });
 
     if (datePicker) {
       datePicker.value = currentManifestDate;
@@ -7692,6 +7735,7 @@ EXTRACTION RULES:
       if (typeof updateBalanceCalc === 'function') updateBalanceCalc();
       if (typeof invalidateHold === 'function') invalidateHold();
     };
+    window.updateDynamicPrice = updateDynamicPrice;
 
     window.invalidateHold = () => {
       if (typeof currentHoldId !== 'undefined' && currentHoldId) {
@@ -7780,7 +7824,12 @@ EXTRACTION RULES:
     const bookDateEl = document.getElementById('book-date');
     if (bookDurationEl) {
       bookDurationEl.addEventListener('change', () => {
-        updateDynamicPrice();
+        const pEl = document.getElementById('book-price');
+        const dEl = document.getElementById('book-deposit');
+        const stVal = document.getElementById('book-status')?.value;
+        if (pEl) pEl.dataset.autoCalculated = 'true';
+        if (dEl && stVal === 'inquiry') dEl.dataset.autoCalculated = 'true';
+        updateDynamicPrice(true);
         window.updateEndTime();
       });
     }
@@ -7789,14 +7838,18 @@ EXTRACTION RULES:
         window.updateEndTime();
         if (typeof invalidateHold === 'function') invalidateHold();
       });
+      bookTimeEl.addEventListener('input', () => {
+        window.updateEndTime();
+      });
     }
     if (bookDateEl) {
       bookDateEl.addEventListener('change', () => {
         updateDynamicPrice();
+        window.updateEndTime();
       });
     }
 
-    window.selectBoatOption = (id, name) => {
+    window.selectBoatOption = (id, name, opts = {}) => {
       const searchIn = document.getElementById('book-boat-search-input');
       const realSel = document.getElementById('book-boat-select');
       const listEl = document.getElementById('book-boat-options-list');
@@ -7855,7 +7908,18 @@ EXTRACTION RULES:
         }
       }
 
-      updateDynamicPrice();
+      if (!opts.skipPriceCalc) {
+        if (opts.userInitiated) {
+          const pEl = document.getElementById('book-price');
+          const dEl = document.getElementById('book-deposit');
+          const stVal = document.getElementById('book-status')?.value;
+          if (pEl) pEl.dataset.autoCalculated = 'true';
+          if (dEl && stVal === 'inquiry') dEl.dataset.autoCalculated = 'true';
+          updateDynamicPrice(true);
+        } else {
+          updateDynamicPrice();
+        }
+      }
       window.updateEndTime();
       if (typeof window.notifyGroupBoatChanged === 'function') {
         setTimeout(() => window.notifyGroupBoatChanged(), 80);
@@ -7885,7 +7949,7 @@ EXTRACTION RULES:
 
       listEl.querySelectorAll('.boat-option-item').forEach(item => {
         item.addEventListener('click', () => {
-          window.selectBoatOption(item.dataset.id, item.dataset.name);
+          window.selectBoatOption(item.dataset.id, item.dataset.name, { userInitiated: true });
         });
       });
     };
@@ -8149,6 +8213,7 @@ EXTRACTION RULES:
           } else {
             if (leadContainer) leadContainer.classList.add('hidden');
           }
+          if (typeof window.syncBookingFormLabels === 'function') window.syncBookingFormLabels();
         });
       }
 
@@ -9035,6 +9100,120 @@ EXTRACTION RULES:
       });
     }
 
+    window.buildSpecialRequestsFromModal = (existingId = '') => {
+      const assignedRepId = document.getElementById('book-assigned-rep')?.value || null;
+      let special_requests = document.getElementById('book-notes')?.value?.trim() || '';
+
+      const selectedAddons = [];
+      document.querySelectorAll('.dynamic-addon-row').forEach(row => {
+        const cb = row.querySelector('.addon-cb');
+        const qty = row.querySelector('.addon-qty');
+        const priceInput = row.querySelector('.addon-price-input');
+        if (cb && cb.checked) {
+          const qtyVal = parseInt(qty.value, 10) || 1;
+          const price = priceInput ? (parseFloat(priceInput.value) || 0) : (parseFloat(cb.dataset.price) || 0);
+          const priceStr = price > 0 ? ` ($${(price * qtyVal).toFixed(2)})` : '';
+          selectedAddons.push(`[Addon: ${qtyVal}x ${cb.dataset.name}${priceStr}]`);
+        }
+      });
+
+      const customName = document.getElementById('custom-addon-name')?.value?.trim();
+      const customPrice = parseFloat(document.getElementById('custom-addon-price')?.value) || 0;
+      if (customName) {
+        const priceStr = customPrice > 0 ? ` ($${customPrice.toFixed(2)})` : '';
+        selectedAddons.push(`[Custom Addon: ${customName}${priceStr}]`);
+      }
+
+      const discountVal = parseFloat(document.getElementById('book-discount')?.value) || 0;
+      if (discountVal > 0) {
+        selectedAddons.push(`[Discount: -$${discountVal.toFixed(2)}]`);
+      }
+
+      special_requests = stripVisibleBookingSystemTags(special_requests);
+      if (selectedAddons.length > 0) {
+        special_requests = selectedAddons.join('\n') + (special_requests ? '\n\n' + special_requests : '');
+      }
+
+      const assignRepSelectEl = document.getElementById('book-assigned-rep');
+      const isOwnerGeorgeSelected = assignedRepId === 'owner_george';
+      const effectiveStaffRepId = (assignedRepId && !isOwnerGeorgeSelected) ? assignedRepId : null;
+      let assignedRepName = '';
+      if (effectiveStaffRepId) {
+        const staffPool = (staffUsersCache && staffUsersCache.length > 0) ? staffUsersCache : (window.staffUsersCache || []);
+        const matchedStaff = staffPool.find(s => String(s.id) === String(effectiveStaffRepId));
+        if (matchedStaff && matchedStaff.name) {
+          assignedRepName = matchedStaff.name.trim();
+        } else if (assignRepSelectEl && assignRepSelectEl.selectedIndex >= 0) {
+          assignedRepName = (assignRepSelectEl.options[assignRepSelectEl.selectedIndex]?.text || '').replace(/\s*\(Comm\.\)\s*$/i, '').trim();
+        }
+      }
+      const repTagToSave = effectiveStaffRepId
+        ? `[AssignedRep:${effectiveStaffRepId}${assignedRepName ? '|' + assignedRepName : ''}]`
+        : (isOwnerGeorgeSelected ? '[Booked By Staff: George Aguilera]' : '');
+
+      let wasRepAlreadyAssigned = false;
+      const existingBooking = existingId ? (bookingsCache || []).find(x => String(x.id) === String(existingId)) : null;
+
+      if (existingId) {
+        const prevReq = existingBooking?.special_requests || '';
+        if (effectiveStaffRepId && prevReq.includes(`[AssignedRep:${effectiveStaffRepId}`)) {
+          wasRepAlreadyAssigned = true;
+        }
+        const preservedLines = prevReq
+          .split('\n')
+          .filter(l => {
+            const t = l.trim();
+            if (t.startsWith('[OwnerPayout:')) return true;
+            if (t.startsWith('[GroupCharter:')) return true;
+            if (!repTagToSave && t.startsWith('[Booked By Staff:')) return true;
+            return false;
+          });
+        if (repTagToSave) preservedLines.push(repTagToSave);
+        if (preservedLines.length > 0) {
+          special_requests = (special_requests ? special_requests + '\n' : '') + preservedLines.join('\n');
+        }
+      }
+
+      return {
+        special_requests: special_requests || null,
+        effectiveStaffRepId,
+        isOwnerGeorgeSelected,
+        repTagToSave,
+        wasRepAlreadyAssigned,
+        existingBooking
+      };
+    };
+
+    window.syncLinkedGroupSiblingsSchedule = async (existingBooking, { booking_date, start_time, duration_hours }) => {
+      if (!existingBooking) return 0;
+      const syncCb = document.getElementById('sync-group-schedule-cb');
+      if (!syncCb || !syncCb.checked) return 0;
+      const groupInfo = getBookingGroupInfo(existingBooking, bookingsCache || []);
+      if (!groupInfo || !Array.isArray(groupInfo.siblings) || groupInfo.siblings.length === 0) return 0;
+
+      let updatedSiblings = 0;
+      for (const sib of groupInfo.siblings) {
+        const sibUpd = {
+          booking_date,
+          start_time,
+          duration_hours,
+          updated_at: new Date().toISOString()
+        };
+        if (sib.status === 'inquiry' && Number(sib.duration_hours) !== Number(duration_hours) && sib.boat_id && typeof window.calculateBoatPriceForDuration === 'function') {
+          const calcBase = window.calculateBoatPriceForDuration(sib.boat_id, duration_hours, booking_date);
+          if (calcBase > 0) {
+            const withTax = Math.round(calcBase * 1.07 * 100) / 100;
+            sibUpd.total_price = withTax;
+            sibUpd.deposit_amount = Math.round(withTax * 0.5 * 100) / 100;
+            sibUpd.remaining_balance = Math.max(0, Math.round((withTax - sibUpd.deposit_amount) * 100) / 100);
+          }
+        }
+        const { error: sibErr } = await supabase.from('bookings').update(sibUpd).eq('id', sib.id);
+        if (!sibErr) updatedSiblings++;
+      }
+      return updatedSiblings;
+    };
+
     if (form) {
       form.addEventListener('submit', async (e) => {
         e.preventDefault();
@@ -9044,10 +9223,12 @@ EXTRACTION RULES:
         }
         
         const id = document.getElementById('booking-id').value;
+        const status = document.getElementById('book-status').value;
+        const isInquiryDraft = status === 'inquiry';
         const isStripe = document.getElementById('book-pay-method')?.value === 'stripe';
         
-        // Manual override check if no hold is paid (ONLY for NEW bookings)
-        if (!id) {
+        // Manual override check if no hold is paid (ONLY for NEW confirmed/non-inquiry bookings)
+        if (!id && !isInquiryDraft) {
           if (isStripe && currentHoldId) {
             const { data: holdCheck } = await supabase.from('booking_holds').select('status').eq('id', currentHoldId).single();
             if (!holdCheck || holdCheck.status !== 'paid') {
@@ -9075,7 +9256,8 @@ EXTRACTION RULES:
         const booking_date = document.getElementById('book-date').value;
         const start_time = document.getElementById('book-time').value;
         const duration_hours = parseInt(document.getElementById('book-duration').value) || 4;
-        const customer_name = document.getElementById('book-cust-name').value.trim();
+        const rawCustName = document.getElementById('book-cust-name').value.trim();
+        const customer_name = rawCustName || (isInquiryDraft ? 'Guest' : '');
         const customer_phone = document.getElementById('book-cust-phone').value.trim();
         const customer_email = document.getElementById('book-cust-email').value.trim() || null;
         const guest_count = parseInt(document.getElementById('book-guests').value) || 1;
@@ -9083,92 +9265,17 @@ EXTRACTION RULES:
         const deposit_amount = parseFloat(document.getElementById('book-deposit')?.value) || 0;
         const remaining_balance = Math.max(0, total_price - deposit_amount);
         const payment_method = document.getElementById('book-pay-method')?.value.trim() || null;
-        const status = document.getElementById('book-status').value;
-        const assignedRepId = document.getElementById('book-assigned-rep')?.value || null;
-        let special_requests = document.getElementById('book-notes').value.trim() || '';
 
-        // Build dynamically checked Add-ons string
-        const selectedAddons = [];
-        document.querySelectorAll('.dynamic-addon-row').forEach(row => {
-          const cb = row.querySelector('.addon-cb');
-          const qty = row.querySelector('.addon-qty');
-          const priceInput = row.querySelector('.addon-price-input');
-          if (cb && cb.checked) {
-            const qtyVal = parseInt(qty.value, 10) || 1;
-            const price = priceInput ? (parseFloat(priceInput.value) || 0) : (parseFloat(cb.dataset.price) || 0);
-            const priceStr = price > 0 ? ` ($${(price * qtyVal).toFixed(2)})` : '';
-            selectedAddons.push(`[Addon: ${qtyVal}x ${cb.dataset.name}${priceStr}]`);
-          }
-        });
-
-        // Add Custom Add-on if present
-        const customName = document.getElementById('custom-addon-name')?.value.trim();
-        const customPrice = parseFloat(document.getElementById('custom-addon-price')?.value) || 0;
-        if (customName) {
-          const priceStr = customPrice > 0 ? ` ($${customPrice.toFixed(2)})` : '';
-          selectedAddons.push(`[Custom Addon: ${customName}${priceStr}]`);
-        }
-
-        // Add Explicit Discount Tag if present
-        const discountVal = parseFloat(document.getElementById('book-discount')?.value) || 0;
-        if (discountVal > 0) {
-          selectedAddons.push(`[Discount: -$${discountVal.toFixed(2)}]`);
-        }
-
-        // Strip any accidental system rep/payout tags from raw notes input
-        special_requests = stripVisibleBookingSystemTags(special_requests);
-
-        // Prepend to notes
-        if (selectedAddons.length > 0) {
-          special_requests = selectedAddons.join('\n') + (special_requests ? '\n\n' + special_requests : '');
-        }
-
-        // Resolve assigned rep name from staff cache or dropdown option
-        const assignRepSelectEl = document.getElementById('book-assigned-rep');
-        const isOwnerGeorgeSelected = assignedRepId === 'owner_george';
-        const effectiveStaffRepId = (assignedRepId && !isOwnerGeorgeSelected) ? assignedRepId : null;
-        let assignedRepName = '';
-        if (effectiveStaffRepId) {
-          const staffPool = (staffUsersCache && staffUsersCache.length > 0) ? staffUsersCache : (window.staffUsersCache || []);
-          const matchedStaff = staffPool.find(s => String(s.id) === String(effectiveStaffRepId));
-          if (matchedStaff && matchedStaff.name) {
-            assignedRepName = matchedStaff.name.trim();
-          } else if (assignRepSelectEl && assignRepSelectEl.selectedIndex >= 0) {
-            assignedRepName = (assignRepSelectEl.options[assignRepSelectEl.selectedIndex]?.text || '').replace(/\s*\(Comm\.\)\s*$/i, '').trim();
-          }
-        }
-        const repTagToSave = effectiveStaffRepId
-          ? `[AssignedRep:${effectiveStaffRepId}${assignedRepName ? '|' + assignedRepName : ''}]`
-          : (isOwnerGeorgeSelected ? '[Booked By Staff: George Aguilera]' : '');
-
-        let wasRepAlreadyAssigned = false;
-
-        // Preserve existing [OwnerPayout: ...] (and existing staff tag when unassigned) when editing a booking
-        if (id) {
-          const existingBooking = (bookingsCache || []).find(x => x.id === id);
-          const prevReq = existingBooking?.special_requests || '';
-          if (effectiveStaffRepId && prevReq.includes(`[AssignedRep:${effectiveStaffRepId}`)) {
-            wasRepAlreadyAssigned = true;
-          }
-          const preservedLines = prevReq
-            .split('\n')
-            .filter(l => {
-              const t = l.trim();
-              if (t.startsWith('[OwnerPayout:')) return true;
-              if (t.startsWith('[GroupCharter:')) return true;
-              if (!repTagToSave && t.startsWith('[Booked By Staff:')) return true;
-              return false;
-            });
-          if (repTagToSave) preservedLines.push(repTagToSave);
-          if (preservedLines.length > 0) {
-            special_requests = (special_requests ? special_requests + '\n' : '') + preservedLines.join('\n');
-          }
-        }
-
-        // Nullify if empty
-        special_requests = special_requests || null;
+        const {
+          special_requests,
+          effectiveStaffRepId,
+          isOwnerGeorgeSelected,
+          repTagToSave,
+          wasRepAlreadyAssigned,
+          existingBooking
+        } = window.buildSpecialRequestsFromModal(id);
         
-        const lead_status = document.getElementById('book-lead-status')?.value || 'new';
+        const lead_status = document.getElementById('book-lead-status')?.value || (isInquiryDraft ? 'quote_sent' : 'new');
 
         const payload = { boat_id, boat_name, booking_date, start_time, duration_hours, customer_name, customer_phone, customer_email, guest_count, total_price, deposit_amount, remaining_balance, payment_method, status, special_requests, lead_status, updated_at: new Date().toISOString() };
         
@@ -9185,9 +9292,35 @@ EXTRACTION RULES:
           if (id) {
             const { error } = await supabase.from('bookings').update(payload).eq('id', id);
             if (error) throw error;
-            showToast('Charter booking updated successfully!');
 
-            if (effectiveStaffRepId && !wasRepAlreadyAssigned) {
+            const syncedGroupCount = await window.syncLinkedGroupSiblingsSchedule(existingBooking, {
+              booking_date,
+              start_time,
+              duration_hours
+            });
+
+            if (isInquiryDraft && existingBooking?.stripe_session_id) {
+              try {
+                await supabase
+                  .from('booking_holds')
+                  .update({ status: 'expired' })
+                  .eq('stripe_session_id', existingBooking.stripe_session_id)
+                  .eq('status', 'pending_payment');
+              } catch {}
+            }
+
+            if (isInquiryDraft) {
+              showToast(
+                syncedGroupCount > 0
+                  ? `Portal updated (+${syncedGroupCount} linked group boat${syncedGroupCount > 1 ? 's' : ''})! Customer's existing link now shows the new time & details.`
+                  : "Portal updated! Customer's existing link now shows the new time & details.",
+                'success'
+              );
+            } else {
+              showToast('Charter booking updated successfully!');
+            }
+
+            if (!isInquiryDraft && effectiveStaffRepId && !wasRepAlreadyAssigned) {
               const { data: staffData } = await supabase.from('staff_users').select('*').eq('id', effectiveStaffRepId).single();
               if (staffData && staffData.pay_type === 'commission') {
                 const commRate = parseFloat(staffData.commission_rate) || 0;
@@ -9217,10 +9350,10 @@ EXTRACTION RULES:
             
             const { error } = await supabase.from('bookings').insert([{ ...payload, created_at: new Date().toISOString() }]);
             if (error) throw error;
-            showToast('🛥️ New charter scheduled & manifest updated!', 'success');
+            showToast(isInquiryDraft ? 'Quote / Portal draft saved!' : '🛥️ New charter scheduled & manifest updated!', 'success');
             
             const repToAssign = effectiveStaffRepId || (!isOwnerGeorgeSelected && window.currentStaffUser ? window.currentStaffUser.id : null);
-            if (repToAssign) {
+            if (!isInquiryDraft && repToAssign) {
                const { data: staffData } = await supabase.from('staff_users').select('*').eq('id', repToAssign).single();
                if (staffData && staffData.pay_type === 'commission') {
                  const commRate = parseFloat(staffData.commission_rate) || 0;
@@ -9241,18 +9374,20 @@ EXTRACTION RULES:
                }
             }
             
-            try {
-              const settings = await getAllSettings();
-              const webhookUrl = settings.zapier_webhook_url?.value;
-              if (webhookUrl) {
-                fetch(webhookUrl, {
-                  method: 'POST',
-                  mode: 'no-cors',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ event: 'new_booking', data: payload })
-                });
-              }
-            } catch(e) {}
+            if (!isInquiryDraft) {
+              try {
+                const settings = await getAllSettings();
+                const webhookUrl = settings.zapier_webhook_url?.value;
+                if (webhookUrl) {
+                  fetch(webhookUrl, {
+                    method: 'POST',
+                    mode: 'no-cors',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ event: 'new_booking', data: payload })
+                  });
+                }
+              } catch(e) {}
+            }
           }
 
           if (typeof currentHoldId !== 'undefined' && currentHoldId) {
@@ -9260,8 +9395,9 @@ EXTRACTION RULES:
              currentHoldId = null;
           }
 
-          modal.classList.add('hidden');
-          loadBookings();
+          window.closeBookingModal();
+          loadBookings(true);
+          if (typeof window.initInquiriesSection === 'function') window.initInquiriesSection();
         } catch (err) {
           showToast('Error saving booking: ' + err.message, true);
         } finally {
@@ -9377,6 +9513,8 @@ EXTRACTION RULES:
   }
 
   let isFetchingBookings = false;
+  window.loadBookings = loadBookings;
+  window.loadManifest = () => loadBookings(true);
   async function loadBookings(forceRefresh = false) {
     const tbody = document.getElementById('manifest-table-body');
     // Note: tbody may be absent when called from the dashboard view — that's OK,
@@ -9609,6 +9747,7 @@ EXTRACTION RULES:
         if (error) throw error;
         showToast('Status updated!', 'success');
         renderManifestTable();
+        if (typeof window.initInquiriesSection === 'function') window.initInquiriesSection();
       } catch (e) {
         alert('Error updating status: ' + e.message);
         loadBookings();
@@ -9616,9 +9755,36 @@ EXTRACTION RULES:
     };
   };
 
+  function isSentPortalBooking(b) {
+    if (!b || b.status !== 'inquiry') return false;
+    return b.lead_status === 'quote_sent' || b.lead_status === 'Draft Quote' || Boolean(b.boat_id);
+  }
+
+  window.copyExistingPortalLink = async (bookingId) => {
+    let b = (bookingsCache || []).find(x => String(x.id) === String(bookingId));
+    if (!b && typeof supabase !== 'undefined') {
+      const { data } = await supabase.from('bookings').select('*').eq('id', bookingId).maybeSingle();
+      b = data;
+    }
+    if (!b) return;
+    const url = getPortalUrlForBooking(b, bookingsCache || [], window.location.origin);
+    try {
+      await navigator.clipboard.writeText(url);
+      showToast('Existing portal link copied! Any edits you save update this link automatically.', 'success');
+    } catch {
+      prompt('Copy customer portal link:', url);
+    }
+  };
+
   function renderManifestTable() {
     // Always update the dashboard upcoming widget regardless of active section
     if (typeof renderDashboardUpcomingReservations === 'function') renderDashboardUpcomingReservations();
+
+    // Update Sent Portals pill count badge even if manifest table isn't active
+    const portalCountEl = document.getElementById('filter-book-portals-count');
+    if (portalCountEl) {
+      portalCountEl.textContent = String((bookingsCache || []).filter(isSentPortalBooking).length);
+    }
 
     const tbody = document.getElementById('manifest-table-body');
     if (!tbody) return;
@@ -9635,15 +9801,21 @@ EXTRACTION RULES:
     const pastMonth = new Date(now); pastMonth.setDate(pastMonth.getDate() - 30);
     const pastMonthStr = pastMonth.toLocaleDateString('sv-SE');
 
+    const isPortalsView = currentManifestFilter === 'portals';
+
     const filtered = bookingsCache.filter(b => {
-      if (b.status === 'inquiry') return false;
-      // Date Filter
-      if (currentManifestFilter === 'today' && b.booking_date !== todayStr) return false;
-      if (currentManifestFilter === 'tomorrow' && b.booking_date !== tomorrowStr) return false;
-      if (currentManifestFilter === 'week' && (b.booking_date < todayStr || b.booking_date > weekOutStr)) return false;
-      if (currentManifestFilter === 'date' && b.booking_date !== currentManifestDate) return false;
-      if (currentManifestFilter === 'all' && (b.booking_date < todayStr || b.booking_date > thirtyDaysOutStr)) return false;
-      if (currentManifestFilter === 'past_month' && (b.booking_date > todayStr || b.booking_date < pastMonthStr)) return false;
+      if (isPortalsView) {
+        if (!isSentPortalBooking(b)) return false;
+      } else {
+        if (b.status === 'inquiry') return false;
+        // Date Filter
+        if (currentManifestFilter === 'today' && b.booking_date !== todayStr) return false;
+        if (currentManifestFilter === 'tomorrow' && b.booking_date !== tomorrowStr) return false;
+        if (currentManifestFilter === 'week' && (b.booking_date < todayStr || b.booking_date > weekOutStr)) return false;
+        if (currentManifestFilter === 'date' && b.booking_date !== currentManifestDate) return false;
+        if (currentManifestFilter === 'all' && (b.booking_date < todayStr || b.booking_date > thirtyDaysOutStr)) return false;
+        if (currentManifestFilter === 'past_month' && (b.booking_date > todayStr || b.booking_date < pastMonthStr)) return false;
+      }
 
       // Search Filter
       if (query) {
@@ -9657,10 +9829,21 @@ EXTRACTION RULES:
       return true;
     });
 
+    if (isPortalsView) {
+      filtered.sort((a, b) => {
+        const ta = String(a.updated_at || a.created_at || a.booking_date || '');
+        const tb = String(b.updated_at || b.created_at || b.booking_date || '');
+        return tb.localeCompare(ta);
+      });
+    }
+
     if (filtered.length === 0) {
+      const emptyMsg = isPortalsView
+        ? 'No active unpaid customer portals found. Click "Create New Booking" and "Generate &amp; Send Portal" to create one!'
+        : 'No charter departures found matching this filter.';
       const cardsGrid = document.getElementById('manifest-cards-grid');
-      if (cardsGrid) cardsGrid.innerHTML = `<div class="col-span-3 text-center py-10 text-on-surface-variant font-label text-sm bg-surface-container-lowest rounded-2xl border border-outline-variant">No charter departures found matching this filter.</div>`;
-      tbody.innerHTML = `<tr><td colspan="7" class="text-center py-10 text-on-surface-variant font-label text-sm">No charter departures found matching this filter. Click "Create New Booking" above to schedule!</td></tr>`;
+      if (cardsGrid) cardsGrid.innerHTML = `<div class="col-span-3 text-center py-10 text-on-surface-variant font-label text-sm bg-surface-container-lowest rounded-2xl border border-outline-variant">${emptyMsg}</div>`;
+      tbody.innerHTML = `<tr><td colspan="7" class="text-center py-10 text-on-surface-variant font-label text-sm">${emptyMsg}</td></tr>`;
       return;
     }
 
@@ -9672,7 +9855,7 @@ EXTRACTION RULES:
       let statusBadge = `<span class="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200/80 text-xs font-bold inline-flex items-center gap-1"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Confirmed</span>`;
       if (b.status === 'completed') statusBadge = `<span class="px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 border border-slate-200/80 text-xs font-bold">✓ Completed</span>`;
       if (b.status === 'cancelled') statusBadge = `<span class="px-2.5 py-1 rounded-full bg-red-50 text-red-800 border border-red-200/80 text-xs font-bold">Cancelled</span>`;
-      if (b.status === 'inquiry') statusBadge = `<span class="px-2.5 py-1 rounded-full bg-sky-50 text-sky-800 border border-sky-200/80 text-xs font-bold">Quote / Draft</span>`;
+      if (b.status === 'inquiry') statusBadge = `<span class="px-2.5 py-1 rounded-full bg-sky-50 text-sky-800 border border-sky-200/80 text-xs font-bold inline-flex items-center gap-1"><span class="w-1.5 h-1.5 rounded-full bg-sky-500"></span> Portal Live</span>`;
 
       const tot = parseFloat(b.total_price || b.amount || 0);
       const dep = parseFloat(b.deposit_amount || 0);
@@ -9768,9 +9951,18 @@ EXTRACTION RULES:
             <button onclick="window.openMarkOwnerPaidModal('${b.id}')" class="p-1.5 text-slate-500 hover:text-indigo-700 hover:bg-indigo-50 rounded-lg transition-colors ml-0.5 cursor-pointer" title="Owner / Partner Settlement">
               <span class="material-symbols-outlined text-[15px]">handshake</span>
             </button>
-            <button onclick="window.editBooking('${b.id}')" class="p-1.5 text-slate-500 hover:text-secondary hover:bg-slate-100 rounded-lg transition-colors ml-0.5 cursor-pointer" title="View Details">
-              <span class="material-symbols-outlined text-[15px]">visibility</span>
-            </button>
+            ${b.status === 'inquiry' ? `
+              <button onclick="window.copyExistingPortalLink('${b.id}')" class="p-1.5 text-sky-800 bg-sky-50 hover:bg-blue-100 rounded-lg transition-colors ml-0.5 cursor-pointer" title="Copy Existing Portal Link">
+                <span class="material-symbols-outlined text-[15px]">content_copy</span>
+              </button>
+              <button onclick="window.editBooking('${b.id}', { startInEditMode: true })" class="px-2.5 py-1 bg-[#0b1528] hover:bg-[#162744] text-white rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition-colors ml-0.5 cursor-pointer" title="Edit Portal Time &amp; Details">
+                <span class="material-symbols-outlined text-[14px] text-[#38bdf8]">edit</span> Edit Portal
+              </button>
+            ` : `
+              <button onclick="window.editBooking('${b.id}')" class="p-1.5 text-slate-500 hover:text-secondary hover:bg-slate-100 rounded-lg transition-colors ml-0.5 cursor-pointer" title="View Details">
+                <span class="material-symbols-outlined text-[15px]">visibility</span>
+              </button>
+            `}
             <button onclick="window.deleteBooking('${b.id}', '${escapeHtml(b.customer_name || '')}')" class="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors ml-0.5 cursor-pointer" title="Cancel & Delete">
               <span class="material-symbols-outlined text-[15px]">delete</span>
             </button>
@@ -9788,6 +9980,7 @@ EXTRACTION RULES:
         let statusBadge = `<button onclick="window.quickChangeBookingStatus('${b.id}', '${b.status}')" class="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200/80 text-[11px] font-bold cursor-pointer hover:opacity-80 transition-opacity inline-flex items-center gap-1"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Confirmed</button>`;
         if (b.status === 'completed') statusBadge = `<button onclick="window.quickChangeBookingStatus('${b.id}', '${b.status}')" class="px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 border border-slate-200/80 text-[11px] font-bold cursor-pointer hover:opacity-80 transition-opacity">✓ Completed</button>`;
         if (b.status === 'cancelled') statusBadge = `<button onclick="window.quickChangeBookingStatus('${b.id}', '${b.status}')" class="px-2.5 py-1 rounded-full bg-red-50 text-red-800 border border-red-200/80 text-[11px] font-bold cursor-pointer hover:opacity-80 transition-opacity">Cancelled</button>`;
+        if (b.status === 'inquiry') statusBadge = `<button onclick="window.quickChangeBookingStatus('${b.id}', '${b.status}')" class="px-2.5 py-1 rounded-full bg-sky-50 text-sky-800 border border-sky-200/80 text-[11px] font-bold cursor-pointer hover:opacity-80 transition-opacity inline-flex items-center gap-1"><span class="w-1.5 h-1.5 rounded-full bg-sky-500"></span> Portal Live</button>`;
 
         const total = parseFloat(b.total_price || b.amount || 0);
         const dep = parseFloat(b.deposit_amount || 0);
@@ -9855,8 +10048,8 @@ EXTRACTION RULES:
                 </summary>
                 <div class="px-2.5 pb-2.5 space-y-1 border-t border-slate-200/60 pt-2">
                 <div class="flex justify-between text-sky-700 text-[11px]">
-                  <span class="font-sans text-slate-500">Deposit Paid:</span>
-                  <span class="font-bold">-$${dep.toLocaleString('en-US', { minimumFractionDigits: 2 })}</span>
+                  <span class="font-sans text-slate-500">${b.status === 'inquiry' ? 'Required Deposit:' : 'Deposit Paid:'}</span>
+                  <span class="font-bold">${b.status === 'inquiry' ? '$' : '-$'}${dep.toLocaleString('en-US', { minimumFractionDigits: 2 })}</span>
                 </div>
                 ${ref > 0 ? `
                 <div class="flex justify-between text-purple-800 text-[11px] font-bold">
@@ -9907,9 +10100,18 @@ EXTRACTION RULES:
               <button onclick="event.stopPropagation(); window.openMarkOwnerPaidModal('${b.id}')" class="p-1.5 bg-slate-100 hover:bg-indigo-50 text-slate-600 hover:text-indigo-700 rounded-lg transition-colors cursor-pointer" title="Owner Settlement">
                 <span class="material-symbols-outlined text-[15px]">handshake</span>
               </button>
-              <button onclick="event.stopPropagation(); window.editBooking('${b.id}')" class="px-2.5 py-1.5 bg-[#0b1528] hover:bg-[#162744] rounded-lg text-[10.5px] font-bold text-white flex items-center gap-1 transition-colors cursor-pointer">
-                <span class="material-symbols-outlined text-[13px] text-[#38bdf8]">visibility</span> View
-              </button>
+              ${b.status === 'inquiry' ? `
+                <button onclick="event.stopPropagation(); window.copyExistingPortalLink('${b.id}')" class="px-2 py-1.5 bg-sky-50 hover:bg-blue-100 text-sky-800 border border-sky-200 rounded-lg text-[10.5px] font-bold flex items-center gap-1 transition-colors cursor-pointer" title="Copy Existing Portal Link">
+                  <span class="material-symbols-outlined text-[13px]">content_copy</span> Copy Link
+                </button>
+                <button onclick="event.stopPropagation(); window.editBooking('${b.id}', { startInEditMode: true })" class="px-2.5 py-1.5 bg-[#0b1528] hover:bg-[#162744] rounded-lg text-[10.5px] font-bold text-white flex items-center gap-1 transition-colors cursor-pointer">
+                  <span class="material-symbols-outlined text-[13px] text-[#38bdf8]">edit</span> Edit Portal
+                </button>
+              ` : `
+                <button onclick="event.stopPropagation(); window.editBooking('${b.id}')" class="px-2.5 py-1.5 bg-[#0b1528] hover:bg-[#162744] rounded-lg text-[10.5px] font-bold text-white flex items-center gap-1 transition-colors cursor-pointer">
+                  <span class="material-symbols-outlined text-[13px] text-[#38bdf8]">visibility</span> View
+                </button>
+              `}
               <button onclick="event.stopPropagation(); window.deleteBooking('${b.id}', '${escapeHtml(b.customer_name || '')}')" class="px-2 py-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg text-[10.5px] font-bold transition-colors cursor-pointer">
                 Cancel
               </button>
@@ -11611,7 +11813,7 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
     if (partyEl) partyEl.textContent = `${b.guest_count || b.guests || 1} Passengers • ${b.duration_hours || 4} Hours Charter`;
   };
 
-  window.editBooking = async (id) => {
+  window.editBooking = async (id, opts = {}) => {
     try {
       if (typeof window.initBookingsSection === 'function') window.initBookingsSection();
       if (!fleetCache || fleetCache.length === 0) {
@@ -11649,26 +11851,37 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
       }
 
       const titleEl = document.getElementById('booking-modal-title');
-      if (titleEl) titleEl.textContent = 'View Charter Details';
+      if (titleEl) titleEl.textContent = b.status === 'inquiry' ? 'Edit Customer Portal / Quote' : 'View Charter Details';
 
       const idEl = document.getElementById('booking-id');
       if (idEl) idEl.value = b.id;
 
+      // Set date BEFORE selectBoatOption so weekday/weekend pricing tiers align
+      const dateEl = document.getElementById('book-date');
+      if (dateEl) dateEl.value = b.booking_date || '';
+
       if (typeof window.selectBoatOption === 'function') {
-        window.selectBoatOption(b.boat_id, b.boat_name);
+        window.selectBoatOption(b.boat_id, b.boat_name, { skipPriceCalc: true });
       }
       if (typeof window.renderBoatDropdownOptions === 'function') {
         window.renderBoatDropdownOptions('');
       }
 
-      const dateEl = document.getElementById('book-date');
-      if (dateEl) dateEl.value = b.booking_date || '';
-
       const timeEl = document.getElementById('book-time');
       if (timeEl) timeEl.value = b.start_time || '';
 
       const durEl = document.getElementById('book-duration');
-      if (durEl) durEl.value = b.duration_hours || '4';
+      if (durEl) {
+        const targetDur = String(b.duration_hours || '4');
+        const hasDurOpt = Array.from(durEl.options).some(o => String(o.value) === targetDur);
+        if (!hasDurOpt) {
+          const opt = document.createElement('option');
+          opt.value = targetDur;
+          opt.textContent = `${targetDur} Hours Charter`;
+          durEl.appendChild(opt);
+        }
+        durEl.value = targetDur;
+      }
 
       const custNameEl = document.getElementById('book-cust-name');
       if (custNameEl) custNameEl.value = b.customer_name || '';
@@ -11683,13 +11896,23 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
       if (guestsEl) guestsEl.value = b.guest_count || '1';
 
       const priceEl = document.getElementById('book-price');
-      if (priceEl) priceEl.value = b.total_price || 0;
+      if (priceEl) {
+        priceEl.value = b.total_price || 0;
+        priceEl.dataset.autoCalculated = 'false';
+      }
 
       const depEl = document.getElementById('book-deposit');
-      if (depEl) depEl.value = b.deposit_amount || 0;
+      if (depEl) {
+        depEl.value = b.deposit_amount || 0;
+        depEl.dataset.autoCalculated = 'false';
+      }
 
       const payEl = document.getElementById('book-pay-method');
-      if (payEl) payEl.value = b.payment_method || '';
+      if (payEl) {
+        const validPayValues = Array.from(payEl.options).map(o => o.value);
+        payEl.value = (b.payment_method && validPayValues.includes(b.payment_method)) ? b.payment_method : 'none';
+      }
+      document.getElementById('stripe-portal-container')?.classList.add('hidden');
 
       const statusEl = document.getElementById('book-status');
       if (statusEl) statusEl.value = b.status || 'confirmed';
@@ -11794,7 +12017,30 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
       if (notesEl) notesEl.value = notes;
 
       const leadStatusEl = document.getElementById('book-lead-status');
-      if (leadStatusEl) leadStatusEl.value = b.lead_status || 'new';
+      if (leadStatusEl) {
+        const desiredLead = b.lead_status || (b.status === 'inquiry' ? 'quote_sent' : 'new');
+        const hasLeadOpt = Array.from(leadStatusEl.options).some(o => o.value === desiredLead);
+        leadStatusEl.value = hasLeadOpt ? desiredLead : (b.status === 'inquiry' ? 'quote_sent' : 'new');
+      }
+
+      // Wire Live Customer Portal Edit Banner for unpaid portals/quotes
+      const livePortalBanner = document.getElementById('live-portal-edit-banner');
+      if (livePortalBanner) {
+        if (b.status === 'inquiry') {
+          const existingPortalUrl = getPortalUrlForBooking(b, bookingsCache || [], window.location.origin);
+          livePortalBanner.classList.remove('hidden');
+          const copyExistingBtn = document.getElementById('live-portal-copy-link-btn');
+          if (copyExistingBtn) {
+            copyExistingBtn.onclick = () => window.copyExistingPortalLink(b.id);
+          }
+          const previewLink = document.getElementById('live-portal-preview-link');
+          if (previewLink) {
+            previewLink.href = existingPortalUrl;
+          }
+        } else {
+          livePortalBanner.classList.add('hidden');
+        }
+      }
 
       const leadContainer = document.getElementById('lead-status-container');
       if (leadContainer) {
@@ -11829,7 +12075,9 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
         }
       }
 
-      if (typeof window.updateBalanceCalc === 'function') {
+      if (typeof window.updateDynamicPrice === 'function') {
+        window.updateDynamicPrice(false);
+      } else if (typeof window.updateBalanceCalc === 'function') {
         window.updateBalanceCalc();
       } else if (typeof updateBalanceCalc === 'function') {
         updateBalanceCalc();
@@ -11882,10 +12130,17 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
       
       if (portalBtn) {
         portalBtn.onclick = () => {
-          const portalUrl = `${window.location.origin}/checkout.html?id=${b.id}`;
+          const topBtn = document.getElementById('top-send-portal-btn');
+          if (topBtn && !topBtn.disabled) {
+            topBtn.click();
+            return;
+          }
+          const portalUrl = getPortalUrlForBooking(b, bookingsCache || [], window.location.origin);
           const template = `Hi ${b.customer_name || 'Guest'}, here is your secure booking portal to review your charter details, provide your guest info, and pay your deposit: \n\n${portalUrl}\n\nLet us know if you have any questions!`;
-          if (typeof window.openSmsPreviewModal === 'function') {
-            document.getElementById('booking-modal')?.classList.add('hidden');
+          if (typeof window.openPortalChoiceModal === 'function') {
+            window.openPortalChoiceModal(b.customer_phone || '', template);
+          } else if (typeof window.openSmsPreviewModal === 'function') {
+            window.closeBookingModal();
             window.openSmsPreviewModal(b.customer_phone || '', template);
           } else {
             navigator.clipboard.writeText(template);
@@ -11900,7 +12155,7 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
         const ref = parseFloat(b.refunded_amount || 0);
         const rawRem = b.remaining_balance !== undefined && b.remaining_balance !== null ? parseFloat(b.remaining_balance) : null;
         const rem = (rawRem !== null && (rawRem > 0 || dep >= tot || b.status === 'completed')) ? rawRem : Math.max(0, tot - (dep - ref));
-        if (rem > 0.01) {
+        if (b.status !== 'inquiry' && rem > 0.01) {
           chargeBtn.classList.remove('hidden');
           chargeBtn.onclick = () => window.openChargeBalanceModal(b);
         } else {
@@ -11909,7 +12164,11 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
       }
 
       if (typeof window.updateEndTime === 'function') window.updateEndTime();
-      if (typeof window.setBookingModalMode === 'function') window.setBookingModalMode('view');
+      const shouldStartEditable = Boolean(opts?.startInEditMode || b.status === 'inquiry');
+      if (typeof window.setBookingModalMode === 'function') {
+        window.setBookingModalMode(shouldStartEditable ? 'edit' : 'view');
+      }
+      if (typeof window.syncBookingFormLabels === 'function') window.syncBookingFormLabels();
 
       // Final guarantee that modal is visible and unhidden
       if (bModal) {
@@ -12938,25 +13197,30 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
         `;
       } else if (stage === 'quote_sent') {
         stageActions = `
-          <button type="button" onclick="event.stopPropagation(); window.moveLeadStage('${b.id}', 'contacted')" class="px-2 py-0.5 rounded-md bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200/80 text-[10px] font-bold flex items-center gap-0.5 transition-colors shrink-0 shadow-2xs" title="Back to Contacted">
-            <span class="material-symbols-outlined text-[12px]">arrow_back</span> Contacted
-          </button>
+          <div class="flex items-center gap-1 shrink-0">
+            <button type="button" onclick="event.stopPropagation(); window.copyExistingPortalLink('${b.id}')" class="px-2 py-0.5 rounded-md bg-sky-50 hover:bg-blue-100 text-sky-800 border border-sky-200/80 text-[10px] font-bold flex items-center gap-0.5 transition-colors shadow-2xs" title="Copy Existing Portal Link">
+              <span class="material-symbols-outlined text-[12px]">content_copy</span> Link
+            </button>
+            <button type="button" onclick="event.stopPropagation(); window.editBooking('${b.id}', { startInEditMode: true })" class="px-2 py-0.5 rounded-md bg-[#0b1528] hover:bg-[#162744] text-white text-[10px] font-bold flex items-center gap-0.5 transition-colors shadow-2xs" title="Edit Portal Time &amp; Details">
+              <span class="material-symbols-outlined text-[12px]">edit</span> Edit
+            </button>
+          </div>
         `;
       }
 
       return `
-        <div class="bg-white p-3.5 rounded-xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-secondary/40 cursor-pointer transition-all flex flex-col gap-2" draggable="true" ondragstart="event.dataTransfer.setData('text/plain', '${b.id}')" onclick="window.editBooking('${b.id}')">
+        <div class="bg-white p-3.5 rounded-xl border border-slate-200/80 shadow-xs hover:shadow-md hover:border-secondary/40 cursor-pointer transition-all flex flex-col gap-2" draggable="true" ondragstart="event.dataTransfer.setData('text/plain', '${b.id}')" onclick="window.editBooking('${b.id}', { startInEditMode: true })">
           <div class="flex justify-between items-start">
             <h4 class="font-bold text-sm text-slate-900 truncate pr-2">${escapeHtml(b.customer_name || 'Unknown Lead')}</h4>
             <div class="flex items-center gap-1 shrink-0">
-              <span class="text-[11px] font-mono tabular-nums font-bold text-secondary bg-sky-50 border border-sky-200/60 px-1.5 py-0.5 rounded-md">${dateStr}</span>
+              <span class="text-[11px] font-mono tabular-nums font-bold text-secondary bg-sky-50 border border-sky-200/60 px-1.5 py-0.5 rounded-md">${dateStr}${b.start_time ? ' &bull; ' + escapeHtml(b.start_time) : ''}</span>
               <button type="button" onclick="event.stopPropagation(); window.deleteBooking('${b.id}', '${escapeHtml(b.customer_name || '')}')" class="p-1 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-md transition-colors" title="Delete Lead">
                 <span class="material-symbols-outlined text-[15px]">delete</span>
               </button>
             </div>
           </div>
           <p class="text-[11px] font-medium text-slate-600 flex items-center gap-1">
-            <span class="material-symbols-outlined text-[13px] text-secondary">directions_boat</span> ${escapeHtml(b.boat_name || 'TBD')}
+            <span class="material-symbols-outlined text-[13px] text-secondary">directions_boat</span> ${escapeHtml(b.boat_name || 'TBD')}${b.duration_hours ? ` (${b.duration_hours}h)` : ''}
           </p>
           <div class="flex items-center justify-between mt-1 pt-2 border-t border-slate-100 gap-2">
             <span class="text-[10px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1">
@@ -13201,9 +13465,10 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
             <span class="font-bold text-slate-900">${q.boat_name || 'Yacht Inquiry'}</span>
             <span class="text-[10px] bg-amber-50 text-amber-800 border border-amber-200/80 px-2 py-0.5 rounded-full font-bold uppercase tracking-wider">${q.lead_status || 'Draft'}</span>
           </div>
-          <div class="text-xs font-mono tabular-nums text-slate-500 mb-2">Requested Date: ${q.booking_date || q.charter_date || 'TBD'}</div>
+          <div class="text-xs font-mono tabular-nums text-slate-500 mb-2">Date: ${q.booking_date || q.charter_date || 'TBD'}${q.start_time ? ' @ ' + escapeHtml(q.start_time) : ''}</div>
           <div class="flex justify-end items-center gap-2">
-            <button onclick="editBooking('${q.id}')" class="text-xs font-bold text-secondary hover:underline">Edit/Send Quote</button>
+            <button type="button" onclick="window.copyExistingPortalLink('${q.id}')" class="text-xs font-bold text-slate-600 hover:text-secondary">Copy Link</button>
+            <button type="button" onclick="document.getElementById('customer-profile-modal').classList.add('hidden'); window.editBooking('${q.id}', { startInEditMode: true })" class="text-xs font-bold text-secondary hover:underline">Edit Portal / Quote</button>
             <button type="button" onclick="event.stopPropagation(); deleteBooking('${q.id}', '${escapeHtml(c.name || 'Quote')}', false)" class="p-1 text-slate-400 hover:text-red-600 rounded-md hover:bg-red-50 transition-colors" title="Delete Quote">
               <span class="material-symbols-outlined text-[16px]">delete</span>
             </button>
@@ -13996,7 +14261,7 @@ window.setBookingModalMode = (mode) => {
   const form = document.getElementById('booking-form');
   if (!form) return;
   const els = form.querySelectorAll('input, select, textarea');
-  const buttons = form.querySelectorAll('button:not([type="submit"]):not(#toggle-edit-mode-btn):not(#cancel-booking-btn):not(#close-booking-modal):not(#refund-booking-btn):not(#charge-balance-modal-btn):not(#send-portal-link-btn):not(#delete-booking-btn):not(.group-sister-jump-btn):not(#add-group-boat-btn):not(#group-add-another-tab-btn)');
+  const buttons = form.querySelectorAll('button:not([type="submit"]):not(#toggle-edit-mode-btn):not(#cancel-booking-btn):not(#close-booking-modal):not(#refund-booking-btn):not(#charge-balance-modal-btn):not(#send-portal-link-btn):not(#delete-booking-btn):not(.group-sister-jump-btn):not(#add-group-boat-btn):not(#group-add-another-tab-btn):not(#live-portal-copy-link-btn)');
   
   // Inject Edit button if missing
   let editBtn = document.getElementById('toggle-edit-mode-btn');
@@ -14054,7 +14319,12 @@ window.setBookingModalMode = (mode) => {
     }
     if (editBtn) editBtn.classList.add('hidden');
     const title = document.getElementById('booking-modal-title');
-    if (title) title.textContent = document.getElementById('booking-id').value ? 'Edit Charter Booking' : 'Schedule Charter Booking';
+    if (title) {
+      const hasId = Boolean(document.getElementById('booking-id')?.value);
+      const isInq = document.getElementById('book-status')?.value === 'inquiry';
+      title.textContent = hasId ? (isInq ? 'Edit Customer Portal / Quote' : 'Edit Charter Booking') : 'Schedule Charter Booking';
+    }
+    if (typeof window.syncBookingFormLabels === 'function') window.syncBookingFormLabels();
     
     // Show payment link stuff explicitly
     const genLink = document.getElementById('generate-link-btn');
@@ -14100,33 +14370,90 @@ document.addEventListener('DOMContentLoaded', () => {
       const deposit_amount = parseFloat(document.getElementById('book-deposit').value) || 0;
       const remaining_balance = Math.max(0, total_price - deposit_amount);
 
+      const modalExtras = typeof window.buildSpecialRequestsFromModal === 'function'
+        ? window.buildSpecialRequestsFromModal(id)
+        : { special_requests: null, repTagToSave: '', existingBooking: null };
+
+      let special_requests = modalExtras.special_requests;
       if (!id) {
-        topPortalBtn.innerHTML = '<span class="admin-spinner w-4 h-4 border-blue-700"></span> Generating...';
-        topPortalBtn.disabled = true;
-        
-        try {
+        if (modalExtras.repTagToSave) {
+          special_requests = (special_requests ? special_requests + '\n' : '') + modalExtras.repTagToSave;
+        } else {
+          const fallbackBooker = window.currentStaffUser?.name || window.currentAdminDisplayName || 'George Aguilera';
+          special_requests = (special_requests ? special_requests + '\n' : '') + '[Booked By Staff: ' + fallbackBooker + ']';
+        }
+      }
+
+      topPortalBtn.innerHTML = `<span class="admin-spinner w-4 h-4 border-blue-700"></span> ${id ? 'Updating...' : 'Generating...'}`;
+      topPortalBtn.disabled = true;
+
+      try {
+        if (!id) {
           const { data, error } = await supabase.from('bookings').insert([{
             boat_id, boat_name, booking_date, start_time, duration_hours,
             customer_name, customer_phone, customer_email, guest_count,
-            total_price, deposit_amount, remaining_balance, status: 'inquiry', lead_status: 'quote_sent'
+            total_price, deposit_amount, remaining_balance,
+            special_requests: special_requests || null,
+            status: 'inquiry',
+            lead_status: 'quote_sent',
+            created_at: new Date().toISOString(),
+            updated_at: new Date().toISOString()
           }]).select('id').single();
-          
+
           if (error) throw error;
           id = data.id;
           document.getElementById('booking-id').value = id;
-          if (typeof window.loadManifest === 'function') window.loadManifest();
-        } catch (err) {
-          if (typeof window.showToast === 'function') window.showToast('Error creating draft: ' + err.message, true);
-          topPortalBtn.innerHTML = '<span class="material-symbols-outlined text-[14px]">travel_explore</span> Send Portal';
-          topPortalBtn.disabled = false;
-          return;
+          const statusEl = document.getElementById('book-status');
+          if (statusEl) {
+            statusEl.value = 'inquiry';
+            statusEl.dispatchEvent(new Event('change'));
+          }
+          const leadEl = document.getElementById('book-lead-status');
+          if (leadEl) leadEl.value = 'quote_sent';
+        } else {
+          const existingStatus = modalExtras.existingBooking?.status;
+          const nextStatus = (existingStatus && existingStatus !== 'inquiry') ? existingStatus : 'inquiry';
+          const { error } = await supabase.from('bookings').update({
+            boat_id, boat_name, booking_date, start_time, duration_hours,
+            customer_name, customer_phone, customer_email, guest_count,
+            total_price, deposit_amount, remaining_balance,
+            special_requests: special_requests || null,
+            status: nextStatus,
+            lead_status: 'quote_sent',
+            updated_at: new Date().toISOString()
+          }).eq('id', id);
+          if (error) throw error;
+
+          if (typeof window.syncLinkedGroupSiblingsSchedule === 'function' && modalExtras.existingBooking) {
+            await window.syncLinkedGroupSiblingsSchedule(modalExtras.existingBooking, {
+              booking_date,
+              start_time,
+              duration_hours
+            });
+          }
         }
-        
-        topPortalBtn.innerHTML = '<span class="material-symbols-outlined text-[14px]">travel_explore</span> Send Portal';
+
+        if (typeof window.loadBookings === 'function') window.loadBookings(true);
+        else if (typeof window.loadManifest === 'function') window.loadManifest();
+        if (typeof window.initInquiriesSection === 'function') window.initInquiriesSection();
+        if (typeof window.syncBookingFormLabels === 'function') window.syncBookingFormLabels();
+      } catch (err) {
+        if (typeof window.showToast === 'function') window.showToast('Error saving portal: ' + err.message, true);
         topPortalBtn.disabled = false;
+        if (typeof window.syncBookingFormLabels === 'function') window.syncBookingFormLabels();
+        return;
       }
-      
-      const portalUrl = window.location.origin + '/checkout.html?id=' + id;
+
+      topPortalBtn.disabled = false;
+      if (typeof window.syncBookingFormLabels === 'function') window.syncBookingFormLabels();
+
+      const currentRec = (window.bookingsCache || []).find(x => String(x.id) === String(id)) || modalExtras.existingBooking || { id };
+      const portalUrl = getPortalUrlForBooking({ ...currentRec, id, status: currentRec.status || 'inquiry' }, window.bookingsCache || [], window.location.origin);
+      const liveCopyBtn = document.getElementById('live-portal-copy-link-btn');
+      if (liveCopyBtn) liveCopyBtn.onclick = () => window.copyExistingPortalLink(id);
+      const livePreviewLink = document.getElementById('live-portal-preview-link');
+      if (livePreviewLink) livePreviewLink.href = portalUrl;
+
       const template = "Hi " + customer_name + ", here is your secure booking portal to review your charter details, provide your guest info, and pay your deposit: \n\n" + portalUrl + "\n\nLet us know if you have any questions!";
       
       window.openPortalChoiceModal(customer_phone || '', template);

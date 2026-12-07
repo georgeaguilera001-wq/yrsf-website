@@ -80,6 +80,19 @@ export function getBookingGroupInfo(booking, allBookings = []) {
   };
 }
 
+export function getPortalUrlForBooking(booking, allBookings = [], origin = '') {
+  const baseOrigin = origin || (typeof window !== 'undefined' && window.location ? window.location.origin : '');
+  if (!booking || !booking.id) return `${baseOrigin}/checkout.html`;
+  const info = getBookingGroupInfo(booking, allBookings);
+  if (info && info.members && info.members.length >= 2) {
+    const allUnpaidGroup = info.members.every(m => m.status === 'inquiry');
+    if (allUnpaidGroup) {
+      return `${baseOrigin}/checkout.html?ids=${info.members.map(m => m.id).join(',')}`;
+    }
+  }
+  return `${baseOrigin}/checkout.html?id=${booking.id}`;
+}
+
 export function renderGroupCharterBadgeHtml(booking, allBookings = [], { compact = false } = {}) {
   const info = getBookingGroupInfo(booking, allBookings);
   if (!info) return '';
@@ -785,6 +798,9 @@ export function initGroupBookingController({
     }
 
     if (typeof reloadBookings === 'function') reloadBookings(true);
+    if (typeof window !== 'undefined' && typeof window.initInquiriesSection === 'function') {
+      window.initInquiriesSection();
+    }
     return savedIds;
   }
 
@@ -914,6 +930,10 @@ export function initGroupBookingController({
                   </button>
                 `).join('')}
               </div>
+              <label class="flex items-center gap-2 pt-2 border-t border-indigo-200 text-[11px] font-semibold text-indigo-950 cursor-pointer">
+                <input type="checkbox" id="sync-group-schedule-cb" ${existingBooking.status === 'inquiry' ? 'checked' : ''} class="rounded text-secondary focus:ring-secondary"/>
+                <span>Also update Date, Start Time &amp; Duration across all ${info.members.length} boats in this Group Charter</span>
+              </label>
             ` : ''}
           `;
         } else {
@@ -1264,6 +1284,7 @@ export function initGroupBookingController({
       showToast(`🛥️ Group Charter saved (${state.slots.length} linked boats on manifest)!`, 'success', 5000);
       if (typeof window.closeBookingModal === 'function') window.closeBookingModal();
       if (typeof reloadBookings === 'function') reloadBookings(true);
+      if (typeof window.initInquiriesSection === 'function') window.initInquiriesSection();
     } catch (err) {
       showToast('Error saving group booking: ' + (err.message || err), 'error', 7000);
     } finally {

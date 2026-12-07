@@ -1,5 +1,6 @@
 import { initNavbar } from '../components/navbar.js';
 import { initFooter } from '../components/footer.js';
+import { showBoatLocationMap } from '../components/location-map-modal.js';
 import { escapeHtml } from '../utils/dom.js';
 
 function normName(s) {
@@ -61,13 +62,166 @@ async function initCheckoutPage() {
   let groupBookings = [];
   const formatter = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
   let totalAddonsPrice = 0;
+  let lastRefreshAt = 0;
+
+  const queryUrl = isCombinedGroup
+    ? `/api/checkout?ids=${encodeURIComponent(groupIdList.join(','))}`
+    : `/api/checkout?id=${encodeURIComponent(bookingId || groupIdList[0])}`;
+
+  function updateSummary() {
+    if (!bookingData && groupBookings.length === 0) return;
+    const list = isCombinedGroup && groupBookings.length >= 2 ? groupBookings : [bookingData];
+    const baseTotal = list.reduce((s, b) => s + (parseFloat(b?.total_price) || 0), 0);
+    const baseDep = list.reduce((s, b) => s + (parseFloat(b?.deposit_amount) || 0), 0);
+
+    const newTotal = baseTotal + totalAddonsPrice;
+    const newDep = baseDep + (totalAddonsPrice / 2);
+    const newBal = Math.max(0, newTotal - newDep);
+
+    document.getElementById('summ-total').textContent = formatter.format(newTotal);
+    document.getElementById('summ-deposit').textContent = formatter.format(newDep);
+    document.getElementById('summ-balance').textContent = formatter.format(newBal);
+    document.getElementById('summ-addons').textContent = formatter.format(totalAddonsPrice);
+
+    const addonsRow = document.getElementById('summ-addons-row');
+    if (addonsRow) {
+      if (totalAddonsPrice > 0) addonsRow.classList.remove('hidden');
+      else addonsRow.classList.add('hidden');
+    }
+  }
+
+  function renderSingleSummary() {
+    if (!bookingData) return;
+    document.getElementById('summ-boat').textContent = bookingData.boat_name || 'Luxury Yacht';
+    const boatImg = document.getElementById('summ-boat-img');
+    if (boatImg) {
+      if (bookingData.boat_image) {
+        boatImg.src = bookingData.boat_image;
+        boatImg.classList.remove('hidden');
+      } else {
+        boatImg.classList.add('hidden');
+      }
+    }
+    document.getElementById('summ-date').textContent = bookingData.booking_date || 'TBD';
+    document.getElementById('summ-time').textContent = bookingData.start_time || 'TBD';
+    document.getElementById('summ-duration').textContent = bookingData.duration_hours || '4';
+
+    const locBlock = document.getElementById('summ-location-block');
+    const locText = document.getElementById('summ-location');
+    const locBtn = document.getElementById('summ-location-btn');
+    const addr = String(bookingData.boat_location || '').trim();
+    if (locBlock && locText) {
+      if (addr) {
+        locText.textContent = addr;
+        locBlock.classList.remove('hidden');
+        if (locBtn) {
+          locBtn.style.cursor = 'pointer';
+          locBtn.title = 'Click to view boat location on map';
+          locBtn.onclick = () => showBoatLocationMap(bookingData.boat_name || 'Luxury Yacht', addr);
+        }
+      } else {
+        locText.textContent = '';
+        locBlock.classList.add('hidden');
+      }
+    }
+  }
+
+  function renderGroupSummary() {
+    document.getElementById('single-summary-vessel-block')?.classList.add('hidden');
+    const groupSummBlock = document.getElementById('group-summary-vessels-block');
+    if (!groupSummBlock || groupBookings.length === 0) return;
+
+    groupSummBlock.classList.remove('hidden');
+    const first = groupBookings[0];
+    const uniqueLocations = Array.from(
+      new Set(groupBookings.map(b => String(b.boat_location || '').trim()).filter(Boolean))
+    );
+    const singleSharedLocation = uniqueLocations.length === 1 ? uniqueLocations[0] : '';
+
+    groupSummBlock.innerHTML = `
+      <div class="pb-3 border-b border-outline-variant">
+        <p class="text-xs text-on-surface-variant font-bold uppercase tracking-wider mb-1">Shared Departure</p>
+        <p class="font-bold text-on-surface flex items-center gap-2 text-sm"><span class="material-symbols-outlined text-secondary text-sm">calendar_month</span> ${escapeHtml(first.booking_date || 'TBD')}</p>
+        <p class="font-bold text-on-surface flex items-center gap-2 text-sm mt-1"><span class="material-symbols-outlined text-secondary text-sm">schedule</span> ${escapeHtml(first.start_time || 'TBD')} (${escapeHtml(String(first.duration_hours || 4))} hours)</p>
+        ${singleSharedLocation ? `
+          <div class="mt-2 pt-2 border-t border-outline-variant">
+            <p class="text-xs text-on-surface-variant font-bold uppercase tracking-wider mb-0.5">Boat Address</p>
+            <button type="button" class="group-map-btn font-bold text-on-surface hover:text-secondary transition-colors flex items-start gap-2 text-left text-xs" style="cursor:pointer" data-boat-name="${escapeHtml(first.boat_name || 'Group Charter')}" data-boat-addr="${escapeHtml(singleSharedLocation)}">
+              <span class="material-symbols-outlined text-secondary text-sm shrink-0 mt-0.5">location_on</span>
+              <span>${escapeHtml(singleSharedLocation)}</span>
+            </button>
+          </div>
+        ` : ''}
+      </div>
+      <div class="space-y-3">
+        <p class="text-xs text-on-surface-variant font-bold uppercase tracking-wider">Yachts in Group (${groupBookings.length})</p>
+        ${groupBookings.map((b, idx) => {
+          const bAddr = String(b.boat_location || '').trim();
+          return `
+            <div class="p-3 rounded-xl bg-white border border-outline-variant space-y-1.5">
+              <div class="flex items-center gap-3">
+                ${b.boat_image ? `<img src="${escapeHtml(b.boat_image)}" alt="" class="w-12 h-10 object-cover rounded shadow-sm shrink-0"/>` : ''}
+                <div class="min-w-0 flex-1">
+                  <p class="font-bold text-xs text-on-surface truncate">Boat ${idx + 1}: ${escapeHtml(b.boat_name || 'Yacht')}</p>
+                  <p class="text-xs text-on-surface-variant">Total ${formatter.format(parseFloat(b.total_price) || 0)} &bull; Dep ${formatter.format(parseFloat(b.deposit_amount) || 0)}</p>
+                </div>
+              </div>
+              ${(!singleSharedLocation && bAddr) ? `
+                <button type="button" class="group-map-btn text-xs text-on-surface hover:text-secondary transition-colors flex items-start gap-1.5 text-left font-semibold pt-1 border-t border-outline-variant w-full" style="cursor:pointer" data-boat-name="${escapeHtml(b.boat_name || `Boat ${idx + 1}`)}" data-boat-addr="${escapeHtml(bAddr)}">
+                  <span class="material-symbols-outlined text-secondary text-sm shrink-0">location_on</span>
+                  <span>${escapeHtml(bAddr)}</span>
+                </button>
+              ` : ''}
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `;
+
+    groupSummBlock.querySelectorAll('.group-map-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        showBoatLocationMap(btn.dataset.boatName || 'Yacht', btn.dataset.boatAddr || '');
+      });
+    });
+
+    // Keep per-boat header title and deposit badge synced on the left representative cards
+    const cards = Array.from(document.querySelectorAll('#group-guests-section .group-rep-card'));
+    cards.forEach((card, idx) => {
+      const b = groupBookings[idx];
+      if (!b) return;
+      card.dataset.boatName = b.boat_name || `Boat ${idx + 1}`;
+      const h4 = card.querySelector('h4');
+      if (h4) h4.textContent = b.boat_name || `Yacht ${idx + 1}`;
+      const depPill = card.querySelector('.group-rep-deposit-pill');
+      if (depPill) depPill.textContent = `Deposit: ${formatter.format(parseFloat(b.deposit_amount) || 0)}`;
+    });
+  }
+
+  async function refreshPortalDetailsLive() {
+    const now = Date.now();
+    if (now - lastRefreshAt < 2500) return;
+    lastRefreshAt = now;
+    try {
+      const res = await fetch(`${queryUrl}&_t=${now}`, { cache: 'no-store' });
+      if (!res.ok) return;
+      const fresh = await res.json();
+      if (isCombinedGroup && Array.isArray(fresh.bookings) && fresh.bookings.length >= 2) {
+        groupBookings = fresh.bookings;
+        bookingData = groupBookings[0];
+        renderGroupSummary();
+      } else if (fresh.booking || (Array.isArray(fresh.bookings) && fresh.bookings[0])) {
+        bookingData = fresh.booking || fresh.bookings[0];
+        renderSingleSummary();
+      }
+      updateSummary();
+    } catch {
+      // Silent background refresh — ignore transient offline errors
+    }
+  }
 
   try {
-    const queryUrl = isCombinedGroup
-      ? `/api/checkout?ids=${encodeURIComponent(groupIdList.join(','))}`
-      : `/api/checkout?id=${encodeURIComponent(bookingId || groupIdList[0])}`;
-
-    const res = await fetch(queryUrl);
+    lastRefreshAt = Date.now();
+    const res = await fetch(`${queryUrl}&_t=${lastRefreshAt}`, { cache: 'no-store' });
     const data = await res.json();
 
     if (!res.ok || (!data.booking && (!data.bookings || data.bookings.length === 0))) {
@@ -133,7 +287,7 @@ async function initCheckoutPage() {
                     <p class="text-xs text-on-surface-variant">${badgeLabel}</p>
                   </div>
                 </div>
-                <span class="text-xs font-bold px-3 py-1 rounded-full bg-blue-50 text-blue-800 border border-blue-200">
+                <span class="group-rep-deposit-pill text-xs font-bold px-3 py-1 rounded-full bg-blue-50 text-blue-800 border border-blue-200">
                   Deposit: ${formatter.format(parseFloat(b.deposit_amount) || 0)}
                 </span>
               </div>
@@ -171,44 +325,11 @@ async function initCheckoutPage() {
       }
 
       // Render Multi-Boat Summary on Right Column
-      document.getElementById('single-summary-vessel-block')?.classList.add('hidden');
-      const groupSummBlock = document.getElementById('group-summary-vessels-block');
-      if (groupSummBlock) {
-        groupSummBlock.classList.remove('hidden');
-        const first = groupBookings[0];
-        groupSummBlock.innerHTML = `
-          <div class="pb-3 border-b border-outline-variant">
-            <p class="text-xs text-on-surface-variant font-bold uppercase tracking-wider mb-1">Shared Departure</p>
-            <p class="font-bold text-on-surface flex items-center gap-2 text-sm"><span class="material-symbols-outlined text-secondary text-sm">calendar_month</span> ${escapeHtml(first.booking_date || 'TBD')}</p>
-            <p class="font-bold text-on-surface flex items-center gap-2 text-sm mt-1"><span class="material-symbols-outlined text-secondary text-sm">schedule</span> ${escapeHtml(first.start_time || 'TBD')} (${escapeHtml(String(first.duration_hours || 4))} hours)</p>
-          </div>
-          <div class="space-y-3">
-            <p class="text-xs text-on-surface-variant font-bold uppercase tracking-wider">Yachts in Group (${groupBookings.length})</p>
-            ${groupBookings.map((b, idx) => `
-              <div class="flex items-center gap-3 p-3 rounded-xl bg-white border border-outline-variant">
-                ${b.boat_image ? `<img src="${escapeHtml(b.boat_image)}" alt="" class="w-12 h-10 object-cover rounded shadow-sm shrink-0"/>` : ''}
-                <div class="min-w-0 flex-1">
-                  <p class="font-bold text-xs text-on-surface truncate">Boat ${idx + 1}: ${escapeHtml(b.boat_name || 'Yacht')}</p>
-                  <p class="text-xs text-on-surface-variant">Total ${formatter.format(parseFloat(b.total_price) || 0)} &bull; Dep ${formatter.format(parseFloat(b.deposit_amount) || 0)}</p>
-                </div>
-              </div>
-            `).join('')}
-          </div>
-        `;
-      }
+      renderGroupSummary();
     } else {
       // Single-Boat Checkout Mode
       bookingData = data.booking || data.bookings[0];
-
-      document.getElementById('summ-boat').textContent = bookingData.boat_name || 'Luxury Yacht';
-      const boatImg = document.getElementById('summ-boat-img');
-      if (boatImg && bookingData.boat_image) {
-        boatImg.src = bookingData.boat_image;
-        boatImg.classList.remove('hidden');
-      }
-      document.getElementById('summ-date').textContent = bookingData.booking_date || 'TBD';
-      document.getElementById('summ-time').textContent = bookingData.start_time || 'TBD';
-      document.getElementById('summ-duration').textContent = bookingData.duration_hours || '4';
+      renderSingleSummary();
 
       if (bookingData.customer_name && !isPlaceholderName(bookingData.customer_name)) {
         document.getElementById('cust-name').value = bookingData.customer_name;
@@ -227,27 +348,13 @@ async function initCheckoutPage() {
       }
     }
 
-    function updateSummary() {
-      const list = isCombinedGroup && groupBookings.length >= 2 ? groupBookings : [bookingData];
-      const baseTotal = list.reduce((s, b) => s + (parseFloat(b.total_price) || 0), 0);
-      const baseDep = list.reduce((s, b) => s + (parseFloat(b.deposit_amount) || 0), 0);
-
-      const newTotal = baseTotal + totalAddonsPrice;
-      const newDep = baseDep + (totalAddonsPrice / 2);
-      const newBal = Math.max(0, newTotal - newDep);
-
-      document.getElementById('summ-total').textContent = formatter.format(newTotal);
-      document.getElementById('summ-deposit').textContent = formatter.format(newDep);
-      document.getElementById('summ-balance').textContent = formatter.format(newBal);
-      document.getElementById('summ-addons').textContent = formatter.format(totalAddonsPrice);
-
-      const addonsRow = document.getElementById('summ-addons-row');
-      if (addonsRow) {
-        if (totalAddonsPrice > 0) addonsRow.classList.remove('hidden');
-        else addonsRow.classList.add('hidden');
-      }
-    }
     updateSummary();
+
+    // Auto-refresh summary when customer returns to tab (e.g. after admin edits time or details)
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') refreshPortalDetailsLive();
+    });
+    window.addEventListener('focus', refreshPortalDetailsLive);
 
     // Load Add-ons
     const addonsContainer = document.getElementById('checkout-addons-container');
