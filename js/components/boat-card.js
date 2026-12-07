@@ -222,9 +222,9 @@ export function renderBoatCard(boat, options = {}) {
           </button>
         </div>
         <div class="flex flex-wrap items-center gap-2 text-[10px] text-on-surface-variant mb-2">
-          ${boat.length_ft ? `<span class="flex items-center gap-0.5"><span class="material-symbols-outlined text-[12px]">straighten</span>${boat.length_ft}ft</span>` : ''}
-          ${boat.capacity ? `<span class="flex items-center gap-0.5"><span class="material-symbols-outlined text-[12px]">group</span>${boat.capacity} guests</span>` : ''}
-          ${boat.location ? `<button type="button" class="card-location-btn flex items-center gap-0.5 truncate max-w-[110px] text-left hover:text-secondary transition-colors cursor-pointer" data-boat-name="${name}" data-boat-location="${escapeHtml(boat.location)}"><span class="material-symbols-outlined text-[12px]">location_on</span><span class="truncate">${escapeHtml(boat.location)}</span></button>` : ''}
+          ${boat.length_ft ? `<span class="flex items-center gap-0.5 shrink-0"><span class="material-symbols-outlined text-[12px] shrink-0">straighten</span><span>${boat.length_ft}ft</span></span>` : ''}
+          ${boat.capacity ? `<span class="flex items-center gap-0.5 shrink-0"><span class="material-symbols-outlined text-[12px] shrink-0">group</span><span>${boat.capacity} guests</span></span>` : ''}
+          ${boat.location ? `<button type="button" class="card-location-btn flex items-center gap-1 min-w-0 max-w-[120px] overflow-hidden text-left hover:text-secondary transition-colors cursor-pointer" title="${escapeHtml(boat.location)}" data-boat-name="${name}" data-boat-location="${escapeHtml(boat.location)}"><span class="material-symbols-outlined text-[12px] shrink-0">location_on</span><span class="block truncate min-w-0 flex-1">${escapeHtml(boat.location)}</span></button>` : ''}
         </div>
 
         ${hasPrices ? `

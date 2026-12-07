@@ -15,6 +15,7 @@ body {
 :where(.material-symbols-outlined) {
   width: 1em;
   height: 1em;
+  flex-shrink: 0;
 }
 
 .material-symbols-outlined {
