@@ -83,6 +83,18 @@
                      {
                          "source":  "/pay/:token",
                          "destination":  "/api/pay?t=:token"
+                     },
+                     {
+                         "source":  "/api/boat-image",
+                         "destination":  "/api/fleet?__img=1"
+                     },
+                     {
+                         "source":  "/api/receipt",
+                         "destination":  "/api/checkout?__receipt=1"
+                     },
+                     {
+                         "source":  "/api/post-charter-reminders",
+                         "destination":  "/api/push-subscribe?action=check_reminders"
                      }
                  ],
     "headers":  [

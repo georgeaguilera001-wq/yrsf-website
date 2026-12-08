@@ -1,7 +1,11 @@
 const stripe = require('stripe')(process.env.STRIPE_SECRET_KEY);
 const { createClient } = require('@supabase/supabase-js');
+const receiptHandler = require('../lib/receipt-handler.js');
 
 module.exports = async (req, res) => {
+  if (req.query && req.query.__receipt === '1') {
+    return receiptHandler(req, res);
+  }
   res.setHeader('Access-Control-Allow-Credentials', true);
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,PATCH,DELETE,POST,PUT');

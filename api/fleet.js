@@ -1,4 +1,5 @@
 const { createClient } = require('@supabase/supabase-js');
+const boatImageHandler = require('../lib/boat-image-handler.js');
 
 const PUBLIC_SETTING_KEYS = [
   'logo_desktop',
@@ -58,6 +59,9 @@ function computeMinPrice(boat) {
 }
 
 module.exports = async (req, res) => {
+  if (req.query && (req.query.__img === '1' || req.query.id || req.query.setting)) {
+    return boatImageHandler(req, res);
+  }
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS');
   if (req.method === 'OPTIONS') {
