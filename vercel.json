@@ -167,5 +167,21 @@
                                     ]
                     }
                 ],
+    "functions": {
+        "api/schedules/post-charter-reminders.js": {
+            "experimentalTriggers": [
+                {
+                    "type": "schedule/v1beta"
+                }
+            ]
+        }
+    },
+    "schedules": {
+        "post-charter-reminders": {
+            "schedule": "*/15 * * * *",
+            "timezone": "America/New_York",
+            "function": "api/schedules/post-charter-reminders"
+        }
+    },
     "outputDirectory":  "."
 }

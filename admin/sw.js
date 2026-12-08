@@ -4,7 +4,7 @@
  * while falling back cleanly to cached versions when offline.
  */
 
-const CACHE_NAME = 'yrsf-admin-v35';
+const CACHE_NAME = 'yrsf-admin-v36';
 const ASSETS_TO_CACHE = [
   '/admin/dashboard.html',
   '/admin/index.html',
@@ -17,6 +17,7 @@ const ASSETS_TO_CACHE = [
   '/js/pages/admin-dashboard.js',
   '/js/components/group-booking.js',
   '/js/components/whatsapp-boat-modal.js',
+  '/js/components/post-charter-alerts.js',
   '/js/utils/whatsapp-boat-agent.js',
   '/js/utils/seo-boat-generator.js',
   '/js/config/supabase.js'
@@ -110,16 +111,20 @@ self.addEventListener('push', (event) => {
   if (event.data) {
     try {
       const payload = event.data.json();
+      const targetUrl = payload.url || '/admin/dashboard.html';
       const options = {
         body: payload.body || 'You have a new reservation.',
         icon: '/admin/logo.png',
         badge: '/admin/logo.png',
-        vibrate: [200, 100, 200],
-        data: payload.url || '/admin/dashboard.html'
+        vibrate: [200, 100, 200, 100, 250],
+        tag: payload.tag || undefined,
+        renotify: payload.tag ? Boolean(payload.renotify !== false) : false,
+        requireInteraction: Boolean(payload.requireInteraction),
+        data: targetUrl
       };
       
       event.waitUntil(
-        self.registration.showNotification(payload.title || 'YRSF New Booking', options)
+        self.registration.showNotification(payload.title || 'YRSF Admin Alert', options)
       );
     } catch (err) {
       console.error('Error parsing push payload:', err);
@@ -133,14 +138,13 @@ self.addEventListener('notificationclick', (event) => {
   
   event.waitUntil(
     clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
-      // Check if there is already a window/tab open with the target URL
       for (let i = 0; i < windowClients.length; i++) {
         const client = windowClients[i];
-        if (client.url.includes(targetUrl) && 'focus' in client) {
+        if (client.url.includes('/admin/dashboard.html') && 'focus' in client) {
+          client.postMessage({ type: 'OPEN_POST_CHARTER_SETTLEMENT', url: targetUrl });
           return client.focus();
         }
       }
-      // If not, open a new window/tab
       if (clients.openWindow) {
         return clients.openWindow(targetUrl);
       }

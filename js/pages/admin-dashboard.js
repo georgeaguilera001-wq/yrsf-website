@@ -21,6 +21,7 @@ import { initGroupBookingController, getBookingGroupInfo, getPortalUrlForBooking
 import { buildSmartBoatSeoCopy, generateAiBoatSeoCopy } from '../utils/seo-boat-generator.js';
 import { openWhatsAppBoatAgentModal, renderEmbeddedWhatsAppAgentBannerHtml } from '../components/whatsapp-boat-modal.js';
 import { normalizeAmenities, pickAmenityIcon, buildBoatSpecs } from '../utils/whatsapp-boat-agent.js';
+import { initPostCharterAlertController, computeClientBookingWindow } from '../components/post-charter-alerts.js';
 
 // Expose showToast & supabase globally
 window.showToast = showToast;
@@ -6315,6 +6316,7 @@ EXTRACTION RULES:
     let ownerFilterBoat = 'all';
     let ownerFilterSearch = '';
     let isOwnerDataLoaded = false;
+    let postCharterAlerts = null;
 
     const roundCent = (v) => Math.round((parseFloat(v) || 0) * 100) / 100;
 
@@ -6382,6 +6384,7 @@ EXTRACTION RULES:
           if (bookingsCache && bookingsCache.length > 0) {
             renderOwnerPayoutsTable();
             if (typeof renderManifestTable === 'function') renderManifestTable();
+            postCharterAlerts?.renderBanner();
           }
         }
       } catch (e) {
@@ -6417,6 +6420,7 @@ EXTRACTION RULES:
           if (bookingsCache && bookingsCache.length > 0) {
             renderOwnerPayoutsTable();
             if (typeof renderManifestTable === 'function') renderManifestTable();
+            postCharterAlerts?.renderBanner();
           }
         }
       } catch (e) {
@@ -7396,16 +7400,32 @@ EXTRACTION RULES:
       const updatedNotes = cleanReqNotes ? `${cleanReqNotes}\n${auditTag}` : auditTag;
       b.special_requests = updatedNotes;
 
+      // Auto-complete past charters when marked Completely Settled so reminders stop in one step
+      const win = computeClientBookingWindow(b);
+      const shouldAutoComplete = Boolean(isSettled && b.status === 'confirmed' && win && Date.now() >= win.endTimeMs);
+      const bookingUpdatePayload = shouldAutoComplete
+        ? { special_requests: updatedNotes, status: 'completed' }
+        : { special_requests: updatedNotes };
+      if (shouldAutoComplete) {
+        b.status = 'completed';
+      }
+
       try {
-        await supabase.from('bookings').update({ special_requests: updatedNotes }).eq('id', bookingId);
+        await supabase.from('bookings').update(bookingUpdatePayload).eq('id', bookingId);
       } catch (err) {
         console.warn('Booking special_requests update error:', err);
+      }
+
+      if (isSettled && b.status === 'completed') {
+        postCharterAlerts?.clearNotificationsForBooking(bookingId);
       }
 
       closeOwnerSettlementModal();
       showToast(
         isSettled
-          ? `✓ ${b.boat_name || 'Reservation'} marked as Completely Settled!`
+          ? (shouldAutoComplete
+              ? `✓ ${b.boat_name || 'Charter'} marked Completed & Owner Commissions Settled!`
+              : `✓ ${b.boat_name || 'Reservation'} marked as Completely Settled!`)
           : `✓ Settlement saved for ${b.boat_name || 'yacht'}!`,
         'success'
       );
@@ -7414,6 +7434,7 @@ EXTRACTION RULES:
       if (typeof renderManifestTable === 'function') renderManifestTable();
       if (typeof renderCalendar === 'function') renderCalendar();
       updateBookingModalOwnerPayout(bookingId);
+      postCharterAlerts?.renderBanner();
     }
 
     function markOwnerSettlementComplete() {
@@ -7624,6 +7645,20 @@ EXTRACTION RULES:
     window.loadAndRenderOwnerPayouts = loadAndRenderOwnerPayouts;
     window.getOwnerPayoutForBooking = getOwnerPayoutForBooking;
     window.renderSettledBubbleHtml = renderSettledBubbleHtml;
+
+    postCharterAlerts = initPostCharterAlertController({
+      supabase,
+      getBookingsCache: () => bookingsCache || [],
+      getOwnerPayoutForBooking,
+      openMarkOwnerPaidModal,
+      getAdminAuthHeaders,
+      showToast,
+      onBookingStatusMutated: () => {
+        renderOwnerPayoutsTable();
+        if (typeof renderManifestTable === 'function') renderManifestTable();
+        if (typeof renderCalendar === 'function') renderCalendar();
+      }
+    });
 
   let isBookingsInit = false;
   window.initBookingsSection = function() {
@@ -9831,6 +9866,7 @@ EXTRACTION RULES:
         bookingsCache = data || [];
         window.bookingsCache = bookingsCache;
         if (typeof renderOwnerPayoutsTable === 'function') renderOwnerPayoutsTable();
+        postCharterAlerts?.renderBanner();
 
         // Setup Realtime Listener for Instant Payment Reflections when payment is actually completed
         if (!window.hasBookingsRealtimeListener && typeof supabase !== 'undefined') {
@@ -9851,6 +9887,7 @@ EXTRACTION RULES:
                   if (typeof renderManifestTable === 'function') renderManifestTable();
                   if (typeof renderCalendar === 'function') renderCalendar();
                   if (typeof renderOwnerPayoutsTable === 'function') renderOwnerPayoutsTable();
+                  postCharterAlerts?.renderBanner();
                   
                   if (payload.old && payload.new.deposit_amount > payload.old.deposit_amount) {
                     const diff = payload.new.deposit_amount - payload.old.deposit_amount;
@@ -10030,6 +10067,13 @@ EXTRACTION RULES:
         if (error) throw error;
         showToast('Status updated!', 'success');
         renderManifestTable();
+        postCharterAlerts?.renderBanner();
+        if (newStatus === 'completed') {
+          const bDone = bookingsCache.find(x => x.id === id);
+          if (bDone && getOwnerPayoutForBooking(bDone).isSettled) {
+            postCharterAlerts?.clearNotificationsForBooking(id);
+          }
+        }
         if (typeof window.initInquiriesSection === 'function') window.initInquiriesSection();
       } catch (e) {
         alert('Error updating status: ' + e.message);
@@ -13185,6 +13229,11 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
             <span class="text-[10px] text-on-surface-variant">${new Date(n.time).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'})}</span>
           </div>
           <p class="text-on-surface-variant">${n.message}</p>
+          ${n.booking_id ? `
+            <button type="button" onclick="document.getElementById('notif-dropdown')?.classList.add('hidden'); window.openPostCharterSettleFlow?.('${escapeHtml(String(n.booking_id))}');" class="mt-1 self-start px-2.5 py-1 rounded-lg bg-[#0b1528] hover:bg-[#162744] text-white text-[10px] font-bold cursor-pointer">
+              Complete &amp; Settle &rarr;
+            </button>
+          ` : ''}
         </div>
       `).join('');
     }
