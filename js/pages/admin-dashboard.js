@@ -6954,6 +6954,11 @@ EXTRACTION RULES:
             </td>
             <td class="px-3.5 py-3.5 text-right whitespace-nowrap">
               <div class="flex items-center justify-end gap-1.5">
+                ${!p.isSettled && p.hasWholesaleRate && p.commissionDueAmount > 0 ? `
+                <button type="button" onclick="window.copyOwnerCommissionMessageForBooking('${b.id}')" class="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-emerald-50 text-emerald-800 hover:bg-emerald-100 border border-emerald-200/80 flex items-center gap-1 cursor-pointer transition-colors" title="Copy commission return message for owner">
+                  <span class="material-symbols-outlined text-[14px]">content_copy</span>
+                  Copy Msg
+                </button>` : ''}
                 <button type="button" onclick="window.openMarkOwnerPaidModal('${b.id}')" class="px-3 py-1.5 rounded-xl text-xs font-bold ${p.isSettled ? 'bg-white text-slate-700 hover:bg-slate-50 border border-slate-200/80' : 'bg-[#0b1528] text-white hover:bg-[#162744] shadow-2xs'} flex items-center gap-1 cursor-pointer transition-all">
                   <span class="material-symbols-outlined text-[14px] ${p.isSettled ? '' : 'text-[#38bdf8]'}">${p.isSettled ? 'edit' : 'payments'}</span>
                   ${p.isSettled ? 'Edit Settlement' : 'Settle Deal'}
@@ -6992,6 +6997,175 @@ EXTRACTION RULES:
       populateOwnerFilterBoatDropdown();
       renderOwnerPayoutsTable();
     }
+
+    const FULL_MONTH_NAMES = [
+      'January', 'February', 'March', 'April', 'May', 'June',
+      'July', 'August', 'September', 'October', 'November', 'December'
+    ];
+
+    function formatOrdinalBookingDate(dateStr) {
+      if (!dateStr) return '';
+      const match = String(dateStr).trim().match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+      if (!match) return '';
+      const monthIdx = parseInt(match[2], 10) - 1;
+      const dayNum = parseInt(match[3], 10);
+      if (monthIdx < 0 || monthIdx > 11 || dayNum < 1 || dayNum > 31) return '';
+      const mod100 = dayNum % 100;
+      let suffix = 'th';
+      if (mod100 < 11 || mod100 > 13) {
+        if (dayNum % 10 === 1) suffix = 'st';
+        else if (dayNum % 10 === 2) suffix = 'nd';
+        else if (dayNum % 10 === 3) suffix = 'rd';
+      }
+      return `${FULL_MONTH_NAMES[monthIdx]} ${dayNum}${suffix}`;
+    }
+
+    function formatCleanCommissionAmount(amount) {
+      const val = roundCent(amount);
+      const isWholeDollar = Math.abs(val - Math.round(val)) < 0.005;
+      if (isWholeDollar) {
+        return `$${Math.round(val).toLocaleString('en-US')}`;
+      }
+      return `$${val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    }
+
+    function buildOwnerCommissionReturnMessage(b, commDueBack) {
+      const dateLabel = formatOrdinalBookingDate(b?.booking_date);
+      const guestName = (b?.customer_name || '').trim() || 'our guest';
+      const amountLabel = formatCleanCommissionAmount(commDueBack);
+      const dateClause = dateLabel ? ` on ${dateLabel}` : '';
+      return `Hey! We have an outstanding balance for the reservation made${dateClause} under the name of ${guestName}. The balance that needs to be sent back is ${amountLabel}. Please Zelle us at pay@sfyachtrentals.com`;
+    }
+
+    function resolveOwnerWhatsAppDigitsForBooking(b) {
+      if (!b) return '';
+      let boatRule = null;
+      if (b.boat_id && boatOwnersCache[b.boat_id]) {
+        boatRule = boatOwnersCache[b.boat_id];
+      } else if (b.boat_name && boatOwnersCache[b.boat_name]) {
+        boatRule = boatOwnersCache[b.boat_name];
+      } else if (fleetCache && fleetCache.length > 0) {
+        const foundBoat = fleetCache.find(x => x.id === b.boat_id || (x.name && b.boat_name && x.name.toLowerCase() === b.boat_name.toLowerCase()));
+        if (foundBoat && boatOwnersCache[foundBoat.id]) {
+          boatRule = boatOwnersCache[foundBoat.id];
+        }
+      }
+      const rawPhone = boatRule?.owner_phone || '';
+      if (!rawPhone || String(rawPhone).includes('@')) return '';
+      const digits = String(rawPhone).replace(/\D/g, '');
+      if (digits.length === 10) return `1${digits}`;
+      if (digits.length >= 11 && digits.length <= 15) return digits;
+      return '';
+    }
+
+    async function copyTextToClipboardWithFallback(text) {
+      if (!text) return false;
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        try {
+          await navigator.clipboard.writeText(text);
+          return true;
+        } catch (err) {
+          console.warn('navigator.clipboard.writeText fallback:', err);
+        }
+      }
+      try {
+        const temp = document.createElement('textarea');
+        temp.value = text;
+        temp.setAttribute('readonly', '');
+        temp.style.position = 'fixed';
+        temp.style.top = '-9999px';
+        temp.style.opacity = '0';
+        document.body.appendChild(temp);
+        temp.focus();
+        temp.select();
+        const ok = document.execCommand('copy');
+        document.body.removeChild(temp);
+        return Boolean(ok);
+      } catch (err) {
+        console.warn('Clipboard fallback failed:', err);
+        return false;
+      }
+    }
+
+    let ownerCommCopyResetTimer = null;
+    async function copyOwnerCommissionMessage() {
+      const msgTextarea = document.getElementById('owner-commission-msg-text');
+      const text = (msgTextarea?.value || '').trim();
+      if (!text) {
+        showToast('No commission message to copy yet.', 'warning');
+        return;
+      }
+      const copied = await copyTextToClipboardWithFallback(text);
+      if (!copied) {
+        msgTextarea?.focus();
+        msgTextarea?.select();
+        showToast('Press Ctrl+C / Cmd+C to copy the selected message.', 'info');
+        return;
+      }
+
+      const labelEl = document.getElementById('copy-owner-commission-msg-label');
+      const iconEl = document.getElementById('copy-owner-commission-msg-icon');
+      if (labelEl) labelEl.textContent = 'Copied!';
+      if (iconEl) iconEl.textContent = 'check';
+      if (ownerCommCopyResetTimer) clearTimeout(ownerCommCopyResetTimer);
+      ownerCommCopyResetTimer = setTimeout(() => {
+        if (labelEl) labelEl.textContent = 'Copy Message';
+        if (iconEl) iconEl.textContent = 'content_copy';
+      }, 2200);
+
+      showToast('✓ Commission message copied to clipboard!', 'success');
+    }
+    window.copyOwnerCommissionMessage = copyOwnerCommissionMessage;
+
+    async function copyOwnerCommissionMessageForBooking(bookingId) {
+      const b = (bookingsCache || []).find(x => x.id === bookingId);
+      if (!b) {
+        showToast('Booking not found', 'error');
+        return;
+      }
+      const p = getOwnerPayoutForBooking(b);
+      if (!p.hasWholesaleRate || p.commissionDueAmount <= 0) {
+        openMarkOwnerPaidModal(bookingId);
+        return;
+      }
+      const msg = buildOwnerCommissionReturnMessage(b, p.commissionDueAmount);
+      const copied = await copyTextToClipboardWithFallback(msg);
+      if (copied) {
+        showToast(`✓ Commission message (${formatCleanCommissionAmount(p.commissionDueAmount)}) copied for ${p.ownerName}!`, 'success');
+      } else {
+        openMarkOwnerPaidModal(bookingId);
+      }
+    }
+    window.copyOwnerCommissionMessageForBooking = copyOwnerCommissionMessageForBooking;
+
+    function resetOwnerCommissionMessage() {
+      const msgTextarea = document.getElementById('owner-commission-msg-text');
+      const resetBtn = document.getElementById('reset-owner-commission-msg-btn');
+      if (!msgTextarea) return;
+      delete msgTextarea.dataset.userEdited;
+      if (msgTextarea.dataset.autoMessage) {
+        msgTextarea.value = msgTextarea.dataset.autoMessage;
+      }
+      resetBtn?.classList.add('hidden');
+    }
+    window.resetOwnerCommissionMessage = resetOwnerCommissionMessage;
+
+    function sendOwnerCommissionWhatsApp() {
+      const bookingId = document.getElementById('settlement-booking-id')?.value;
+      const b = (bookingsCache || []).find(x => x.id === bookingId);
+      const msgTextarea = document.getElementById('owner-commission-msg-text');
+      const text = (msgTextarea?.value || '').trim();
+      if (!text) {
+        showToast('No commission message to send yet.', 'warning');
+        return;
+      }
+      const digits = resolveOwnerWhatsAppDigitsForBooking(b);
+      const waUrl = digits
+        ? `https://wa.me/${digits}?text=${encodeURIComponent(text)}`
+        : `https://wa.me/?text=${encodeURIComponent(text)}`;
+      window.open(waUrl, '_blank', 'noopener,noreferrer');
+    }
+    window.sendOwnerCommissionWhatsApp = sendOwnerCommissionWhatsApp;
 
     function switchSettlementMode(mode) {
       const modeInput = document.getElementById('settlement-mode');
@@ -7128,6 +7302,33 @@ EXTRACTION RULES:
           bannerSub.textContent = `Owner holds exact $${wholesaleRate.toFixed(2)} wholesale rate ($${ownerDep.toFixed(2)} sent + $${dockBal.toFixed(2)} dock). YRSF already holds full commission.`;
           bannerAmt.className = 'font-mono tabular-nums font-black text-lg sm:text-xl text-sky-800 block';
           bannerAmt.textContent = '$0.00';
+        }
+      }
+
+      // Ready-to-send Owner Commission Return Message card
+      const commMsgCard = document.getElementById('owner-commission-msg-card');
+      const commMsgTextarea = document.getElementById('owner-commission-msg-text');
+      const commMsgResetBtn = document.getElementById('reset-owner-commission-msg-btn');
+      if (commMsgCard && commMsgTextarea) {
+        if (hasWholesale && commDueBack > 0) {
+          commMsgCard.classList.remove('hidden');
+          const autoMsg = buildOwnerCommissionReturnMessage(b, commDueBack);
+          const currentAmountToken = formatCleanCommissionAmount(commDueBack);
+          const prevAmountToken = commMsgTextarea.dataset.lastAmount || '';
+          commMsgTextarea.dataset.autoMessage = autoMsg;
+
+          if (commMsgTextarea.dataset.userEdited !== 'true') {
+            commMsgTextarea.value = autoMsg;
+            commMsgResetBtn?.classList.add('hidden');
+          } else {
+            if (prevAmountToken && prevAmountToken !== currentAmountToken && commMsgTextarea.value.includes(prevAmountToken)) {
+              commMsgTextarea.value = commMsgTextarea.value.replace(prevAmountToken, currentAmountToken);
+            }
+            commMsgResetBtn?.classList.remove('hidden');
+          }
+          commMsgTextarea.dataset.lastAmount = currentAmountToken;
+        } else {
+          commMsgCard.classList.add('hidden');
         }
       }
 
@@ -7275,6 +7476,36 @@ EXTRACTION RULES:
 
       // Notes
       document.getElementById('settlement-internal-notes').value = p.notes || '';
+
+      // Reset copyable commission message edit state for fresh booking open
+      const commMsgTextarea = document.getElementById('owner-commission-msg-text');
+      const commMsgResetBtn = document.getElementById('reset-owner-commission-msg-btn');
+      const copyMsgLabel = document.getElementById('copy-owner-commission-msg-label');
+      const copyMsgIcon = document.getElementById('copy-owner-commission-msg-icon');
+      if (ownerCommCopyResetTimer) {
+        clearTimeout(ownerCommCopyResetTimer);
+        ownerCommCopyResetTimer = null;
+      }
+      if (copyMsgLabel) copyMsgLabel.textContent = 'Copy Message';
+      if (copyMsgIcon) copyMsgIcon.textContent = 'content_copy';
+      commMsgResetBtn?.classList.add('hidden');
+      if (commMsgTextarea) {
+        delete commMsgTextarea.dataset.userEdited;
+        delete commMsgTextarea.dataset.lastAmount;
+        if (!commMsgTextarea._editBound) {
+          commMsgTextarea.addEventListener('input', () => {
+            const isEdited = commMsgTextarea.value !== (commMsgTextarea.dataset.autoMessage || '');
+            if (isEdited) {
+              commMsgTextarea.dataset.userEdited = 'true';
+              document.getElementById('reset-owner-commission-msg-btn')?.classList.remove('hidden');
+            } else {
+              delete commMsgTextarea.dataset.userEdited;
+              document.getElementById('reset-owner-commission-msg-btn')?.classList.add('hidden');
+            }
+          });
+          commMsgTextarea._editBound = true;
+        }
+      }
 
       // Attach live listeners if not already bound
       const inputIds = [

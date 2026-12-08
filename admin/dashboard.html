@@ -39,7 +39,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin/>
   <link rel="preconnect" href="https://udacadmmeyvykiiptsvb.supabase.co"/>
-  <link rel="modulepreload" href="/js/pages/admin-dashboard.js?v=20261207v1945"/>
+  <link rel="modulepreload" href="/js/pages/admin-dashboard.js?v=20261208v1045"/>
   <link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.1/+esm"/>
   <link rel="preload" href="/css/tailwind.css" as="style"/>
   <link rel="stylesheet" href="/css/tailwind.css"/>
@@ -3232,6 +3232,33 @@
             </div>
           </div>
 
+          <!-- Ready-to-Send Commission Return Message for Owner -->
+          <div id="owner-commission-msg-card" class="hidden p-3 rounded-xl bg-white border border-emerald-200/80 space-y-2">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <span class="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                  <span class="material-symbols-outlined text-[15px] text-emerald-600">chat</span>
+                  Message to Send Owner (Commission Return)
+                </span>
+                <span class="text-[10px] text-slate-500 block mt-0.5">Auto-filled with reservation date, guest name &amp; balance &bull; Editable before copying</span>
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button type="button" id="reset-owner-commission-msg-btn" onclick="window.resetOwnerCommissionMessage()" class="hidden px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold transition-colors cursor-pointer">
+                  Reset
+                </button>
+                <button type="button" id="whatsapp-owner-commission-msg-btn" onclick="window.sendOwnerCommissionWhatsApp()" class="px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200/80 text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer" title="Open message in WhatsApp">
+                  <span class="material-symbols-outlined text-[14px]">send</span>
+                  <span>WhatsApp</span>
+                </button>
+                <button type="button" id="copy-owner-commission-msg-btn" onclick="window.copyOwnerCommissionMessage()" class="px-3 py-1.5 rounded-xl bg-[#0b1528] hover:bg-[#162744] text-white text-[11px] font-bold inline-flex items-center gap-1 transition-all cursor-pointer shadow-2xs">
+                  <span class="material-symbols-outlined text-[14px] text-[#38bdf8]" id="copy-owner-commission-msg-icon">content_copy</span>
+                  <span id="copy-owner-commission-msg-label">Copy Message</span>
+                </button>
+              </div>
+            </div>
+            <textarea id="owner-commission-msg-text" rows="3" class="w-full px-3 py-2 bg-slate-50 border border-outline-variant rounded-xl text-xs text-slate-900 focus:ring-2 focus:ring-secondary"></textarea>
+          </div>
+
           <!-- Detected Total Commission & Status Selector -->
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
             <div class="p-2.5 bg-white border border-slate-200/80 rounded-xl">
@@ -4045,7 +4072,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://unpkg.com/html2pdf.js@0.10.1/dist/html2pdf.bundle.min.js"></script>
   <!-- Admin Module Setup -->
-  <script type="module" src="/js/pages/admin-dashboard.js?v=20261207v1945"></script>
+  <script type="module" src="/js/pages/admin-dashboard.js?v=20261208v1045"></script>
   <script>
     // -- Sidebar Drag-and-Drop Reordering -------------------------------------
     // -- Dynamic Sidebar Menu Editor ------------------------------------------
