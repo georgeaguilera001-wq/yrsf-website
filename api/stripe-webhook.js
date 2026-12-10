@@ -1,6 +1,7 @@
 const stripe = require('stripe')(process.env.STRIPE_SECRET_KEY);
 const { createClient } = require('@supabase/supabase-js');
 const webpush = require('web-push');
+const { finalizeInstantOnlineBookingFromSession } = require('../lib/instant-booking-handler.js');
 
 const VAPID_PUBLIC_KEY = 'BGtkbcjrO12YMoDuq2sCQeHlu47uPx3SHTgFKZFYiBW8Qr0D9vgyZSZPdw6_4ZFEI9Snk1VEAj2qTYI1I1YxBXE';
 const VAPID_PRIVATE_KEY = process.env.VAPID_PRIVATE_KEY || 'I0_d0vnesxbBSUmlDdOKibGo6vEXRO-Vu88QlSlm5j0';
@@ -61,7 +62,15 @@ module.exports = async (req, res) => {
     const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
     const supabase = createClient(supabaseUrl, supabaseServiceKey);
 
-    if (holdId || holdIdsRaw) {
+    if (session.metadata?.booking_flow === 'instant_online') {
+      try {
+        const result = await finalizeInstantOnlineBookingFromSession(session, supabase);
+        console.log(`Instant online booking finalized via webhook (created=${result.created}, id=${result.booking?.id}).`);
+      } catch (instantErr) {
+        console.error('Error finalizing instant online booking:', instantErr);
+        return res.status(500).send('Error finalizing instant online booking');
+      }
+    } else if (holdId || holdIdsRaw) {
       // Single or multi-boat temporary hold(s) being paid
       const targetHoldIds = holdIdsRaw
         ? String(holdIdsRaw).split(',').map(s => s.trim()).filter(Boolean)

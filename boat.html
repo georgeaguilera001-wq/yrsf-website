@@ -23,7 +23,7 @@
   <link rel="preload" href="/css/tailwind.css" as="style"/>
   <link rel="stylesheet" href="/css/tailwind.css"/>
   <link rel="stylesheet" href="/css/shared.css"/>
-  <link rel="modulepreload" href="/js/pages/boat-detail.js"/>
+  <link rel="modulepreload" href="/js/pages/boat-detail.js?v=20261210v1520"/>
   <link rel="modulepreload" href="/js/components/navbar.js"/>
   <link rel="modulepreload" href="/js/components/footer.js"/>
   <link rel="modulepreload" href="/js/components/image-gallery.js"/>
@@ -146,13 +146,16 @@
             <div class="h-10 skeleton rounded-lg"></div>
           </div>
           <div class="mt-2.5 pt-2.5 border-t border-outline-variant space-y-2">
+            <button type="button" class="hidden w-full bg-emerald-600 hover:opacity-90 text-white py-2.5 rounded-xl font-label-md text-xs sm:text-label-md font-bold transition-all flex items-center justify-center gap-2 shadow-sm cursor-pointer" id="instant-book-btn">
+              <span class="material-symbols-outlined text-[18px]">bolt</span> Book Online Now (50% Deposit)
+            </button>
             <button type="button" class="w-full bg-secondary text-on-secondary py-2.5 rounded-xl font-label-md text-xs sm:text-label-md font-bold hover:opacity-90 transition-all flex items-center justify-center gap-2 shadow-sm" id="inquire-popup-btn">
               <span class="material-symbols-outlined text-[18px]">calendar_add_on</span> Request Charter Inquiry
             </button>
             <a href="#" class="w-full bg-surface-container hover:bg-surface-container-high text-on-surface py-2 rounded-xl font-label-md text-xs transition-all flex items-center justify-center gap-2" id="whatsapp-book-btn">
               <span class="material-symbols-outlined text-[16px]">chat</span> Quick Chat on WhatsApp
             </a>
-            <p class="text-[10.5px] text-on-surface-variant text-center mt-1.5">Instant response &bull; No booking fees</p>
+            <p class="text-[10.5px] text-on-surface-variant text-center mt-1.5" id="pricing-card-subnote">Instant response &bull; No booking fees</p>
           </div>
         </div>
       </div>
@@ -171,7 +174,7 @@
   </main>
 
   <div id="footer-container"></div>
-  <script type="module" src="/js/pages/boat-detail.js?v=20260811v1001"></script>
+  <script type="module" src="/js/pages/boat-detail.js?v=20261210v1520"></script>
 </body>
 </html>
 

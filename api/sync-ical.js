@@ -1,5 +1,6 @@
 const { createClient } = require('@supabase/supabase-js');
 const webpush = require('web-push');
+const { fetchLiveIcalForBoat } = require('../lib/instant-booking-handler.js');
 
 const VAPID_PUBLIC_KEY = 'BGtkbcjrO12YMoDuq2sCQeHlu47uPx3SHTgFKZFYiBW8Qr0D9vgyZSZPdw6_4ZFEI9Snk1VEAj2qTYI1I1YxBXE';
 const VAPID_PRIVATE_KEY = process.env.VAPID_PRIVATE_KEY || 'I0_d0vnesxbBSUmlDdOKibGo6vEXRO-Vu88QlSlm5j0';
@@ -65,155 +66,15 @@ module.exports = async (req, res) => {
     cutoffDateObj.setHours(0, 0, 0, 0);
     const cutoffDateStr = cutoffDateObj.toISOString().split('T')[0];
 
-    const inFlightFetches = new Map();
-    const fetchIcsDirect = async (url) => {
-      if (inFlightFetches.has(url)) return await inFlightFetches.get(url);
-      
-      const fetchPromise = (async () => {
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 8000);
-        try {
-          const fetchRes = await fetch(url, { signal: controller.signal });
-          clearTimeout(timeout);
-          if (fetchRes.ok) {
-            const text = await fetchRes.text();
-            if (text && (text.toUpperCase().includes('BEGIN:VCALENDAR') || text.trim().startsWith('[') || text.trim().startsWith('{'))) {
-              return text;
-            }
-          }
-        } catch (err) {
-          clearTimeout(timeout);
-        }
-        return null;
-      })();
-      
-      inFlightFetches.set(url, fetchPromise);
-      return await fetchPromise;
-    };
-
     await Promise.all(boatsWithIcal.map(async (boat) => {
       try {
-        const parsedEventsForBoat = [];
-        const rawUrls = (boat.ical_feed_url || '').split(/[\r\n,;]+/).map(u => u.trim()).filter(Boolean);
-
-        for (const url of rawUrls) {
-          let u = url.trim().replace(/^(webcal|ical):\/\//i, 'https://');
-          
-          const list = [];
-          const cleanCode = u.replace(/^https?:\/\//i, '').replace(/\/$/, '');
-          let extractedCode = cleanCode;
-          const ttMatch = u.match(/(?:public_calendars|calendars|calendar|c=)\/([a-zA-Z0-9_-]+)/i) || u.match(/[?&]c=([a-zA-Z0-9_-]+)/i);
-          if (ttMatch && ttMatch[1]) {
-            extractedCode = ttMatch[1];
-          }
-
-          if (/^[a-zA-Z0-9_-]{4,35}$/.test(extractedCode)) {
-            list.push(`https://timetreeapp.com/public_calendars/${extractedCode}.ics`);
-            list.push(`https://api.timetreeapp.com/v1/calendars/${extractedCode}/events.ics`);
-          }
-          if (!u.startsWith('http://') && !u.startsWith('https://') && !/^[a-zA-Z0-9_-]{4,35}$/.test(u)) {
-            u = 'https://' + u;
-          }
-          if (u.startsWith('http://') || u.startsWith('https://')) {
-            list.push(u);
-          }
-
-          const candidates = Array.from(new Set(list));
-          let text = null;
-
-          // Race candidates
-          const results = await Promise.all(candidates.map(c => fetchIcsDirect(c)));
-          text = results.find(t => t && (t.toUpperCase().includes('BEGIN:VCALENDAR') || t.trim().startsWith('[') || t.trim().startsWith('{')));
-
-          if (!text) {
-            console.warn(`Could not fetch valid iCal data for ${boat.name} from any candidate URL`);
-            continue;
-          }
-
+        const { liveSyncOk, events } = await fetchLiveIcalForBoat(boat, cutoffDateStr);
+        if (liveSyncOk) {
           successfulBoatIds.add(boat.id);
-
-          // Remove line folding
-          const cleanText = text.replace(/\r?\n[ \t]/g, '');
-          const blocks = cleanText.split('BEGIN:VEVENT');
-          
-          for (let i = 1; i < blocks.length; i++) {
-            const b = blocks[i].split('END:VEVENT')[0];
-            const sumMatch = b.match(/SUMMARY[^\r\n:]*:(.*)/i);
-            const summaryText = sumMatch ? sumMatch[1].trim() : '';
-
-            // Extract stable identity fields
-            const uidMatch = b.match(/UID[^\r\n:]*:(.*)/i);
-            const uidStr = uidMatch ? uidMatch[1].trim() : '';
-            
-            const recMatch = b.match(/RECURRENCE-ID[^\r\n:]*:(.*)/i);
-            const recStr = recMatch ? recMatch[1].trim() : '';
-            
-            let filterKeyword = '';
-            if (boat.ical_feed_label) {
-              const lblStr = boat.ical_feed_label.trim();
-              const lowerLbl = lblStr.toLowerCase();
-              if (lowerLbl.startsWith('filter:') || lowerLbl.startsWith('match:') || lowerLbl.startsWith('keyword:') || lowerLbl.startsWith('only:')) {
-                filterKeyword = lblStr.substring(lblStr.indexOf(':') + 1).trim().toLowerCase();
-              }
-            }
-
-            if (filterKeyword) {
-              const normalize = (s) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
-              const normSummary = normalize(summaryText);
-              const normKeyword = normalize(filterKeyword);
-              if (normKeyword && !normSummary.includes(normKeyword)) continue;
-            }
-
-            const startMatch = b.match(/DTSTART[^\r\n:]*:(\d{8})(?:T(\d{4,6}))?/i) || b.match(/DTSTART[^\d]*(\d{8})(?:T(\d{4,6}))?/i);
-            
-            if (startMatch && startMatch[1]) {
-              const dtStr = startMatch[1];
-              const startDateFormatted = `${dtStr.substring(0,4)}-${dtStr.substring(4,6)}-${dtStr.substring(6,8)}`;
-              
-              if (startDateFormatted < cutoffDateStr) continue;
-
-              const formatIcsTime = (timeDigits) => {
-                if (!timeDigits || timeDigits.length < 4) return '';
-                let h = parseInt(timeDigits.substring(0, 2), 10);
-                const m = timeDigits.substring(2, 4);
-                const ampm = h >= 12 ? 'PM' : 'AM';
-                h = h % 12;
-                if (h === 0) h = 12;
-                return `${h}:${m} ${ampm}`;
-              };
-
-              let startTimeFormatted = 'All Day';
-              if (startMatch[2]) {
-                startTimeFormatted = formatIcsTime(startMatch[2]);
-              }
-              
-              const custName = summaryText || (boat.ical_feed_label || 'External Block');
-
-              // Compose stable external_id
-              let external_id = uidStr;
-              if (recStr) {
-                external_id += '_' + recStr;
-              }
-              
-              if (!external_id) {
-                external_id = `fb_${boat.id}_${startDateFormatted}_${startTimeFormatted}_${custName}`;
-              }
-
-              parsedEventsForBoat.push({
-                id: 'ics_' + Math.random().toString(36).substr(2, 9),
-                boat_id: boat.id,
-                boat_name: boat.name,
-                external_id: external_id,
-                booking_date: startDateFormatted,
-                start_time: startTimeFormatted,
-                status: 'external',
-                customer_name: custName,
-                source_label: filterKeyword ? 'TimeTree Sync' : (boat.ical_feed_label || 'External iCal')
-              });
-            }
-          }
+          externalIcsEvents = externalIcsEvents.concat(events);
+        } else {
+          console.warn(`Could not fetch valid iCal data for ${boat.name}`);
         }
-        externalIcsEvents = externalIcsEvents.concat(parsedEventsForBoat);
       } catch (err) {
         console.error('Error syncing boat ' + boat.name, err);
       }

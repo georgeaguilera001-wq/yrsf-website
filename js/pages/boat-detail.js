@@ -16,11 +16,21 @@ import { contactOnWhatsApp, shareNative } from '../utils/share.js';
 import { updateMetaTags, generateBoatSchema, injectSchema } from '../utils/seo.js';
 import { supabase } from '../config/supabase.js';
 import { openInquiryModal } from '../components/inquiry-modal.js';
+import {
+  openInstantBookModal,
+  fetchBoatInstantAvailability,
+  computeAvailableStartTimes,
+  getAvailableDurationsForBoat,
+  checkAndShowInstantPaymentConfirmation,
+  getMiamiNowParts,
+  minsToTimeStr
+} from '../components/instant-book-modal.js';
 
 async function initBoatDetailPage() {
   initNavbar('boats');
   initFooter();
   initToastContainer();
+  checkAndShowInstantPaymentConfirmation();
 
   window.__showBoatLocationMap = (name, address) => showBoatLocationMap(name, address);
 
@@ -269,62 +279,91 @@ function populateBoatDetail(boat) {
     }
   }
 
+  const hasLiveIcal = Boolean(boat.has_live_ical || (boat.ical_feed_url && boat.ical_feed_url.trim().length > 0));
+  const hasBookablePricing =
+    (Array.isArray(prices) && prices.length > 0) ||
+    parseFloat(boat.boat_hourly_rate) > 0 ||
+    parseFloat(boat.captain_hourly_rate) > 0;
+  const liveSnapPromise = (hasLiveIcal && hasBookablePricing)
+    ? fetchBoatInstantAvailability(boat)
+    : Promise.resolve(null);
+
   // --- Customer-Facing Live Availability & Demand Calendar ---
   async function renderAvailabilityCalendar(boat) {
     const availTab = $('#tab-availability');
     if (!availTab) return;
 
-    const hasLiveIcal = !!(boat.ical_feed_url && boat.ical_feed_url.trim().length > 0);
     let dailyEventsMap = new Map();
+    let liveSnap = null;
 
-    try {
-      const quotedName = `"${String(boat.name || '').replace(/"/g, '\\"')}"`;
-      const [bookingsRes, settingRes] = await Promise.all([
-        supabase
-          .from('bookings')
-          .select('booking_date, start_time, status')
-          .or(`boat_id.eq.${boat.id},boat_name.ilike.${quotedName}`)
-          .in('status', ['confirmed', 'completed']),
-        supabase
-          .from('site_settings')
-          .select('value')
-          .eq('key', 'cached_ical_events')
-          .single()
-      ]);
-
-      (bookingsRes.data || []).forEach(b => {
-        if (b.booking_date) {
-          const dStr = b.booking_date.split('T')[0];
-          if (!dailyEventsMap.has(dStr)) dailyEventsMap.set(dStr, []);
-          dailyEventsMap.get(dStr).push({
-            time: b.start_time || 'Charter Window',
-            source: 'Charter Booking'
-          });
-        }
-      });
-
-      const icalEvents = Array.isArray(settingRes.data?.value) ? settingRes.data.value : [];
-      icalEvents.forEach(ev => {
-        if (ev.boat_id === boat.id || (ev.boat_name && ev.boat_name.toLowerCase() === (boat.name || '').toLowerCase())) {
-          if (ev.booking_date) {
-            const dStr = ev.booking_date.split('T')[0];
-            if (!dailyEventsMap.has(dStr)) dailyEventsMap.set(dStr, []);
-            dailyEventsMap.get(dStr).push({
-              time: ev.start_time || 'Charter Event',
-              source: ev.source_label || 'iCal Sync'
-            });
-          }
-        }
-      });
-    } catch (err) {
-      console.warn('Could not fetch iCal events for availability calendar:', err);
+    if (hasLiveIcal && hasBookablePricing) {
+      try {
+        liveSnap = await liveSnapPromise;
+      } catch (err) {
+        console.warn('Could not load live instant availability snapshot:', err);
+      }
     }
 
-    let currDate = new Date();
-    let currentMonth = currDate.getMonth();
-    let currentYear = currDate.getFullYear();
+    const isInstantBookable = Boolean(liveSnap && liveSnap.instantBookable);
+
+    if (!isInstantBookable) {
+      try {
+        const quotedName = `"${String(boat.name || '').replace(/"/g, '\\"')}"`;
+        const [bookingsRes, settingRes] = await Promise.all([
+          supabase
+            .from('bookings')
+            .select('booking_date, start_time, status')
+            .or(`boat_id.eq.${boat.id},boat_name.ilike.${quotedName}`)
+            .in('status', ['confirmed', 'completed']),
+          supabase
+            .from('site_settings')
+            .select('value')
+            .eq('key', 'cached_ical_events')
+            .single()
+        ]);
+
+        (bookingsRes.data || []).forEach(b => {
+          if (b.booking_date) {
+            const dStr = b.booking_date.split('T')[0];
+            if (!dailyEventsMap.has(dStr)) dailyEventsMap.set(dStr, []);
+            dailyEventsMap.get(dStr).push({
+              time: b.start_time || 'Charter Window',
+              source: 'Charter Booking'
+            });
+          }
+        });
+
+        const icalEvents = Array.isArray(settingRes.data?.value) ? settingRes.data.value : [];
+        icalEvents.forEach(ev => {
+          if (ev.boat_id === boat.id || (ev.boat_name && ev.boat_name.toLowerCase() === (boat.name || '').toLowerCase())) {
+            if (ev.booking_date) {
+              const dStr = ev.booking_date.split('T')[0];
+              if (!dailyEventsMap.has(dStr)) dailyEventsMap.set(dStr, []);
+              dailyEventsMap.get(dStr).push({
+                time: ev.start_time || 'Charter Event',
+                source: ev.source_label || 'iCal Sync'
+              });
+            }
+          }
+        });
+      } catch (err) {
+        console.warn('Could not fetch iCal events for availability calendar:', err);
+      }
+    }
+
+    const durations = getAvailableDurationsForBoat(boat);
+    const defaultDurObj =
+      durations.find(d => d.isPopular) ||
+      durations.find(d => d.hours === 4) ||
+      durations[0];
+
+    const miamiNow = getMiamiNowParts();
+    let currentMonth = miamiNow.month - 1;
+    let currentYear = miamiNow.year;
     let selectedDateStr = null;
     let selectedSlot = 'Morning (10:00 AM)';
+    let selectedDurationHrs = defaultDurObj ? defaultDurObj.hours : 4;
+    let selectedStartTime = null;
 
     const monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
     const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -332,7 +371,7 @@ function populateBoatDetail(boat) {
     function drawCalendar() {
       const firstDay = new Date(currentYear, currentMonth, 1).getDay();
       const daysInMonth = new Date(currentYear, currentMonth + 1, 0).getDate();
-      const todayStr = new Date().toLocaleDateString('sv-SE');
+      const todayStr = getMiamiNowParts().dateStr;
 
       let daysHtml = '';
       for (let i = 0; i < firstDay; i++) {
@@ -340,45 +379,65 @@ function populateBoatDetail(boat) {
       }
 
       for (let day = 1; day <= daysInMonth; day++) {
-        const dateObj = new Date(currentYear, currentMonth, day);
-        const y = dateObj.getFullYear();
-        const m = String(dateObj.getMonth() + 1).padStart(2, '0');
-        const d = String(dateObj.getDate()).padStart(2, '0');
+        const y = currentYear;
+        const m = String(currentMonth + 1).padStart(2, '0');
+        const d = String(day).padStart(2, '0');
         const dateStr = `${y}-${m}-${d}`;
 
         const isPast = dateStr < todayStr;
-        const events = dailyEventsMap.get(dateStr) || [];
-        const bookingCount = events.length;
         const isSelected = selectedDateStr === dateStr;
 
         let statusBadge = '';
+        let hasDemandDot = false;
         let cellClasses = 'p-1.5 md:p-2.5 rounded-lg md:rounded-xl border flex flex-col justify-between min-h-[56px] md:min-h-[70px] transition-all ';
 
         if (isPast) {
           cellClasses += 'bg-surface-container-lowest/50 border-outline-variant/40 opacity-40 cursor-not-allowed';
           statusBadge = `<span class="text-[10px] text-on-surface-variant font-medium">Past</span>`;
-        } else if (!hasLiveIcal) {
+        } else if (!isInstantBookable) {
           cellClasses += isSelected
             ? 'bg-amber-500/10 border-amber-600 ring-2 ring-amber-500 cursor-pointer shadow-sm'
             : 'bg-surface-container-lowest hover:bg-amber-50/50 border-outline-variant cursor-pointer';
-          statusBadge = `<span class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-100/90 text-amber-900 border border-amber-300/70 block text-center truncate" title="This boat does not have live availability set up">No Live Feed</span>`;
-        } else if (bookingCount > 0) {
-          cellClasses += isSelected
-            ? 'bg-amber-500/15 border-amber-600 ring-2 ring-amber-500 cursor-pointer shadow-sm'
-            : 'bg-amber-50/80 hover:bg-amber-100/90 border-amber-300/80 cursor-pointer shadow-2xs';
-          statusBadge = `<span class="px-1.5 py-0.5 rounded text-[10px] font-extrabold bg-amber-200/90 text-amber-950 border border-amber-400 block text-center truncate" title="${bookingCount} Charter(s) Booked on this date">${bookingCount}<span class="hidden md:inline"> ${bookingCount === 1 ? 'Booking' : 'Bookings'}</span></span>`;
+          statusBadge = `<span class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-100/90 text-amber-900 border border-amber-300/70 block text-center truncate" title="This boat requires concierge booking confirmation">Request Only</span>`;
         } else {
-          cellClasses += isSelected
-            ? 'bg-secondary/10 border-secondary ring-2 ring-secondary cursor-pointer shadow-sm'
-            : 'bg-surface-container-lowest hover:bg-surface-container border-outline-variant cursor-pointer';
-          statusBadge = `<span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-900 border border-emerald-300/70 block text-center truncate">0<span class="hidden md:inline"> Bookings</span></span>`;
+          const dayBlocks = (liveSnap?.blockedByDate && liveSnap.blockedByDate[dateStr]) || [];
+          const slotEval = computeAvailableStartTimes({
+            snapshot: liveSnap,
+            dateStr,
+            durationHours: selectedDurationHrs
+          });
+          const openCount = slotEval.openSlots.length;
+          const blockCount = dayBlocks.length;
+
+          if (slotEval.isAllDayBlocked || (openCount === 0 && !(dateStr === todayStr && slotEval.hasShortNoticeFiltered && blockCount === 0))) {
+            cellClasses += isSelected
+              ? 'bg-red-50 border-red-400 ring-2 ring-red-400 cursor-pointer shadow-sm'
+              : 'bg-red-50 hover:bg-red-100 border-red-200 cursor-pointer';
+            statusBadge = `<span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-red-100 text-red-700 border border-red-200 block text-center truncate">Booked</span>`;
+          } else if (openCount === 0 && dateStr === todayStr && slotEval.hasShortNoticeFiltered) {
+            cellClasses += isSelected
+              ? 'bg-amber-500/15 border-amber-600 ring-2 ring-amber-500 cursor-pointer shadow-sm'
+              : 'bg-amber-50/80 hover:bg-amber-100/90 border-amber-300/80 cursor-pointer';
+            statusBadge = `<span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300/70 block text-center truncate">Same-Day</span>`;
+          } else if (blockCount > 0) {
+            hasDemandDot = true;
+            cellClasses += isSelected
+              ? 'bg-amber-500/15 border-amber-600 ring-2 ring-amber-500 cursor-pointer shadow-sm'
+              : 'bg-amber-50/80 hover:bg-amber-100/90 border-amber-300/80 cursor-pointer shadow-2xs';
+            statusBadge = `<span class="px-1.5 py-0.5 rounded text-[10px] font-extrabold bg-amber-200/90 text-amber-950 border border-amber-400 block text-center truncate" title="${openCount} departure times open (${blockCount} existing charter)">${openCount}<span class="hidden md:inline"> Open</span></span>`;
+          } else {
+            cellClasses += isSelected
+              ? 'bg-secondary/10 border-secondary ring-2 ring-secondary cursor-pointer shadow-sm'
+              : 'bg-surface-container-lowest hover:bg-surface-container border-outline-variant cursor-pointer';
+            statusBadge = `<span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-900 border border-emerald-300/70 block text-center truncate">Open</span>`;
+          }
         }
 
         daysHtml += `
           <div class="${cellClasses}" ${!isPast ? `data-calendar-date="${dateStr}"` : ''}>
             <div class="flex items-center justify-between">
               <span class="font-bold text-sm ${isPast ? 'text-on-surface-variant' : 'text-on-surface'}">${day}</span>
-              ${bookingCount > 0 && !isPast ? `<span class="w-2 h-2 rounded-full bg-amber-600 animate-pulse" title="High Demand"></span>` : ''}
+              ${hasDemandDot && !isPast ? `<span class="w-2 h-2 rounded-full bg-amber-600 animate-pulse" title="Partial Day Booked"></span>` : ''}
             </div>
             <div class="mt-2">${statusBadge}</div>
           </div>
@@ -386,39 +445,76 @@ function populateBoatDetail(boat) {
       }
 
       const selectedDayEvents = selectedDateStr ? (dailyEventsMap.get(selectedDateStr) || []) : [];
+      let selectedInstantEval = null;
+      let selectedDayBlocks = [];
+
+      if (isInstantBookable && selectedDateStr) {
+        selectedDayBlocks = (liveSnap?.blockedByDate && liveSnap.blockedByDate[selectedDateStr]) || [];
+        selectedInstantEval = computeAvailableStartTimes({
+          snapshot: liveSnap,
+          dateStr: selectedDateStr,
+          durationHours: selectedDurationHrs
+        });
+        if (selectedInstantEval.openSlots.length > 0) {
+          const stillValid = selectedInstantEval.openSlots.some(s => s.startTime === selectedStartTime);
+          if (!stillValid) {
+            const defSlot =
+              selectedInstantEval.openSlots.find(s => s.startTime === '11:00 AM') ||
+              selectedInstantEval.openSlots.find(s => s.startTime === '10:00 AM') ||
+              selectedInstantEval.openSlots[0];
+            selectedStartTime = defSlot.startTime;
+          }
+        } else {
+          selectedStartTime = null;
+        }
+      }
+
+      const blockedWindowsLabels = selectedDayBlocks.map(blk => {
+        if (blk.isAllDay) return 'Full Day Reserved';
+        return `${minsToTimeStr(blk.startMins)} – ${minsToTimeStr(blk.endMins)}`;
+      });
 
       availTab.innerHTML = `
         <div class="bg-surface-container-lowest border border-outline-variant rounded-2xl p-3 md:p-5 shadow-sm">
           <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-4 pb-4 border-b border-outline-variant">
             <div>
               <h3 class="font-headline font-bold text-xl text-on-surface flex items-center gap-2">
-                Live Charter Demand & Schedule
+                ${isInstantBookable ? 'Live Schedule &amp; Instant Online Booking' : 'Charter Schedule &amp; Concierge Request'}
               </h3>
-              <p class="text-sm text-on-surface-variant">Check daily bookings and departure windows for the ${escapeHtml(boat.name)}</p>
+              <p class="text-sm text-on-surface-variant">${isInstantBookable ? `Real-time calendar synced for the ${escapeHtml(boat.name)} &bull; Pick any open date &amp; time to book online` : `Select your preferred charter date for the ${escapeHtml(boat.name)} to check availability with our team`}</p>
             </div>
             <div class="flex items-center gap-2">
-              <button id="cal-prev-btn" class="p-2 rounded-lg border border-outline-variant hover:bg-surface-container text-on-surface flex items-center justify-center">
+              <button type="button" id="cal-prev-btn" class="p-2 rounded-lg border border-outline-variant hover:bg-surface-container text-on-surface flex items-center justify-center">
                 <span class="material-symbols-outlined text-[18px]">chevron_left</span>
               </button>
               <span class="font-bold text-base px-3 min-w-[150px] text-center">${monthNames[currentMonth]} ${currentYear}</span>
-              <button id="cal-next-btn" class="p-2 rounded-lg border border-outline-variant hover:bg-surface-container text-on-surface flex items-center justify-center">
+              <button type="button" id="cal-next-btn" class="p-2 rounded-lg border border-outline-variant hover:bg-surface-container text-on-surface flex items-center justify-center">
                 <span class="material-symbols-outlined text-[18px]">chevron_right</span>
               </button>
             </div>
           </div>
 
-          ${!hasLiveIcal ? `
+          ${!isInstantBookable ? `
             <div class="mb-5 p-3.5 bg-amber-50 border-2 border-amber-300 rounded-xl flex items-start gap-3 text-amber-950 shadow-xs animate-in fade-in duration-300">
               <span class="material-symbols-outlined text-amber-600 text-xl shrink-0 mt-0.5">info</span>
               <div class="text-xs">
-                <p class="font-bold text-sm">This boat does not have live availability set up</p>
-                <p class="mt-1 text-amber-900/90 leading-relaxed">To check specific charter times or request an itinerary, please select your desired date below to connect directly with our sales concierge.</p>
+                <p class="font-bold text-sm">This yacht requires a quick availability check before booking</p>
+                <p class="mt-1 text-amber-900/90 leading-relaxed">Select your desired date below to send a charter request or message our concierge directly on WhatsApp.</p>
               </div>
             </div>
           ` : `
-            <div class="flex flex-wrap items-center gap-4 mb-4 text-xs font-medium text-on-surface-variant">
-              <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block"></span> 0 Bookings<span class="hidden md:inline"> • Open for Charter</span></span>
-              <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-amber-500 inline-block"></span> Charters Booked<span class="hidden md:inline"> (Alternative time slots may still be open)</span></span>
+            <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+              <div class="flex flex-wrap items-center gap-4 text-xs font-medium text-on-surface-variant">
+                <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block"></span> Open for Instant Booking</span>
+                <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-amber-500 inline-block"></span> Partial Day Open</span>
+                <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-red-500 inline-block"></span> Fully Booked</span>
+              </div>
+              <div class="flex items-center gap-1.5">
+                <span class="text-[11px] font-bold text-on-surface-variant">Duration:</span>
+                ${durations.map(d => `
+                  <button type="button" class="cal-dur-btn px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${selectedDurationHrs === d.hours ? 'bg-secondary text-on-secondary shadow-sm' : 'bg-surface-container-low border border-outline-variant text-on-surface hover:bg-surface-container'}" data-dur="${d.hours}">${d.hours}h</button>
+                `).join('')}
+              </div>
             </div>
           `}
 
@@ -433,7 +529,62 @@ function populateBoatDetail(boat) {
           </div>
 
           <!-- Interactive Slot & Booking Panel -->
-          ${selectedDateStr ? `
+          ${selectedDateStr ? (isInstantBookable ? `
+            <div class="mt-6 pt-6 border-t border-outline-variant bg-surface-container-low/60 rounded-xl p-4 flex flex-col gap-4 animate-in fade-in duration-200">
+              <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                <div>
+                  <p class="text-xs text-on-surface-variant uppercase tracking-wider font-bold">Selected Charter Date &bull; ${selectedDurationHrs} Hours</p>
+                  <p class="text-lg font-bold text-on-surface">${new Date(selectedDateStr + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}</p>
+                </div>
+                ${blockedWindowsLabels.length > 0 ? `
+                  <div class="bg-amber-100/90 border border-amber-300 rounded-lg px-3 py-2 text-xs text-amber-950 font-medium">
+                    <span class="font-bold">Reserved Windows:</span> ${blockedWindowsLabels.map(lbl => `[${escapeHtml(lbl)}]`).join(' ')}
+                  </div>
+                ` : `
+                  <span class="inline-flex items-center gap-1 px-2.5 py-1 bg-emerald-100 text-emerald-900 border border-emerald-200 rounded-full text-xs font-bold self-start">
+                    <span class="material-symbols-outlined text-[14px]">bolt</span> All Departure Times Open
+                  </span>
+                `}
+              </div>
+
+              ${selectedInstantEval && selectedInstantEval.openSlots.length > 0 ? `
+                <div>
+                  <p class="text-xs font-bold text-on-surface mb-2">Choose Available Departure Time (${selectedDurationHrs}-Hour Charter):</p>
+                  <div class="flex flex-wrap items-center gap-2">
+                    ${selectedInstantEval.openSlots.map(slot => `
+                      <button type="button" class="cal-instant-slot-btn px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${selectedStartTime === slot.startTime ? 'bg-emerald-600 text-white shadow-sm' : 'bg-surface-container-lowest border border-outline-variant text-on-surface hover:bg-surface-container'}" data-start-time="${escapeHtml(slot.startTime)}">
+                        ${escapeHtml(slot.startTime)}
+                      </button>
+                    `).join('')}
+                  </div>
+                  <p class="text-[10.5px] text-on-surface-variant mt-2">30-minute turnaround buffer &amp; 6-hour minimum notice automatically applied.</p>
+                </div>
+
+                <div class="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2 border-t border-outline-variant">
+                  <button type="button" id="cal-instant-book-btn" class="w-full sm:w-auto bg-emerald-600 hover:opacity-90 text-white px-5 py-2.5 rounded-xl font-bold text-sm transition-all flex items-center justify-center gap-2 shadow-sm cursor-pointer">
+                    <span class="material-symbols-outlined text-[18px]">bolt</span>
+                    Book ${escapeHtml(selectedStartTime || '')} Online (50% Deposit)
+                  </button>
+                  <button type="button" id="cal-book-whatsapp-btn" class="w-full sm:w-auto bg-surface-container hover:bg-surface-container-high text-on-surface px-4 py-2 rounded-xl font-bold text-xs transition-all flex items-center justify-center gap-1.5">
+                    <span class="material-symbols-outlined text-[16px]">chat</span> Ask a Question First
+                  </button>
+                </div>
+              ` : `
+                <div class="p-3 bg-amber-50 border border-amber-300 rounded-xl text-xs text-amber-950 font-medium">
+                  ${selectedInstantEval?.isAllDayBlocked
+                    ? `${escapeHtml(boat.name)} is fully booked on this date. Pick another date on the calendar or message our concierge for similar available yachts!`
+                    : (selectedDateStr === todayStr && selectedInstantEval?.hasShortNoticeFiltered
+                      ? 'Online instant booking requires at least 6 hours advance notice for same-day charters. Message our concierge on WhatsApp for immediate same-day departure options!'
+                      : `No ${selectedDurationHrs}-hour windows are open on this date with our 30-minute turnaround buffer. Try a shorter duration above, another date, or message our concierge.`)}
+                </div>
+                <div class="flex justify-end">
+                  <button type="button" id="cal-book-whatsapp-btn" class="w-full sm:w-auto bg-secondary text-on-secondary px-5 py-2.5 rounded-xl font-bold text-sm hover:opacity-90 transition-all flex items-center justify-center gap-2 shadow-sm">
+                    <span class="material-symbols-outlined text-[18px]">chat</span> Ask Concierge on WhatsApp
+                  </button>
+                </div>
+              `}
+            </div>
+          ` : `
             <div class="mt-6 pt-6 border-t border-outline-variant bg-surface-container-low/60 rounded-xl p-4 flex flex-col gap-4 animate-in fade-in duration-200">
               <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
                 <div>
@@ -447,15 +598,9 @@ function populateBoatDetail(boat) {
                 ` : ''}
               </div>
 
-              ${!hasLiveIcal ? `
-                <p class="text-xs text-amber-900 font-medium bg-amber-50 p-2.5 rounded-lg border border-amber-200">
-                  ℹ️ Because this boat does not have live availability set up, our concierge will verify open schedule windows immediately upon inquiry.
-                </p>
-              ` : selectedDayEvents.length > 0 ? `
-                <p class="text-xs text-amber-900 font-medium bg-amber-50 p-2.5 rounded-lg border border-amber-200">
-                  ⚡ High Demand Date! Even though this yacht has ${selectedDayEvents.length} active charter(s) scheduled above, alternative departure times (Morning, Afternoon, or Sunset) may still be available. Select your preferred time below:
-                </p>
-              ` : ''}
+              <p class="text-xs text-amber-900 font-medium bg-amber-50 p-2.5 rounded-lg border border-amber-200">
+                ℹ️ Because this yacht does not have a live self-checkout calendar connected, our concierge will verify open departure times right away upon request.
+              </p>
 
               <div class="flex flex-col md:flex-row items-center justify-between gap-4">
                 <div class="flex flex-wrap items-center gap-2 w-full md:w-auto">
@@ -463,14 +608,21 @@ function populateBoatDetail(boat) {
                     <button type="button" class="slot-select-btn px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${selectedSlot === slot ? 'bg-secondary text-on-secondary shadow-sm' : 'bg-surface-container-lowest border border-outline-variant text-on-surface hover:bg-surface-container'}" data-slot="${slot}">${slot}</button>
                   `).join('')}
                 </div>
-                <button id="cal-book-whatsapp-btn" class="w-full md:w-auto bg-secondary text-on-secondary px-5 py-2.5 rounded-xl font-bold text-sm hover:opacity-90 transition-all flex items-center justify-center gap-2 shadow-sm whitespace-nowrap">
-                  <span class="material-symbols-outlined text-[18px]">chat</span> Request This Date
-                </button>
+                <div class="flex flex-wrap items-center gap-2 w-full md:w-auto">
+                  <button type="button" id="cal-request-inquiry-btn" class="w-full sm:w-auto bg-secondary text-on-secondary px-5 py-2.5 rounded-xl font-bold text-sm hover:opacity-90 transition-all flex items-center justify-center gap-2 shadow-sm whitespace-nowrap">
+                    <span class="material-symbols-outlined text-[18px]">calendar_add_on</span> Request to Book
+                  </button>
+                  <button type="button" id="cal-book-whatsapp-btn" class="w-full sm:w-auto bg-surface-container hover:bg-surface-container-high text-on-surface px-4 py-2.5 rounded-xl font-bold text-xs transition-all flex items-center justify-center gap-1.5 whitespace-nowrap">
+                    <span class="material-symbols-outlined text-[16px]">chat</span> WhatsApp
+                  </button>
+                </div>
               </div>
             </div>
-          ` : `
+          `) : `
             <div class="mt-6 pt-6 border-t border-outline-variant text-center text-sm text-on-surface-variant font-medium">
-              Click any date tile above to view current charter schedule and select your preferred time slot.
+              ${isInstantBookable
+                ? 'Click any open date tile above to choose your departure time and book online with a 50% deposit.'
+                : 'Click any date tile above to select your preferred charter window and submit a booking request.'}
             </div>
           `}
         </div>
@@ -496,6 +648,20 @@ function populateBoatDetail(boat) {
         };
       });
 
+      availTab.querySelectorAll('.cal-dur-btn').forEach(dbtn => {
+        dbtn.onclick = () => {
+          selectedDurationHrs = parseInt(dbtn.dataset.dur, 10) || 4;
+          drawCalendar();
+        };
+      });
+
+      availTab.querySelectorAll('.cal-instant-slot-btn').forEach(sbtn => {
+        sbtn.onclick = () => {
+          selectedStartTime = sbtn.dataset.startTime;
+          drawCalendar();
+        };
+      });
+
       availTab.querySelectorAll('.slot-select-btn').forEach(sbtn => {
         sbtn.onclick = () => {
           selectedSlot = sbtn.dataset.slot;
@@ -503,13 +669,33 @@ function populateBoatDetail(boat) {
         };
       });
 
+      const calInstantBookBtn = availTab.querySelector('#cal-instant-book-btn');
+      if (calInstantBookBtn) {
+        calInstantBookBtn.onclick = () => {
+          openInstantBookModal({
+            boat,
+            preselectedDate: selectedDateStr,
+            preselectedStartTime: selectedStartTime,
+            preselectedDuration: selectedDurationHrs
+          });
+        };
+      }
+
+      const calReqInquiryBtn = availTab.querySelector('#cal-request-inquiry-btn');
+      if (calReqInquiryBtn) {
+        calReqInquiryBtn.onclick = () => {
+          openInquiryModal({ boatName: boat.name, boatId: boat.id });
+        };
+      }
+
       const calBookBtn = availTab.querySelector('#cal-book-whatsapp-btn');
       if (calBookBtn) {
         calBookBtn.onclick = () => {
           const formattedDateObj = new Date(selectedDateStr + 'T12:00:00');
           const dateLabel = formattedDateObj.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
-          const noticeNote = !hasLiveIcal ? ' (Note: Checked on yacht without live availability set up)' : '';
-          contactOnWhatsApp(boat.name, `Hi! I checked charter demand and would like to request a reservation for the ${boat.name} on ${dateLabel} (${selectedSlot})${noticeNote}. Is this departure window available?`);
+          const timeLabel = isInstantBookable && selectedStartTime ? `${selectedStartTime}, ${selectedDurationHrs} hrs` : selectedSlot;
+          const noticeNote = !isInstantBookable ? ' (Request to book)' : '';
+          contactOnWhatsApp(boat.name, `Hi! I checked the schedule for the ${boat.name} on ${dateLabel} (${timeLabel})${noticeNote} and would like to ask a quick question.`);
         };
       }
     }
@@ -693,13 +879,43 @@ function populateBoatDetail(boat) {
     }
   }
 
-  // --- Request Charter Inquiry Button ---
+  // --- Instant Online Booking vs. Request Charter Inquiry Buttons ---
+  const instantBookBtn = $('#instant-book-btn');
   const inquireBtn = $('#inquire-popup-btn');
+  const pricingSubnote = $('#pricing-card-subnote');
+
   if (inquireBtn) {
     inquireBtn.addEventListener('click', (e) => {
       e.preventDefault();
       openInquiryModal({ boatName: boat.name, boatId: boat.id });
     });
+  }
+
+  if (instantBookBtn && hasLiveIcal && hasBookablePricing) {
+    instantBookBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      openInstantBookModal({ boat });
+    });
+
+    liveSnapPromise.then((liveSnap) => {
+      if (liveSnap && liveSnap.instantBookable) {
+        instantBookBtn.classList.remove('hidden');
+        if (inquireBtn) {
+          inquireBtn.className = 'w-full bg-surface-container hover:bg-surface-container-high text-on-surface py-2 rounded-xl font-label-md text-xs font-bold transition-all flex items-center justify-center gap-2';
+          inquireBtn.innerHTML = '<span class="material-symbols-outlined text-[16px]">calendar_add_on</span> Have Questions? Send Inquiry';
+        }
+        if (pricingSubnote) {
+          pricingSubnote.innerHTML = 'Live schedule verified &bull; 50% deposit locks your date';
+        }
+
+        if (getUrlParam('book') === '1' && getUrlParam('payment_success') !== 'true') {
+          const cleanUrl = new URL(window.location.href);
+          cleanUrl.searchParams.delete('book');
+          window.history.replaceState({}, document.title, cleanUrl.pathname + (cleanUrl.search ? cleanUrl.search : ''));
+          openInstantBookModal({ boat });
+        }
+      }
+    }).catch(() => {});
   }
 
   // --- WhatsApp Book Button ---

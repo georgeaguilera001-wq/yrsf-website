@@ -96,7 +96,7 @@ module.exports = async (req, res) => {
         .select(`
           id, name, slug, short_description, manufacturer, model,
           length_ft, capacity, cabins, year, location, status,
-          is_featured, is_best_seller, sort_order,
+          is_featured, is_best_seller, sort_order, ical_feed_url,
           boat_hourly_rate, captain_hourly_rate, minimum_charter_duration,
           boat_images(id, url, alt_text, is_primary, sort_order),
           boat_prices(id, duration_hours, duration_label, price, price_mon, price_tue, price_wed, price_thu, price_fri, price_sat, price_sun, sort_order)
@@ -113,7 +113,7 @@ module.exports = async (req, res) => {
     if (boatsRes.error || !rawBoats) {
       const fb = await supabase
         .from('boats')
-        .select('id, name, slug, short_description, manufacturer, model, length_ft, capacity, cabins, year, location, status, is_featured, is_best_seller, sort_order, boat_hourly_rate, captain_hourly_rate, minimum_charter_duration')
+        .select('id, name, slug, short_description, manufacturer, model, length_ft, capacity, cabins, year, location, status, is_featured, is_best_seller, sort_order, ical_feed_url, boat_hourly_rate, captain_hourly_rate, minimum_charter_duration')
         .eq('status', 'active')
         .order('length_ft', { ascending: true });
       rawBoats = fb.data || [];
@@ -148,9 +148,12 @@ module.exports = async (req, res) => {
 
       const primaryImg = slimImages[0];
       const { min_price, min_price_label } = computeMinPrice(boat);
+      const has_live_ical = Boolean(boat.ical_feed_url && String(boat.ical_feed_url).trim());
+      const { ical_feed_url: _omitFeedUrl, ...publicBoatFields } = boat;
 
       return {
-        ...boat,
+        ...publicBoatFields,
+        has_live_ical,
         boat_images: slimImages,
         primary_image_url: primaryImg?.url || '',
         primary_image_alt: primaryImg?.alt_text || boat.name,

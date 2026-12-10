@@ -104,7 +104,7 @@ export async function getBoats({
       .select(`
         id, name, slug, short_description, manufacturer, model,
         length_ft, capacity, cabins, year, location, status,
-        is_featured, is_best_seller, sort_order,
+        is_featured, is_best_seller, sort_order, ical_feed_url,
         boat_hourly_rate, captain_hourly_rate, minimum_charter_duration,
         boat_images(id, url, alt_text, is_primary, sort_order),
         boat_prices(id, duration_hours, duration_label, price, price_mon, price_tue, price_wed, price_thu, price_fri, price_sat, price_sun, sort_order)
@@ -146,7 +146,7 @@ export async function getBoats({
       
       let fbQuery = supabase
         .from('boats')
-        .select('id, name, slug, short_description, manufacturer, model, length_ft, capacity, cabins, year, location, status, is_featured, is_best_seller, sort_order, boat_hourly_rate, captain_hourly_rate, minimum_charter_duration', { count: 'exact' })
+        .select('id, name, slug, short_description, manufacturer, model, length_ft, capacity, cabins, year, location, status, is_featured, is_best_seller, sort_order, ical_feed_url, boat_hourly_rate, captain_hourly_rate, minimum_charter_duration', { count: 'exact' })
         .eq('status', 'active');
 
       // Search
@@ -220,6 +220,7 @@ export async function getBoats({
       const primaryImg = slimImgs.find(img => img.is_primary) || slimImgs[0];
       return {
         ...boat,
+        has_live_ical: Boolean(boat.has_live_ical || (boat.ical_feed_url && String(boat.ical_feed_url).trim())),
         boat_images: slimImgs,
         primary_image_url: primaryImg?.url || '',
         primary_image_alt: primaryImg?.alt_text || boat.name,
@@ -344,7 +345,7 @@ export async function getFeaturedBoats(limit = 6) {
       .from('boats')
       .select(`
         id, name, slug, short_description, manufacturer,
-        length_ft, capacity, location, is_featured, is_best_seller, sort_order,
+        length_ft, capacity, location, is_featured, is_best_seller, sort_order, ical_feed_url,
         boat_hourly_rate, captain_hourly_rate, minimum_charter_duration,
         boat_images(id, url, alt_text, is_primary),
         boat_prices(id, duration_hours, duration_label, price, price_mon, price_tue, price_wed, price_thu, price_fri, price_sat, price_sun, sort_order)
@@ -397,6 +398,7 @@ export async function getFeaturedBoats(limit = 6) {
       const primaryImg = slimImgs.find(img => img.is_primary) || slimImgs[0];
       return {
         ...boat,
+        has_live_ical: Boolean(boat.has_live_ical || (boat.ical_feed_url && String(boat.ical_feed_url).trim())),
         boat_images: slimImgs,
         primary_image_url: primaryImg?.url || '',
         primary_image_alt: primaryImg?.alt_text || boat.name,

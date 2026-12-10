@@ -84,6 +84,7 @@ export function renderBoatCard(boat, options = {}) {
   const favorited = isFavorite(boat.id);
   const slug = boat.slug || '';
   const name = escapeHtml(boat.name);
+  const hasLiveIcal = Boolean(boat.has_live_ical || (boat.ical_feed_url && String(boat.ical_feed_url).trim()));
   const desc = escapeHtml(boat.short_description || '');
   const imgUrl = boat.primary_image_url || 'https://placehold.co/600x400/1e293b/94a3b8?text=No+Photo';
   const imgAlt = escapeHtml(boat.primary_image_alt || boat.name);
@@ -201,6 +202,7 @@ export function renderBoatCard(boat, options = {}) {
           ${imagesHtml}
         </div>
         <div class="absolute top-2 left-2 z-10 pointer-events-none flex flex-col gap-1 items-start">
+          ${hasLiveIcal ? `<div class="bg-emerald-600 text-white px-2 py-0.5 rounded-full text-[9px] font-bold shadow-sm flex items-center gap-0.5"><span class="material-symbols-outlined text-[10px]">bolt</span>INSTANT BOOK</div>` : ''}
           ${boat.is_featured ? '<div class="bg-secondary text-on-secondary px-2 py-0.5 rounded-full text-[9px] font-bold shadow-sm">FEATURED</div>' : ''}
           ${boat.is_best_seller ? `<div class="bg-[#FFD700] text-black px-2 py-0.5 rounded-full text-[9px] font-bold shadow-sm flex items-center gap-1"><span class="material-symbols-outlined text-[10px]" style="font-variation-settings: 'FILL' 1;">star</span>BEST SELLER</div>` : ''}
         </div>
@@ -242,7 +244,14 @@ export function renderBoatCard(boat, options = {}) {
             <div class="card-price-display">${priceDisplayHtml}</div>
           </button>
           ` : ''}
-          <button type="button" class="shrink-0 md:hidden flex items-center justify-center bg-secondary/10 hover:bg-secondary/20 text-secondary px-2 py-1.5 rounded-md text-[10.5px] font-bold transition-colors card-inquire-btn" data-boat-id="${boat.id}" data-boat-name="${escapeHtml(name)}" title="Charter Inquiry">Inquire</button>
+          ${hasLiveIcal ? `
+          <a href="/boat.html?slug=${slug}&book=1" class="shrink-0 flex items-center justify-center gap-0.5 bg-emerald-600 hover:opacity-90 text-white px-2 py-1.5 rounded-md text-[10.5px] font-bold transition-all shadow-2xs" title="Instant Online Booking">
+            <span class="material-symbols-outlined text-[13px]">bolt</span>
+            <span>Book</span>
+          </a>
+          ` : `
+          <button type="button" class="shrink-0 md:hidden flex items-center justify-center bg-secondary/10 hover:bg-secondary/20 text-secondary px-2 py-1.5 rounded-md text-[10.5px] font-bold transition-colors card-inquire-btn" data-boat-id="${boat.id}" data-boat-name="${escapeHtml(name)}" title="Request to Book">Inquire</button>
+          `}
           <button class="whatsapp-btn flex-1 md:shrink-0 flex items-center justify-center gap-1 bg-green-50 text-green-700 border border-green-200 px-2 py-1.5 rounded-md hover:bg-green-100 transition-colors font-bold text-[10.5px]" data-boat-name="${name}" aria-label="Contact on WhatsApp" title="WhatsApp">
             <span class="material-symbols-outlined text-[14px]">chat</span>
             <span>Chat</span>

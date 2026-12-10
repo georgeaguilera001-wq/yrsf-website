@@ -1,6 +1,7 @@
-const stripe = require('stripe')(process.env.STRIPE_SECRET_KEY);
+const Stripe = require('stripe');
 const { createClient } = require('@supabase/supabase-js');
 const crypto = require('crypto');
+const { handleInstantBookingHttp } = require('../lib/instant-booking-handler.js');
 
 // Helper to convert "1:30 PM" to minutes since midnight
 function timeToMins(timeStr) {
@@ -27,9 +28,16 @@ module.exports = async (req, res) => {
     return;
   }
 
+  const action = req.query?.action || req.body?.action || '';
+  if (action === 'availability' || action === 'confirm_session' || action === 'instant_book') {
+    return handleInstantBookingHttp(req, res);
+  }
+
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method Not Allowed' });
   }
+
+  const stripe = Stripe(process.env.STRIPE_SECRET_KEY);
 
   try {
     const payload = req.body;
