@@ -59,6 +59,10 @@ function computeMinPrice(boat) {
 }
 
 module.exports = async (req, res) => {
+  if (req.query && req.query.__broker === '1') {
+    const { handleBrokerCatalogHttp } = require('../lib/broker-catalog-handler.js');
+    return handleBrokerCatalogHttp(req, res);
+  }
   if (req.query && (req.query.__img === '1' || req.query.id || req.query.setting)) {
     return boatImageHandler(req, res);
   }

@@ -73,6 +73,14 @@
                          "destination":  "/checkout.html"
                      },
                      {
+                         "source":  "/broker-catalog",
+                         "destination":  "/broker-catalog.html"
+                     },
+                     {
+                         "source":  "/api/broker-catalog",
+                         "destination":  "/api/fleet?__broker=1"
+                     },
+                     {
                          "source":  "/boats/:slug",
                          "destination":  "/api/boat-meta?slug=:slug"
                      },
@@ -139,6 +147,19 @@
                                         {
                                             "key":  "Cache-Control",
                                             "value":  "public, max-age=0, must-revalidate"
+                                        }
+                                    ]
+                    },
+                    {
+                        "source":  "/broker-catalog(.*)",
+                        "headers":  [
+                                        {
+                                            "key":  "X-Robots-Tag",
+                                            "value":  "noindex, nofollow, noarchive"
+                                        },
+                                        {
+                                            "key":  "Cache-Control",
+                                            "value":  "private, max-age=0, no-store, must-revalidate"
                                         }
                                     ]
                     },

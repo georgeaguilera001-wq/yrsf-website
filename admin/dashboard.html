@@ -39,7 +39,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin/>
   <link rel="preconnect" href="https://udacadmmeyvykiiptsvb.supabase.co"/>
-  <link rel="modulepreload" href="/js/pages/admin-dashboard.js?v=20261208v1045"/>
+  <link rel="modulepreload" href="/js/pages/admin-dashboard.js?v=20261211v1230"/>
   <link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.1/+esm"/>
   <link rel="preload" href="/css/tailwind.css" as="style"/>
   <link rel="stylesheet" href="/css/tailwind.css"/>
@@ -421,6 +421,9 @@
         </div>
         <a href="/" target="_blank" class="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100/80 hover:bg-slate-200/70 border border-slate-200/60 transition-all text-xs font-bold text-slate-700">
           <span class="material-symbols-outlined text-[15px] text-secondary">language</span> Live Website
+        </a>
+        <a href="/broker-catalog" target="_blank" class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100/80 hover:bg-slate-200/70 border border-slate-200/60 transition-all text-xs font-bold text-slate-700" title="Open Hidden Broker &amp; Partner Catalog (+10% All-In Rates)">
+          <span class="material-symbols-outlined text-[15px] text-secondary">handshake</span> Broker Catalog
         </a>
         <button id="header-timeclock-btn" onclick="document.getElementById('timeclock-modal').classList.remove('hidden')" class="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all shadow-2xs shrink-0 cursor-pointer">
           <span class="material-symbols-outlined text-[15px]">schedule</span>
@@ -1372,9 +1375,52 @@
       <section class="admin-section hidden" id="section-partners">
         <div class="flex items-center justify-between mb-6">
           <div>
-            <span class="text-[10px] font-label font-extrabold uppercase tracking-[0.16em] text-secondary block mb-1">Affiliate Network</span>
-            <h1 class="font-headline text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">Partner &amp; Affiliate Fleet Portal</h1>
-            <p class="font-body text-xs sm:text-sm text-slate-500 mt-1">Send secret unlisted onboarding links to external boat operators or submit their vessels directly from your dashboard.</p>
+            <span class="text-[10px] font-label font-extrabold uppercase tracking-[0.16em] text-secondary block mb-1">Affiliate &amp; Agency Network</span>
+            <h1 class="font-headline text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">Partner &amp; Broker Portal</h1>
+            <p class="font-body text-xs sm:text-sm text-slate-500 mt-1">Manage your private PIN-protected Broker/Hotel Fleet Catalog (+10% all-in rates) and affiliate boat onboarding links.</p>
+          </div>
+        </div>
+
+        <!-- Private PIN-Protected Broker, Hotel & Agency Fleet Catalog Card -->
+        <div class="bg-gradient-to-br from-[#0b1528] via-[#112240] to-[#1e3a5f] text-white border border-slate-800 rounded-2xl p-6 mb-8 shadow-md relative overflow-hidden">
+          <div class="flex flex-col md:flex-row items-start md:items-center justify-between gap-6 relative z-10">
+            <div class="space-y-2 max-w-2xl">
+              <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#38bdf8]/15 text-[#38bdf8] border border-[#38bdf8]/30 font-label text-[10px] uppercase tracking-widest font-extrabold">
+                <span class="material-symbols-outlined text-xs">lock</span> Hidden PIN-Protected Catalog &bull; +10% Markup All-In w/ 7% Tax
+              </span>
+              <h3 class="font-headline text-xl font-extrabold text-white tracking-tight">Broker, Hotel &amp; Agency Fleet Catalog</h3>
+              <p class="font-body text-xs sm:text-sm text-slate-300 leading-relaxed">Hidden from public customers and search engines. Shows every active yacht, live synced calendar availability, client-safe unbranded photo galleries, and side-by-side <strong>Partner (+10%)</strong> vs. <strong>Retail (+30%)</strong> single all-in prices (vessel, captain, and 7% FL tax included).</p>
+            </div>
+            <div class="flex flex-col sm:flex-row gap-3 w-full md:w-auto shrink-0">
+              <button type="button" id="copy-broker-catalog-invite-btn" class="bg-[#38bdf8] text-[#0b1528] px-5 py-3 rounded-xl font-label text-xs font-extrabold hover:bg-sky-300 transition-all flex items-center justify-center gap-2 shadow-sm cursor-pointer">
+                <span class="material-symbols-outlined text-base">content_copy</span> Copy Link + PIN
+              </button>
+              <a href="/broker-catalog" target="_blank" class="bg-white/10 text-white border border-white/20 px-5 py-3 rounded-xl font-label text-xs font-bold hover:bg-white/15 transition-all flex items-center justify-center gap-2">
+                <span class="material-symbols-outlined text-base">open_in_new</span> Open Catalog
+              </a>
+            </div>
+          </div>
+
+          <div class="mt-5 pt-4 border-t border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-4 relative z-10">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-xs font-bold text-slate-400">Private URL:</span>
+              <code id="broker-catalog-url-display" class="text-xs font-mono bg-slate-950/60 px-3 py-1.5 rounded-lg border border-white/15 text-[#38bdf8] select-all font-bold">/broker-catalog</code>
+              <button type="button" id="copy-broker-catalog-url-btn" class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-bold text-white cursor-pointer">Copy URL</button>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2">
+              <label for="broker-portal-pin-input" class="text-xs font-bold text-slate-300">Partner PIN:</label>
+              <input
+                type="text"
+                id="broker-portal-pin-input"
+                maxlength="24"
+                placeholder="Loading..."
+                class="px-3 py-1.5 rounded-lg bg-slate-950/60 border border-white/20 text-xs font-mono font-bold text-white w-32 focus:outline-none"
+              />
+              <button type="button" id="save-broker-pin-btn" class="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-all cursor-pointer">
+                Save New PIN
+              </button>
+            </div>
           </div>
         </div>
 
@@ -4072,7 +4118,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://unpkg.com/html2pdf.js@0.10.1/dist/html2pdf.bundle.min.js"></script>
   <!-- Admin Module Setup -->
-  <script type="module" src="/js/pages/admin-dashboard.js?v=20261208v1045"></script>
+  <script type="module" src="/js/pages/admin-dashboard.js?v=20261211v1230"></script>
   <script>
     // -- Sidebar Drag-and-Drop Reordering -------------------------------------
     // -- Dynamic Sidebar Menu Editor ------------------------------------------
