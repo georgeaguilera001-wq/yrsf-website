@@ -607,7 +607,6 @@ function renderCatalogView() {
 
       <footer class="bc-footer-note">
         <span>Private partner &amp; broker catalog. All-in rates include vessel, licensed captain, and 7% FL sales tax — please do not share publicly.</span>
-        ${!data.isAdmin && getPartnerToken() ? `<button type="button" id="bc-lock-session" class="bc-clear-btn">Lock session</button>` : ''}
       </footer>
     </div>
   `;
@@ -1230,23 +1229,19 @@ async function routeCurrentUrl() {
     return renderClientGalleryView(gallerySlug);
   }
 
-  // If neither Partner token nor Admin JWT exists locally, show PIN gate immediately without extra round-trip
-  if (!getPartnerToken() && !getAdminAccessToken()) {
-    return renderPinGate();
-  }
-
   if (boatSlug) {
     return renderBoatDetailView(boatSlug);
   }
 
   try {
-    const loaded = await ensureCatalogLoaded();
-    if (!loaded.ok && loaded.unauthorized) {
-      return renderPinGate();
-    }
+    await ensureCatalogLoaded();
     renderCatalogView();
   } catch (err) {
-    renderPinGate(err.message || 'Unable to load catalog.');
+    appEl.innerHTML = `
+      <div class="bc-detail-container">
+        <p class="bc-subtitle" style="font-size: 14px;">${escapeHtml(err.message || 'Unable to load catalog.')}</p>
+      </div>
+    `;
   }
 }
 

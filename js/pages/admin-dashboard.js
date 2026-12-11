@@ -851,99 +851,20 @@ return; // Redirect in progress
     }
   }
 
-  async function initPartnerSection() {
-    // --- 1. Hidden PIN-Protected Broker & Partner Catalog (+10% All-In Markup) ---
+  function initPartnerSection() {
+    // --- 1. Unlisted Secret Broker & Partner Catalog (+10% All-In Markup) ---
     const brokerUrlDisplay = document.getElementById('broker-catalog-url-display');
     const brokerFullUrl = window.location.origin + '/broker-catalog';
     if (brokerUrlDisplay) brokerUrlDisplay.textContent = brokerFullUrl;
 
-    const pinInput = document.getElementById('broker-portal-pin-input');
-    const savePinBtn = document.getElementById('save-broker-pin-btn');
     const copyInviteBtn = document.getElementById('copy-broker-catalog-invite-btn');
-    const copyBrokerUrlBtn = document.getElementById('copy-broker-catalog-url-btn');
-    let activePartnerPin = '1010';
-
-    const getAdminBearer = async () => {
-      try {
-        const { data } = await supabase.auth.getSession();
-        return data?.session?.access_token || '';
-      } catch (_) {
-        return '';
-      }
-    };
-
-    (async () => {
-      try {
-        const token = await getAdminBearer();
-        if (!token) return;
-        const res = await fetch('/api/broker-catalog?action=admin_config', {
-          headers: { Authorization: `Bearer ${token}` },
-          cache: 'no-store'
-        });
-        if (res.ok) {
-          const cfg = await res.json();
-          if (cfg.pin) {
-            activePartnerPin = String(cfg.pin);
-            if (pinInput) pinInput.value = activePartnerPin;
-          }
-        }
-      } catch (err) {
-        console.warn('Could not fetch broker catalog config:', err);
-      } finally {
-        if (pinInput && !pinInput.value) pinInput.value = activePartnerPin;
-      }
-    })();
-
-    if (copyBrokerUrlBtn) {
-      copyBrokerUrlBtn.addEventListener('click', () => {
-        navigator.clipboard.writeText(brokerFullUrl);
-        showToast('Copied private Broker Catalog URL!', 'success');
-      });
-    }
-
     if (copyInviteBtn) {
       copyInviteBtn.addEventListener('click', () => {
-        const currentPin = (pinInput?.value || activePartnerPin || '1010').trim();
-        const inviteMsg = `Private Partner & Broker Yacht Catalog (live availability + all-in partner vs. retail rates):\n${brokerFullUrl}\nPartner PIN: ${currentPin}`;
-        navigator.clipboard.writeText(inviteMsg);
+        navigator.clipboard.writeText(brokerFullUrl);
         const prevHtml = copyInviteBtn.innerHTML;
-        copyInviteBtn.innerHTML = `<span class="material-symbols-outlined text-base">check_circle</span> Copied Link + PIN!`;
+        copyInviteBtn.innerHTML = `<span class="material-symbols-outlined text-base">check_circle</span> Copied to Clipboard!`;
         setTimeout(() => { copyInviteBtn.innerHTML = prevHtml; }, 2200);
-        showToast('Copied shareable Partner Catalog link & PIN!', 'success');
-      });
-    }
-
-    if (savePinBtn && pinInput) {
-      savePinBtn.addEventListener('click', async () => {
-        const nextPin = pinInput.value.trim();
-        if (nextPin.length < 3) {
-          showToast('Partner PIN must be at least 3 characters.', 'error');
-          return;
-        }
-        savePinBtn.disabled = true;
-        const prevText = savePinBtn.textContent;
-        savePinBtn.textContent = 'Saving...';
-        try {
-          const token = await getAdminBearer();
-          const res = await fetch('/api/broker-catalog', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${token}`
-            },
-            body: JSON.stringify({ action: 'update_pin', pin: nextPin })
-          });
-          const data = await res.json();
-          if (!res.ok) throw new Error(data.error || 'Failed to update Partner PIN.');
-          activePartnerPin = data.pin;
-          pinInput.value = activePartnerPin;
-          showToast(`Partner PIN updated to "${activePartnerPin}" (previous sessions revoked)!`, 'success');
-        } catch (err) {
-          showToast(err.message || 'Could not update Partner PIN.', 'error');
-        } finally {
-          savePinBtn.disabled = false;
-          savePinBtn.textContent = prevText;
-        }
+        showToast('Copied secret Broker Catalog link!', 'success');
       });
     }
 
