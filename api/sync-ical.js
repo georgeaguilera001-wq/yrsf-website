@@ -193,11 +193,27 @@ module.exports = async (req, res) => {
     const mergedEvents = [...retainedOldEvents, ...deduped];
     const deletedEventsCount = Math.max(0, oldEventsForSuccessfulBoatsCount - existingEventsCount);
 
-    await supabase.from('site_settings').upsert({
-      key: 'cached_ical_events',
-      value: mergedEvents,
-      updated_at: new Date().toISOString()
-    });
+    const nowIso = new Date().toISOString();
+    const { data: prevVerifiedRes } = await supabase.from('site_settings').select('value').eq('key', 'ical_verified_boats').maybeSingle();
+    const verifiedBoatsMap = (prevVerifiedRes?.value && typeof prevVerifiedRes.value === 'object' && !Array.isArray(prevVerifiedRes.value))
+      ? { ...prevVerifiedRes.value }
+      : {};
+    for (const bid of successfulBoatIds) {
+      verifiedBoatsMap[bid] = nowIso;
+    }
+
+    await supabase.from('site_settings').upsert([
+      {
+        key: 'cached_ical_events',
+        value: mergedEvents,
+        updated_at: nowIso
+      },
+      {
+        key: 'ical_verified_boats',
+        value: verifiedBoatsMap,
+        updated_at: nowIso
+      }
+    ]);
 
     // Server-side Logging
     console.log('\n--- Calendar Sync Started ---');
