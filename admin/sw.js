@@ -4,7 +4,7 @@
  * while falling back cleanly to cached versions when offline.
  */
 
-const CACHE_NAME = 'yrsf-admin-v39';
+const CACHE_NAME = 'yrsf-admin-v40';
 const ASSETS_TO_CACHE = [
   '/admin/dashboard.html',
   '/admin/index.html',
@@ -16,8 +16,10 @@ const ASSETS_TO_CACHE = [
   '/admin/logo.png',
   '/js/pages/admin-dashboard.js',
   '/js/components/group-booking.js',
+  '/js/components/quote-pdf-builder.js',
   '/js/components/whatsapp-boat-modal.js',
   '/js/components/post-charter-alerts.js',
+  '/js/services/admin-ai-cloud.js',
   '/js/utils/whatsapp-boat-agent.js',
   '/js/utils/seo-boat-generator.js',
   '/js/config/supabase.js'

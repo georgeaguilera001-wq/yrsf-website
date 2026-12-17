@@ -276,6 +276,15 @@
             </button>
           </div>
         </li>
+        <li draggable="true" data-nav-id="quotes">
+          <div class="flex items-center gap-1 group">
+            <span class="drag-handle material-symbols-outlined text-[14px] text-on-surface-variant opacity-0 group-hover:opacity-40 cursor-grab active:cursor-grabbing px-1 select-none transition-opacity" title="Drag to reorder">drag_indicator</span>
+            <button class="admin-nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-left transition-colors text-on-surface-variant hover:bg-surface-container" data-section="quotes">
+              <span class="material-symbols-outlined text-secondary text-[16px]">request_quote</span>
+              <span class="font-label text-[11px] font-bold">Customer Quotes (PDF)</span>
+            </button>
+          </div>
+        </li>
         <li draggable="true" data-nav-id="staff">
           <div class="flex items-center gap-1 group">
             <span class="drag-handle material-symbols-outlined text-[14px] text-on-surface-variant opacity-0 group-hover:opacity-40 cursor-grab active:cursor-grabbing px-1 select-none transition-opacity" title="Drag to reorder">drag_indicator</span>
@@ -1024,9 +1033,14 @@
             <h1 class="font-headline text-xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">Charter Bookings &amp; Daily Manifest</h1>
             <p class="font-body text-[11px] sm:text-sm text-slate-500 mt-0.5 sm:mt-1 leading-snug">Schedule charters, manage fleet departures, and view daily passenger/vessel manifests.</p>
           </div>
-          <button id="add-booking-btn" type="button" onclick="window.openNewBookingModal()" class="w-full sm:w-auto justify-center bg-[#0b1528] hover:bg-[#162744] text-white px-4 sm:px-5 py-2.5 sm:py-3 rounded-xl font-label text-[11px] sm:text-xs font-bold transition-all flex items-center gap-1.5 sm:gap-2 shadow-sm cursor-pointer">
-            <span class="material-symbols-outlined text-sm sm:text-base text-[#38bdf8]">add_circle</span> Create New Booking
-          </button>
+          <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+            <button id="open-quote-builder-btn" type="button" onclick="window.openQuoteBuilderSection()" class="flex-1 sm:flex-initial justify-center bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 px-4 py-2.5 sm:py-3 rounded-xl font-label text-[11px] sm:text-xs font-bold transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer">
+              <span class="material-symbols-outlined text-sm sm:text-base text-secondary">picture_as_pdf</span> Create Quote PDF
+            </button>
+            <button id="add-booking-btn" type="button" onclick="window.openNewBookingModal()" class="flex-1 sm:flex-initial justify-center bg-[#0b1528] hover:bg-[#162744] text-white px-4 sm:px-5 py-2.5 sm:py-3 rounded-xl font-label text-[11px] sm:text-xs font-bold transition-all flex items-center gap-1.5 sm:gap-2 shadow-sm cursor-pointer">
+              <span class="material-symbols-outlined text-sm sm:text-base text-[#38bdf8]">add_circle</span> Create New Booking
+            </button>
+          </div>
         </div>
 
         <!-- Sub-navigation Tabs -->
@@ -1368,6 +1382,47 @@
             </div>
           </div>
 
+        </div>
+      </section>
+
+      <!-- Standalone Customer Quotes & Multi-Yacht PDF Proposal Builder Section -->
+      <section class="admin-section hidden" id="section-quotes">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+          <div>
+            <span class="text-[10px] font-label font-extrabold uppercase tracking-[0.16em] text-secondary block mb-1">Client Proposals &amp; Pricing</span>
+            <h1 class="font-headline text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">Customer Quotes &amp; PDF Proposals</h1>
+            <p class="font-body text-xs sm:text-sm text-slate-500 mt-1">Select 1 or more yachts to generate a customer PDF showing every hourly pricing option separately per yacht.</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button type="button" id="standalone-top-copy-wa-btn" class="bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 px-3.5 py-2.5 rounded-xl font-label text-xs font-bold transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer">
+              <span class="material-symbols-outlined text-base text-emerald-600">chat</span> Copy WhatsApp Summary
+            </button>
+            <button type="button" id="standalone-top-download-pdf-btn" class="bg-[#0b1528] hover:bg-[#162744] text-white px-4 py-2.5 rounded-xl font-label text-xs font-bold transition-all flex items-center gap-1.5 shadow-sm cursor-pointer">
+              <span class="material-symbols-outlined text-base text-[#38bdf8]">download</span> Download PDF Quote
+            </button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+          <!-- Left Column: Multi-Boat & Multi-Hour Quote Builder Controls -->
+          <div id="standalone-quote-builder-controls">
+            <div class="p-8 text-center bg-white border border-slate-200 rounded-2xl"><span class="admin-spinner"></span></div>
+          </div>
+
+          <!-- Right Column: Live Branded PDF Document Preview -->
+          <div class="space-y-3">
+            <div class="flex items-center justify-between px-1">
+              <span class="font-label text-xs font-extrabold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
+                <span class="material-symbols-outlined text-base text-secondary">picture_as_pdf</span> Live PDF Document Preview
+              </span>
+              <button type="button" id="standalone-top-print-pdf-btn" class="text-xs font-bold text-secondary hover:underline flex items-center gap-1 cursor-pointer">
+                <span class="material-symbols-outlined text-sm">print</span> Print / Save as PDF
+              </button>
+            </div>
+            <div id="standalone-quote-live-preview" class="bg-slate-100 border border-slate-200 rounded-2xl p-3 sm:p-4 overflow-x-auto">
+              <!-- Live proposal HTML rendered here -->
+            </div>
+          </div>
         </div>
       </section>
 
@@ -1967,6 +2022,46 @@
             </div>
           </div>
 
+          <!-- AI & Cloud Media Keys (Server-Encrypted Vault) -->
+          <div class="bg-surface-container-lowest border border-outline-variant rounded-2xl p-6 shadow-xs">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+              <div>
+                <h3 class="font-headline text-lg font-extrabold text-slate-900 flex items-center gap-2">
+                  <span class="material-symbols-outlined text-secondary">encrypted</span> AI &amp; Cloud Media Keys (Server-Encrypted)
+                </h3>
+                <p class="text-xs text-slate-500 mt-0.5">Keys saved here are encrypted server-side with AES-256-GCM and never exposed in browser scripts or public queries.</p>
+              </div>
+              <span id="ai-secrets-status-pill" class="px-3 py-1 rounded-full bg-slate-100 text-slate-700 text-xs font-bold">Checking vault...</span>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label class="block font-label text-label-md text-on-surface-variant mb-1.5">Gemini AI API Key <span id="status-gemini-key" class="text-xs font-mono text-secondary ml-1"></span></label>
+                <input type="password" id="setting-vault-gemini-key" autocomplete="new-password" class="admin-field w-full px-4 py-2.5 border border-outline-variant rounded-lg font-mono text-xs focus:ring-secondary focus:border-secondary" placeholder="Paste new Gemini API key (leave blank to keep current)" />
+              </div>
+              <div>
+                <label class="block font-label text-label-md text-on-surface-variant mb-1.5">Google Drive API Key (Optional) <span id="status-drive-key" class="text-xs font-mono text-secondary ml-1"></span></label>
+                <input type="password" id="setting-vault-drive-key" autocomplete="new-password" class="admin-field w-full px-4 py-2.5 border border-outline-variant rounded-lg font-mono text-xs focus:ring-secondary focus:border-secondary" placeholder="Optional — public Drive folders also work without a key" />
+              </div>
+              <div>
+                <label class="block font-label text-label-md text-on-surface-variant mb-1.5">Dropbox App Key <span id="status-dropbox-key" class="text-xs font-mono text-secondary ml-1"></span></label>
+                <input type="text" id="setting-vault-dropbox-key" autocomplete="off" class="admin-field w-full px-4 py-2.5 border border-outline-variant rounded-lg font-mono text-xs focus:ring-secondary focus:border-secondary" placeholder="Optional Dropbox App Key" />
+              </div>
+              <div>
+                <label class="block font-label text-label-md text-on-surface-variant mb-1.5">Dropbox App Secret</label>
+                <input type="password" id="setting-vault-dropbox-secret" autocomplete="new-password" class="admin-field w-full px-4 py-2.5 border border-outline-variant rounded-lg font-mono text-xs focus:ring-secondary focus:border-secondary" placeholder="Optional Dropbox App Secret" />
+              </div>
+              <div class="md:col-span-2">
+                <label class="block font-label text-label-md text-on-surface-variant mb-1.5">Dropbox Refresh Token</label>
+                <input type="password" id="setting-vault-dropbox-refresh" autocomplete="new-password" class="admin-field w-full px-4 py-2.5 border border-outline-variant rounded-lg font-mono text-xs focus:ring-secondary focus:border-secondary" placeholder="Optional Dropbox OAuth Refresh Token" />
+              </div>
+            </div>
+            <div class="pt-4 flex items-center gap-3">
+              <button type="button" id="save-vault-secrets-btn" onclick="window.saveAdminAiCloudSecrets()" class="px-5 py-2.5 bg-[#0b1528] hover:bg-[#162744] text-white rounded-xl text-xs font-bold transition-all shadow-sm cursor-pointer flex items-center gap-1.5">
+                <span class="material-symbols-outlined text-sm text-[#38bdf8]">lock</span> Encrypt &amp; Save Server Keys
+              </button>
+            </div>
+          </div>
+
           <!-- Quo SMS API Settings -->
           <div class="bg-surface-container-lowest border border-outline-variant rounded-2xl p-6 shadow-xs">
             <h3 class="font-headline text-lg font-extrabold text-slate-900 mb-4 flex items-center gap-2">
@@ -1975,7 +2070,7 @@
             <div class="space-y-4">
               <div>
                 <label class="block font-label text-label-md text-on-surface-variant mb-2">Quo API Key</label>
-                <input type="text" id="setting-quo-api-key" class="admin-field w-full px-4 py-3 border border-outline-variant rounded-lg font-body text-body-md focus:ring-secondary focus:border-secondary" placeholder="Enter your Quo API key (e.g., 0a17aaecd...)" value="0a17aaecd376f44708bc17d8e42e06acc4b215605f24451cce99a10a55bb5500">
+                <input type="password" id="setting-quo-api-key" autocomplete="new-password" class="admin-field w-full px-4 py-3 border border-outline-variant rounded-lg font-body text-body-md focus:ring-secondary focus:border-secondary" placeholder="Enter your Quo API key">
               </div>
               <div>
                 <label class="block font-label text-label-md text-on-surface-variant mb-2">Quo "From" Phone Number</label>
@@ -2377,7 +2472,10 @@
             <h1 class="font-headline text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">Customer Directory</h1>
             <p class="font-body text-xs sm:text-sm text-slate-500 mt-0.5">Manage customer relationships, charter history, and sales pipeline</p>
           </div>
-          <div class="flex items-center gap-3">
+          <div class="flex items-center gap-2">
+            <button type="button" onclick="window.openQuoteBuilderSection()" class="bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 px-4 py-2.5 rounded-xl font-label text-xs font-bold transition-all flex items-center gap-2 shadow-2xs cursor-pointer">
+              <span class="material-symbols-outlined text-[18px] text-secondary">picture_as_pdf</span> Multi-Yacht Quote PDF
+            </button>
             <button id="add-inquiry-btn" class="bg-[#0b1528] hover:bg-[#162744] text-white px-4 py-2.5 rounded-xl font-label text-xs font-bold transition-all flex items-center gap-2 shadow-sm cursor-pointer">
               <span class="material-symbols-outlined text-[18px] text-[#38bdf8]">add</span> New Quote / Lead
             </button>
@@ -3846,79 +3944,14 @@
       </div>
 
       <!-- Tab 2: Dedicated Quote Builder & Multi-Yacht Proposal -->
-      <div id="booking-quote-tab" class="hidden space-y-4 font-sans text-xs">
-        
-        <!-- Multi-Yacht Comparison Options Card -->
-        <div class="p-4 bg-indigo-50/70 border border-indigo-200 rounded-2xl space-y-3 shadow-2xs">
-          <div class="flex items-center justify-between">
-            <div>
-              <h4 class="font-bold text-xs text-indigo-950 flex items-center gap-1.5">
-                <span class="material-symbols-outlined text-base text-indigo-600">view_carousel</span> Multi-Yacht Proposal Options
-              </h4>
-              <p class="text-[11px] text-indigo-700/80 mt-0.5">Compare up to 4 different yacht options inside 1 PDF quote for your customer.</p>
-            </div>
-            <button type="button" id="add-multi-boat-opt-btn" class="px-3 py-1.5 text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl transition-all flex items-center gap-1 cursor-pointer shadow-xs">
-              <span class="material-symbols-outlined text-sm">add</span> Add Yacht Option
-            </button>
-          </div>
-          
-          <div id="multi-boat-options-container" class="space-y-2">
-            <!-- Extra Yacht Option Rows appended via JS -->
-          </div>
-        </div>
-
-        <!-- Add-ons & Custom Line Items Card -->
-        <div class="p-4 bg-surface-container-lowest border border-outline-variant rounded-2xl space-y-3">
-          <h4 class="font-bold text-xs text-on-surface flex items-center gap-1.5">
-            <span class="material-symbols-outlined text-base text-secondary">extension</span> Custom Line Items &amp; Add-ons
-          </h4>
-
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-            <label class="flex items-center gap-2 p-2 bg-surface-container-low rounded-lg border border-outline-variant/60 cursor-pointer hover:bg-surface-container transition-all">
-              <input type="checkbox" class="addon-cb rounded text-secondary" data-name="Jet Ski / Wave Runner" data-price="250" />
-              <span class="font-semibold text-on-surface">Jet Ski / Wave Runner</span>
-              <span class="ml-auto font-bold text-emerald-700">+$250</span>
-            </label>
-
-            <label class="flex items-center gap-2 p-2 bg-surface-container-low rounded-lg border border-outline-variant/60 cursor-pointer hover:bg-surface-container transition-all">
-              <input type="checkbox" class="addon-cb rounded text-secondary" data-name="Floating Water Island Mat" data-price="100" />
-              <span class="font-semibold text-on-surface">Water Island Mat</span>
-              <span class="ml-auto font-bold text-emerald-700">+$100</span>
-            </label>
-
-            <label class="flex items-center gap-2 p-2 bg-surface-container-low rounded-lg border border-outline-variant/60 cursor-pointer hover:bg-surface-container transition-all">
-              <input type="checkbox" class="addon-cb rounded text-secondary" data-name="Chef / Catering Service" data-price="450" />
-              <span class="font-semibold text-on-surface">Catering Service</span>
-              <span class="ml-auto font-bold text-emerald-700">+$450</span>
-            </label>
-
-            <label class="flex items-center gap-2 p-2 bg-surface-container-low rounded-lg border border-outline-variant/60 cursor-pointer hover:bg-surface-container transition-all">
-              <input type="checkbox" class="addon-cb rounded text-secondary" data-name="DJ &amp; Premium Sound Setup" data-price="350" />
-              <span class="font-semibold text-on-surface">DJ &amp; Sound Setup</span>
-              <span class="ml-auto font-bold text-emerald-700">+$350</span>
-            </label>
-          </div>
-
-          <!-- Custom Line Item Input -->
-          <div class="pt-2 border-t border-outline-variant/60 grid grid-cols-3 gap-2 items-center">
-            <input type="text" id="custom-addon-name" placeholder="Custom Add-on (e.g. Champagne Package)" class="col-span-2 px-3 py-2 bg-white border border-outline-variant rounded-lg text-xs" />
-            <input type="number" id="custom-addon-price" placeholder="Price ($)" class="px-3 py-2 bg-white border border-outline-variant rounded-lg text-xs font-bold text-emerald-800 text-right" />
-          </div>
-        </div>
-
-        <!-- Action Export Bar -->
-        <div class="p-4 bg-gradient-to-r from-indigo-900 to-slate-900 text-white rounded-2xl flex flex-col sm:flex-row items-center justify-between gap-3 shadow-lg">
-          <div>
-            <h4 class="font-bold text-sm text-white flex items-center gap-1.5">
-              <span class="material-symbols-outlined text-base text-indigo-400">picture_as_pdf</span> Export Branded Proposal PDF
-            </h4>
-            <p class="text-[11px] text-indigo-200">Creates a high-converting PDF quote ready to send to your client.</p>
-          </div>
-          <button type="button" onclick="document.getElementById('generate-pdf-quote-btn').click()" class="w-full sm:w-auto px-6 py-2.5 bg-indigo-500 hover:bg-indigo-600 text-white font-bold text-xs rounded-xl shadow transition-all flex items-center justify-center gap-1.5 cursor-pointer">
-            <span class="material-symbols-outlined text-sm">request_quote</span> Download PDF Quote
+      <div id="booking-quote-tab" class="hidden space-y-3 font-sans text-xs">
+        <div class="flex items-center justify-between px-3 py-2 bg-sky-50 border border-sky-200 rounded-xl">
+          <span class="text-[11px] font-semibold text-slate-700">Select 1 or more yachts below — every yacht shows all its hourly pricing options separately.</span>
+          <button type="button" onclick="window.openQuoteBuilderFromModal()" class="text-[11px] font-bold text-secondary hover:underline shrink-0 ml-2 cursor-pointer flex items-center gap-1">
+            <span class="material-symbols-outlined text-sm">open_in_full</span> Full View
           </button>
         </div>
-
+        <div id="booking-quote-builder-mount"></div>
       </div>
 
       <!-- Tab 3: Activity Sheet & Audit Trail -->
@@ -4012,20 +4045,26 @@
   <div id="toast-container" class="toast-container"></div>
 
   <!-- Interactive Quote Preview Modal -->
-  <div id="quote-preview-modal" style="backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);" class="fixed inset-0 bg-slate-900/50 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 hidden animate-fade-in">
+  <div id="quote-preview-modal" style="z-index: 10050; backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);" class="fixed inset-0 bg-slate-900/50 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 hidden animate-fade-in">
     <div class="bg-white rounded-3xl max-w-4xl w-full flex flex-col max-h-[92vh] shadow-2xl border border-slate-200/80 overflow-hidden">
       <!-- Modal Header -->
-      <div class="px-6 py-4 bg-gradient-to-r from-[#0b1528] via-[#112240] to-[#1e3a5f] text-white flex items-center justify-between border-b border-slate-800 shrink-0">
+      <div class="px-5 sm:px-6 py-4 bg-gradient-to-r from-[#0b1528] via-[#112240] to-[#1e3a5f] text-white flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 shrink-0">
         <div class="flex items-center gap-2.5">
           <div class="w-8 h-8 rounded-lg bg-sky-500/20 text-[#38bdf8] flex items-center justify-center font-bold">
             <span class="material-symbols-outlined text-lg">request_quote</span>
           </div>
           <div>
             <h3 class="font-bold text-sm text-white">YRSF Charter Proposal Preview</h3>
-            <p class="text-[11px] text-slate-300">Branded proposal document ready for client presentation</p>
+            <p class="text-[11px] text-slate-300">Each selected yacht shows its separate hourly duration pricing</p>
           </div>
         </div>
-        <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center gap-2">
+          <button type="button" id="copy-quote-whatsapp-btn" class="px-3 py-2 bg-slate-800 hover:opacity-90 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer">
+            <span class="material-symbols-outlined text-sm text-emerald-400">chat</span> Copy Text
+          </button>
+          <button type="button" id="print-quote-pdf-btn" class="px-3 py-2 bg-slate-800 hover:opacity-90 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer">
+            <span class="material-symbols-outlined text-sm text-[#38bdf8]">print</span> Print / Save PDF
+          </button>
           <button type="button" id="download-quote-pdf-btn" class="px-4 py-2 bg-sky-500 hover:bg-sky-400 text-[#0b1528] rounded-xl text-xs font-extrabold transition-all shadow-sm flex items-center gap-1.5 cursor-pointer">
             <span class="material-symbols-outlined text-base">download</span> Download PDF File
           </button>
@@ -4101,7 +4140,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://unpkg.com/html2pdf.js@0.10.1/dist/html2pdf.bundle.min.js"></script>
   <!-- Admin Module Setup -->
-  <script type="module" src="/js/pages/admin-dashboard.js?v=20261211v1250"></script>
+  <script type="module" src="/js/pages/admin-dashboard.js?v=20261216v1300"></script>
   <script>
     // -- Sidebar Drag-and-Drop Reordering -------------------------------------
     // -- Dynamic Sidebar Menu Editor ------------------------------------------
@@ -4116,10 +4155,11 @@
       let isEditMode = false;
       let activeSectionId = 'dashboard';
       
-      // Canonical default structure with all 12 modules
+      // Canonical default structure with all 13 modules
       const defaultNavConfig = [
         { id: 'dashboard', icon: 'dashboard', label: 'Dashboard', level: 0 },
         { id: 'bookings', icon: 'calendar_month', label: 'Bookings & Manifest', level: 0 },
+        { id: 'quotes', icon: 'request_quote', label: 'Customer Quotes (PDF)', level: 0, bold: true },
         { id: 'staff', icon: 'badge', label: 'Staff & Timeclock', level: 0 },
         { id: 'social', icon: 'cell_tower', label: 'Social & Content Hub', level: 0, bold: true },
         { id: 'content', icon: 'description', label: 'CMS Pages & Content', level: 0 },

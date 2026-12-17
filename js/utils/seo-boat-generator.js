@@ -167,42 +167,17 @@ export function buildSmartBoatSeoCopy({
   };
 }
 
-function extractGeminiKey(settingVal) {
-  let apiKey = settingVal?.key || settingVal?.value || settingVal;
-  if (typeof apiKey === 'string') {
-    apiKey = apiKey.trim();
-    if (apiKey.startsWith('{')) {
-      try {
-        const p = JSON.parse(apiKey);
-        apiKey = p.key || p.value || apiKey;
-      } catch {}
-    }
-    if (apiKey.startsWith('"') && apiKey.endsWith('"')) {
-      apiKey = apiKey.slice(1, -1);
-    }
-  }
-  return typeof apiKey === 'string' ? apiKey.trim() : '';
-}
-
 /**
- * Uses Gemini AI (if configured in `site_settings.gemini_api_key`) to craft bespoke,
+ * Uses server-side Gemini AI proxy (when configured) to craft bespoke,
  * SEO-focused yacht descriptions, falling back automatically to `buildSmartBoatSeoCopy`
- * if the API key is absent or rate-limited.
+ * if the server API key is absent or rate-limited.
  */
 export async function generateAiBoatSeoCopy(supabase, boatContext = {}) {
   const smartFallback = buildSmartBoatSeoCopy(boatContext);
+  if (!supabase) return smartFallback;
 
   try {
-    const { data: setting } = await supabase
-      .from('site_settings')
-      .select('value')
-      .eq('key', 'gemini_api_key')
-      .maybeSingle();
-
-    const apiKey = extractGeminiKey(setting?.value);
-    if (!apiKey || apiKey === 'YOUR_GEMINI_API_KEY') {
-      return smartFallback;
-    }
+    const { callAdminGemini } = await import('../services/admin-ai-cloud.js');
 
     const {
       name = '',
@@ -249,34 +224,24 @@ Return ONLY raw valid JSON matching this exact shape (no markdown fences):
   "seoKeywords": "..."
 }`;
 
-    const modelsToTry = ['gemini-2.0-flash', 'gemini-1.5-flash', 'gemini-1.5-pro'];
-    for (const model of modelsToTry) {
-      try {
-        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ role: 'user', parts: [{ text: prompt }] }],
-            generationConfig: { temperature: 0.65 }
-          })
-        });
-        if (!res.ok) continue;
-        const data = await res.json();
-        const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-        const cleaned = rawText.replace(/```json/gi, '').replace(/```/g, '').trim();
-        const parsed = JSON.parse(cleaned);
-        if (parsed && parsed.shortDescription && parsed.fullDescription) {
-          return {
-            shortDescription: String(parsed.shortDescription).trim(),
-            fullDescription: String(parsed.fullDescription).trim(),
-            seoTitle: String(parsed.seoTitle || smartFallback.seoTitle).trim(),
-            seoDescription: String(parsed.seoDescription || smartFallback.seoDescription).trim(),
-            seoKeywords: String(parsed.seoKeywords || smartFallback.seoKeywords).trim(),
-            source: 'gemini'
-          };
-        }
-      } catch (innerErr) {
-        console.warn(`[seo-ai] ${model} fallback:`, innerErr);
+    const aiRes = await callAdminGemini({
+      supabase,
+      prompt,
+      temperature: 0.65
+    });
+
+    if (aiRes && aiRes.ok && aiRes.text) {
+      const cleaned = String(aiRes.text).replace(/```json/gi, '').replace(/```/g, '').trim();
+      const parsed = JSON.parse(cleaned);
+      if (parsed && parsed.shortDescription && parsed.fullDescription) {
+        return {
+          shortDescription: String(parsed.shortDescription).trim(),
+          fullDescription: String(parsed.fullDescription).trim(),
+          seoTitle: String(parsed.seoTitle || smartFallback.seoTitle).trim(),
+          seoDescription: String(parsed.seoDescription || smartFallback.seoDescription).trim(),
+          seoKeywords: String(parsed.seoKeywords || smartFallback.seoKeywords).trim(),
+          source: 'gemini'
+        };
       }
     }
   } catch (err) {

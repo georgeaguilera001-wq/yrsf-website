@@ -22,6 +22,7 @@ import {
   DEFAULT_CAPTAIN_HOURLY_RATE
 } from './pricing.js';
 import { buildSmartBoatSeoCopy } from './seo-boat-generator.js';
+import { callAdminGemini } from '../services/admin-ai-cloud.js';
 
 // ─── Well-Known South Florida Marina Shorthand Expansion ─────────────────────
 
@@ -371,64 +372,7 @@ export function computeAgentPricingTiers(rawTiers = [], {
   };
 }
 
-// ─── Gemini API Key & Model Discovery Helpers ────────────────────────────────
-
-let cachedModelsList = null;
-
-function extractGeminiKey(settingVal) {
-  let apiKey = settingVal?.key || settingVal?.value || settingVal;
-  if (typeof apiKey === 'string') {
-    apiKey = apiKey.trim();
-    if (apiKey.startsWith('{')) {
-      try {
-        const p = JSON.parse(apiKey);
-        apiKey = p.key || p.value || apiKey;
-      } catch {}
-    }
-    if (apiKey.startsWith('"') && apiKey.endsWith('"')) {
-      apiKey = apiKey.slice(1, -1);
-    }
-  }
-  return typeof apiKey === 'string' ? apiKey.trim() : '';
-}
-
-async function resolveGeminiModels(apiKey) {
-  if (cachedModelsList && cachedModelsList.length > 0) return cachedModelsList;
-  const preferredOrder = [
-    'gemini-2.5-flash',
-    'gemini-2.0-flash',
-    'gemini-2.5-pro',
-    'gemini-1.5-flash',
-    'gemini-1.5-pro'
-  ];
-  try {
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${apiKey}`);
-    if (res.ok) {
-      const data = await res.json();
-      const available = (data.models || [])
-        .filter(m =>
-          Array.isArray(m.supportedGenerationMethods) &&
-          m.supportedGenerationMethods.includes('generateContent') &&
-          m.name.includes('gemini') &&
-          !m.name.includes('vision') &&
-          !m.name.includes('embedding') &&
-          !m.name.includes('tts') &&
-          !m.name.includes('image')
-        )
-        .map(m => m.name.replace('models/', ''));
-
-      if (available.length > 0) {
-        const ranked = [
-          ...preferredOrder.filter(p => available.includes(p)),
-          ...available.filter(a => !preferredOrder.includes(a))
-        ];
-        cachedModelsList = ranked;
-        return ranked;
-      }
-    }
-  } catch {}
-  return preferredOrder;
-}
+// (All Gemini AI calls are executed server-side via callAdminGemini)
 
 // ─── Deterministic Fallback Parser (Offline / No-Key Safety Net) ─────────────
 
@@ -707,18 +651,6 @@ export async function extractBoatsFromWhatsApp({
 } = {}) {
   const usedSlugs = new Set((existingSlugs || []).map(s => String(s || '').toLowerCase()).filter(Boolean));
 
-  let apiKey = '';
-  try {
-    if (supabase) {
-      const { data: setting } = await supabase
-        .from('site_settings')
-        .select('value')
-        .eq('key', 'gemini_api_key')
-        .maybeSingle();
-      apiKey = extractGeminiKey(setting?.value);
-    }
-  } catch {}
-
   let rawBoats = null;
   let extractedOwner = {
     owner_name: defaultOwnerName || '',
@@ -726,7 +658,7 @@ export async function extractBoatsFromWhatsApp({
   };
   let aiSource = 'smart-parser';
 
-  if (apiKey && apiKey !== 'YOUR_GEMINI_API_KEY') {
+  if (supabase) {
     const prompt = `You are the Senior Yacht Fleet Onboarding AI Agent for "Yacht Rentals of South Florida" (YRSF) in Miami & Fort Lauderdale.
 The broker/admin has pasted a raw WhatsApp message (and/or pricing screenshot) sent by a boat owner or fleet manager.
 The message may contain ONE yacht OR MULTIPLE yachts, and may be written in English, Spanish, or Spanglish.
@@ -820,25 +752,15 @@ Return ONLY valid raw JSON matching this exact schema:
       }
     }
 
-    const models = await resolveGeminiModels(apiKey);
-    for (const model of models) {
-      try {
-        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ role: 'user', parts }],
-            generationConfig: {
-              temperature: 0.2,
-              responseMimeType: 'application/json'
-            }
-          })
-        });
-
-        if (!res.ok) continue;
-        const json = await res.json();
-        const rawText = json?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-        const cleaned = rawText.replace(/```json/gi, '').replace(/```/g, '').trim();
+    try {
+      const aiRes = await callAdminGemini({
+        supabase,
+        parts,
+        temperature: 0.2,
+        responseMimeType: 'application/json'
+      });
+      if (aiRes && aiRes.ok && aiRes.text) {
+        const cleaned = String(aiRes.text).replace(/```json/gi, '').replace(/```/g, '').trim();
         const parsed = JSON.parse(cleaned);
         if (parsed && Array.isArray(parsed.boats) && parsed.boats.length > 0) {
           rawBoats = parsed.boats;
@@ -848,12 +770,11 @@ Return ONLY valid raw JSON matching this exact schema:
               owner_contact: defaultOwnerContact || String(parsed.owner.owner_contact || '').trim()
             };
           }
-          aiSource = `gemini (${model})`;
-          break;
+          aiSource = `gemini (${aiRes.model || 'server'})`;
         }
-      } catch (err) {
-        console.warn(`[whatsapp-boat-agent] ${model} attempt failed:`, err);
       }
+    } catch (err) {
+      console.warn('[whatsapp-boat-agent] Server Gemini attempt failed:', err);
     }
   }
 

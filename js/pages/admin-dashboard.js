@@ -22,6 +22,20 @@ import { buildSmartBoatSeoCopy, generateAiBoatSeoCopy } from '../utils/seo-boat-
 import { openWhatsAppBoatAgentModal, renderEmbeddedWhatsAppAgentBannerHtml } from '../components/whatsapp-boat-modal.js';
 import { normalizeAmenities, pickAmenityIcon, buildBoatSpecs } from '../utils/whatsapp-boat-agent.js';
 import { initPostCharterAlertController, computeClientBookingWindow } from '../components/post-charter-alerts.js';
+import {
+  callAdminGemini,
+  listAdminDriveFolder,
+  listAdminDropboxFolder,
+  downloadAdminDropboxFile,
+  getAdminSecretsStatus,
+  saveAdminSecrets
+} from '../services/admin-ai-cloud.js';
+import {
+  initQuotePdfBuilder,
+  openPrintQuoteFallback,
+  buildQuoteProposalHtml,
+  buildQuoteWhatsAppText
+} from '../components/quote-pdf-builder.js';
 
 // Expose showToast & supabase globally
 window.showToast = showToast;
@@ -419,7 +433,11 @@ return; // Redirect in progress
   window.hasPermission = (moduleName, actionName = 'access') => {
     if (window.isSuperAdminUser || !window.currentStaffPermissions) return true;
 
-    const modPerm = window.currentStaffPermissions[moduleName];
+    const modPerm =
+      window.currentStaffPermissions[moduleName] ||
+      (moduleName === 'quotes'
+        ? (window.currentStaffPermissions.bookings || window.currentStaffPermissions.crm)
+        : null);
     if (!modPerm) return false;
 
     if (actionName === 'access') {
@@ -815,6 +833,10 @@ return; // Redirect in progress
         if (!loaded.bookings) { window.initBookingsSection(); loaded.bookings = true; }
         else { loadBookings(); }
         break;
+      case 'quotes':
+        await initStandaloneQuotesSection();
+        loaded.quotes = true;
+        break;
       case 'partners':
         if (!loaded.partners) { initPartnerSection(); loaded.partners = true; }
         break;
@@ -850,6 +872,107 @@ return; // Redirect in progress
         break;
     }
   }
+
+  function getQuoteBuilderController() {
+    if (!window.__yrsfQuotePdfBuilder) {
+      window.__yrsfQuotePdfBuilder = initQuotePdfBuilder({
+        supabase,
+        getBoatsList: () => {
+          if (typeof fleetCache !== 'undefined' && Array.isArray(fleetCache) && fleetCache.length > 0) return fleetCache;
+          if (Array.isArray(window.fleetCache) && window.fleetCache.length > 0) return window.fleetCache;
+          if (typeof allAdminBoatsCache !== 'undefined' && Array.isArray(allAdminBoatsCache) && allAdminBoatsCache.length > 0) return allAdminBoatsCache;
+          return [];
+        },
+        ensureBoatsLoaded: async () => {
+          const hasBoats =
+            (typeof fleetCache !== 'undefined' && Array.isArray(fleetCache) && fleetCache.length > 0) ||
+            (Array.isArray(window.fleetCache) && window.fleetCache.length > 0) ||
+            (typeof allAdminBoatsCache !== 'undefined' && Array.isArray(allAdminBoatsCache) && allAdminBoatsCache.length > 0);
+          if (!hasBoats) {
+            try {
+              const all = await getAllBoats();
+              if (Array.isArray(all) && all.length > 0) {
+                window.fleetCache = all;
+                if (typeof fleetCache !== 'undefined') fleetCache = all;
+              }
+            } catch (e) {
+              console.warn('Quote builder getAllBoats error:', e);
+            }
+          }
+        },
+        showToast
+      });
+    }
+    return window.__yrsfQuotePdfBuilder;
+  }
+
+  async function initStandaloneQuotesSection() {
+    const qb = getQuoteBuilderController();
+    await qb.mountStandaloneSection();
+
+    const topDlBtn = document.getElementById('standalone-top-download-pdf-btn');
+    if (topDlBtn && !topDlBtn.dataset.bound) {
+      topDlBtn.dataset.bound = 'true';
+      topDlBtn.addEventListener('click', () => qb.triggerPdfDownload(topDlBtn));
+    }
+
+    const topPrintBtn = document.getElementById('standalone-top-print-pdf-btn');
+    if (topPrintBtn && !topPrintBtn.dataset.bound) {
+      topPrintBtn.dataset.bound = 'true';
+      topPrintBtn.addEventListener('click', () => {
+        const st = qb.getState();
+        if (!st.selectedBoats || st.selectedBoats.length === 0) {
+          showToast('Select at least 1 yacht first to print or save as PDF.', 'warning');
+          return;
+        }
+        openPrintQuoteFallback(buildQuoteProposalHtml(st), 'YRSF_Charter_Quote');
+      });
+    }
+
+    const topWaBtn = document.getElementById('standalone-top-copy-wa-btn');
+    if (topWaBtn && !topWaBtn.dataset.bound) {
+      topWaBtn.dataset.bound = 'true';
+      topWaBtn.addEventListener('click', () => {
+        const txt = buildQuoteWhatsAppText(qb.getState());
+        if (!txt) {
+          showToast('Select at least 1 yacht first to copy quote pricing.', 'warning');
+          return;
+        }
+        navigator.clipboard.writeText(txt);
+        showToast('✓ Copied WhatsApp quote pricing summary!', 'success');
+      });
+    }
+  }
+
+  window.openQuoteBuilderSection = async function(prefill = null) {
+    showSection('quotes');
+    const qb = getQuoteBuilderController();
+    await qb.mountStandaloneSection();
+    if (prefill && typeof prefill === 'object') {
+      const st = qb.getState();
+      if (prefill.customerName !== undefined) st.customerName = prefill.customerName;
+      if (prefill.customerPhone !== undefined) st.customerPhone = prefill.customerPhone;
+      if (prefill.customerEmail !== undefined) st.customerEmail = prefill.customerEmail;
+      if (prefill.charterDate !== undefined) st.charterDate = prefill.charterDate;
+      if (prefill.startTime !== undefined) st.startTime = prefill.startTime;
+      if (prefill.guestCount !== undefined) st.guestCount = String(prefill.guestCount);
+      if (prefill.boatId) {
+        st.selectedBoats = [];
+        qb.addBoatToQuote(prefill.boatId);
+      }
+      qb.rerenderAllBuilderContainers();
+    }
+  };
+
+  window.openQuoteBuilderFromModal = async function() {
+    const qb = getQuoteBuilderController();
+    await qb.syncFromBookingModalForm({ resetBoats: false });
+    if (typeof window.closeBookingModal === 'function') {
+      window.closeBookingModal();
+    }
+    showSection('quotes');
+    qb.rerenderAllBuilderContainers();
+  };
 
   function initPartnerSection() {
     // --- 1. Unlisted Secret Broker & Partner Catalog (+10% All-In Markup) ---
@@ -2437,25 +2560,6 @@ return; // Redirect in progress
 
     async function generateSmartPricing(promptText, captainRate, imageData) {
       try {
-        const { data: setting } = await supabase.from('site_settings').select('value').eq('key', 'gemini_api_key').single();
-        let apiKey = setting?.value?.key || setting?.value;
-        
-        // Robust extraction in case the value was double-stringified in the database
-        if (typeof apiKey === 'string') {
-          apiKey = apiKey.trim();
-          if (apiKey.startsWith('{')) {
-             try { apiKey = JSON.parse(apiKey).key || apiKey; } catch(e) {}
-          }
-          if (apiKey.startsWith('"') && apiKey.endsWith('"')) {
-             apiKey = apiKey.slice(1, -1);
-          }
-        }
-        
-        if (!apiKey || apiKey === 'YOUR_GEMINI_API_KEY') {
-           showToast('Gemini API Key not configured in site settings.', 'error');
-           return false;
-        }
-
         const systemPrompt = `You are a smart data extraction assistant. The user will give you natural language pricing rules or an image of a pricing sheet.
 Return ONLY a valid JSON object matching exactly this schema:
 {
@@ -2496,75 +2600,30 @@ EXTRACTION RULES:
           });
         }
 
-        // Dynamically fetch supported models for this API key
-        let supportedModels = [];
-        try {
-          const modelsRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${apiKey}`);
-          if (modelsRes.ok) {
-            const modelsData = await modelsRes.json();
-            // Filter for models that support generateContent and contain "gemini-1.5" or "gemini"
-            supportedModels = modelsData.models
-              .filter(m => m.supportedGenerationMethods.includes('generateContent') && m.name.includes('gemini'))
-              .map(m => m.name.replace('models/', ''));
+        const aiRes = await callAdminGemini({
+          supabase,
+          parts,
+          temperature: 0.2,
+          responseMimeType: 'application/json'
+        });
+
+        if (!aiRes || !aiRes.ok) {
+          if (aiRes && aiRes.configured === false) {
+            showToast('Gemini API Key is not configured yet. Add a new key in General Settings → AI & Cloud Media Keys.', 'error');
+            return false;
           }
-        } catch (e) {
-          console.warn("Could not fetch models list", e);
+          throw new Error(aiRes?.error || 'Gemini AI is currently busy. Please try again in a few seconds.');
         }
 
-        // Fallback if dynamic fetch fails
-        if (supportedModels.length === 0) {
-          supportedModels = ['gemini-1.5-flash', 'gemini-1.5-pro', 'gemini-1.0-pro'];
-        }
-        
-        console.log("Attempting Gemini API with models:", supportedModels);
-
-        let res = null;
-        let lastErrorText = '';
-
-        for (const model of supportedModels) {
-          try {
-            res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                contents: [{ role: 'user', parts: parts }]
-              })
-            });
-
-            if (res.ok) {
-              break;
-            } else {
-              lastErrorText = await res.text();
-              console.warn(`Gemini model ${model} error (${res.status}), trying fallback...`, lastErrorText);
-              await new Promise(r => setTimeout(r, 400));
-            }
-          } catch (e) {
-            lastErrorText = e.message;
-          }
-        }
-
-        if (!res || !res.ok) {
-          let actualErrorMsg = "Gemini AI is currently busy. Please try again in a few seconds.";
-          try {
-            let errObj = {}; if (lastErrorText && lastErrorText !== 'undefined') { try { errObj = JSON.parse(lastErrorText); } catch(e) {} }
-            if (errObj.error && errObj.error.message) {
-              actualErrorMsg = errObj.error.message;
-            }
-          } catch(e) {
-            // failed to parse JSON error, fallback to generic message
-          }
-          throw new Error(actualErrorMsg);
-        }
-        let json = {}; try { const t = await res.text(); if (t && t !== 'undefined') json = JSON.parse(t); } catch(e) {}
-        const textRes = json.candidates[0].content.parts[0].text;
-        
+        const textRes = aiRes.text || '';
         let parsed;
         try {
-          const cleaned = textRes.replace(/```json/g, '').replace(/```/g, '').trim();
-          if (cleaned && cleaned !== 'undefined') { try { parsed = JSON.parse(cleaned); } catch(e) {} }
+          const cleaned = textRes.replace(/```json/gi, '').replace(/```/g, '').trim();
+          if (cleaned && cleaned !== 'undefined') parsed = JSON.parse(cleaned);
         } catch (e) {
-          throw new Error("Could not parse AI response as JSON");
+          throw new Error('Could not parse AI response as JSON');
         }
+        if (!parsed) throw new Error('Could not parse AI response as JSON');
 
         if (parsed.tiers) {
           window.__pricingTiers = parsed.tiers.map((t, idx) => {
@@ -3419,36 +3478,6 @@ EXTRACTION RULES:
         }
         if (!link.startsWith('http')) link = 'https://' + link;
 
-        const GOOGLE_KEY = 'AIzaSyDtEp1y-e-nV6HYM6S8H4qDU1ksb8DMFvM';
-        
-        async function getDropboxAccessToken() {
-          if (window._cachedDropboxToken && Date.now() < window._dropboxTokenExpiry) {
-            return window._cachedDropboxToken;
-          }
-          const APP_KEY = 'kmjfb3ppc5ehe08';
-          const APP_SECRET = '79dyuepoujk7o3i';
-          const REFRESH_TOKEN = 'oAZiFQJtSo4AAAAAAAAAAcyEQA0jHAYk2dZrIyIYictEe9_kHiLxe_OGnZCDkfV8';
-          
-          const authHeader = 'Basic ' + btoa(`${APP_KEY}:${APP_SECRET}`);
-          const res = await fetch('https://api.dropboxapi.com/oauth2/token', {
-            method: 'POST',
-            headers: {
-              'Authorization': authHeader,
-              'Content-Type': 'application/x-www-form-urlencoded'
-            },
-            body: `grant_type=refresh_token&refresh_token=${REFRESH_TOKEN}`
-          });
-          if (!res.ok) {
-            throw new Error('Dropbox auto-renewal failed: ' + await res.text());
-          }
-          const data = await res.json();
-          window._cachedDropboxToken = data.access_token;
-          window._dropboxTokenExpiry = Date.now() + ((data.expires_in - 300) * 1000);
-          return window._cachedDropboxToken;
-        }
-
-        const DROPBOX_TOKEN = link.includes('dropbox.com') ? await getDropboxAccessToken() : null;
-
         importCloudBtn.disabled = true;
         const originalBtnHtml = importCloudBtn.innerHTML;
         importCloudBtn.innerHTML = `<span class="admin-spinner w-4 h-4"></span> Connecting...`;
@@ -3459,23 +3488,19 @@ EXTRACTION RULES:
             const match = link.match(/folders\/([a-zA-Z0-9_-]+)/);
             if (!match) throw new Error('Could not extract folder ID from Google Drive URL. Ensure it looks like https://drive.google.com/drive/folders/ABC...');
             const folderId = match[1];
-            const res = await fetch(`https://www.googleapis.com/drive/v3/files?q='${folderId}'+in+parents&fields=files(id,name,mimeType)&key=${GOOGLE_KEY}`);
-            if (!res.ok) throw new Error('Google Drive API error: ' + await res.text());
-            const data = await res.json();
-            const driveFiles = (data.files || []).filter(f => f.mimeType.startsWith('image/'));
-            
-            if (driveFiles.length === 0) {
+            const driveFiles = await listAdminDriveFolder(folderId, { supabase });
+
+            if (!driveFiles || driveFiles.length === 0) {
               throw new Error('No image files found in that Google Drive folder.');
             }
 
             showToast(`Found ${driveFiles.length} photos in Google Drive...`, 'info', 4000);
-            
-            // Attach Google Drive direct view URLs
+
             const drivePhotos = driveFiles.map(f => ({
-              url: `https://lh3.googleusercontent.com/d/${f.id}=w1600`,
+              url: f.url || `https://lh3.googleusercontent.com/d/${f.id}=w1600`,
               alt_text: f.name
             }));
-            
+
             currentPhotos.push(...drivePhotos);
             renderPhotoManager();
 
@@ -3486,73 +3511,23 @@ EXTRACTION RULES:
             showToast(`✓ Imported ${driveFiles.length} Google Drive photos! Remember to click Save Changes.`, 'success', 6000);
 
           } else if (link.includes('dropbox.com')) {
-            let entries = [];
-            let token = DROPBOX_TOKEN || await getDropboxAccessToken();
-            let res = await fetch('https://api.dropboxapi.com/2/files/list_folder', {
-              method: 'POST',
-              headers: {
-                'Authorization': `Bearer ${token}`,
-                'Content-Type': 'application/json'
-              },
-              body: JSON.stringify({ path: "", shared_link: { url: link } })
-            });
-
-            if (!res.ok) {
-              if (res.status === 401) {
-                window._cachedDropboxToken = null;
-                token = await getDropboxAccessToken();
-                res = await fetch('https://api.dropboxapi.com/2/files/list_folder', {
-                  method: 'POST',
-                  headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ path: "", shared_link: { url: link } })
-                });
-              }
-              if (!res.ok) throw new Error('Dropbox API error (' + res.status + '): ' + await res.text());
-            }
-
-            let data = await res.json();
-            entries = entries.concat(data.entries || []);
-
-            while (data.has_more && data.cursor) {
-              const contRes = await fetch('https://api.dropboxapi.com/2/files/list_folder/continue', {
-                method: 'POST',
-                headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
-                body: JSON.stringify({ cursor: data.cursor })
-              });
-              if (!contRes.ok) break;
-              data = await contRes.json();
-              entries = entries.concat(data.entries || []);
-            }
-
-            const rawFiles = entries.filter(f => f['.tag'] === 'file' && f.name.match(/\.(jpg|jpeg|png|gif|webp|heic|mov|mp4)$/i));
-            if (rawFiles.length === 0) {
+            const rawFiles = await listAdminDropboxFolder(link, { supabase });
+            if (!rawFiles || rawFiles.length === 0) {
               throw new Error('No image/video files found in that Dropbox folder.');
             }
 
             showToast(`Transferring ${rawFiles.length} Dropbox items...`, 'info', 4000);
-            
-            // Transfer Dropbox files to Supabase Storage in parallel batches of 4
+
             const BATCH_SIZE = 4;
             let successCount = 0;
 
             for (let i = 0; i < rawFiles.length; i += BATCH_SIZE) {
               const batch = rawFiles.slice(i, i + BATCH_SIZE);
               if (cloudStatus) cloudStatus.textContent = `Transferring ${i + 1}-${Math.min(i + BATCH_SIZE, rawFiles.length)} / ${rawFiles.length}...`;
-              
+
               await Promise.all(batch.map(async (f) => {
                 try {
-                  let currentToken = await getDropboxAccessToken();
-                  const dlRes = await fetch('https://content.dropboxapi.com/2/sharing/get_shared_link_file', {
-                    method: 'POST',
-                    headers: {
-                      'Authorization': `Bearer ${currentToken}`,
-                      'Dropbox-API-Arg': JSON.stringify({ url: link, path: "/" + f.name })
-                    }
-                  });
-
-                  if (!dlRes.ok) return;
-
-                  const rawBlob = await dlRes.blob();
+                  const rawBlob = await downloadAdminDropboxFile(link, f.name, { supabase });
                   const optimized = await compressRasterImageBlob(rawBlob, f.name);
                   let cleanName = f.name.replace(/[^a-zA-Z0-9.\-_]/g, '');
                   if (optimized.ext) {
@@ -4592,10 +4567,89 @@ EXTRACTION RULES:
       document.getElementById('setting-instagram-embed').value = settings.instagram_embed_code?.value || '';
       document.getElementById('setting-adsense-enabled').checked = settings.adsense_enabled?.value === true;
       document.getElementById('setting-adsense-pub-id').value = settings.adsense_publisher_id?.value || '';
+      const quoKeyEl = document.getElementById('setting-quo-api-key');
+      if (quoKeyEl) quoKeyEl.value = settings.quo_api_key?.value || '';
+      const quoPhoneEl = document.getElementById('setting-quo-phone');
+      if (quoPhoneEl) quoPhoneEl.value = settings.quo_phone?.value || '';
+
+      loadAdminAiCloudSecretsUI();
     } catch (error) {
       console.error('Error loading settings:', error);
     }
   }
+
+  function applySecretsStatusToUi(status) {
+    const pill = document.getElementById('ai-secrets-status-pill');
+    const gemLabel = document.getElementById('status-gemini-key');
+    const drvLabel = document.getElementById('status-drive-key');
+    const dbxLabel = document.getElementById('status-dropbox-key');
+
+    if (gemLabel) {
+      gemLabel.textContent = status?.gemini?.configured
+        ? `(Active: ${status.gemini.masked})`
+        : '(Not set)';
+    }
+    if (drvLabel) {
+      drvLabel.textContent = status?.googleDrive?.masked
+        ? `(Active: ${status.googleDrive.masked})`
+        : '(Public folder fallback active)';
+    }
+    if (dbxLabel) {
+      dbxLabel.textContent = status?.dropbox?.configured
+        ? `(Active: ${status.dropbox.masked})`
+        : '(Not set)';
+    }
+    if (pill) {
+      if (status?.gemini?.configured) {
+        pill.textContent = 'Encrypted Vault Active';
+        pill.className = 'px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold';
+      } else {
+        pill.textContent = 'Awaiting New Gemini Key';
+        pill.className = 'px-3 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold';
+      }
+    }
+  }
+
+  async function loadAdminAiCloudSecretsUI() {
+    try {
+      const status = await getAdminSecretsStatus({ supabase });
+      applySecretsStatusToUi(status);
+    } catch (err) {
+      console.warn('Could not load encrypted vault status:', err);
+    }
+  }
+
+  window.saveAdminAiCloudSecrets = async function() {
+    const btn = document.getElementById('save-vault-secrets-btn');
+    const orig = btn ? btn.innerHTML : '';
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = `<span class="admin-spinner w-4 h-4"></span> Encrypting...`;
+    }
+    try {
+      const payload = {
+        geminiApiKey: document.getElementById('setting-vault-gemini-key')?.value?.trim() || '',
+        googleDriveApiKey: document.getElementById('setting-vault-drive-key')?.value?.trim() || '',
+        dropboxAppKey: document.getElementById('setting-vault-dropbox-key')?.value?.trim() || '',
+        dropboxAppSecret: document.getElementById('setting-vault-dropbox-secret')?.value?.trim() || '',
+        dropboxRefreshToken: document.getElementById('setting-vault-dropbox-refresh')?.value?.trim() || ''
+      };
+      const status = await saveAdminSecrets(payload, { supabase });
+      ['setting-vault-gemini-key', 'setting-vault-drive-key', 'setting-vault-dropbox-key', 'setting-vault-dropbox-secret', 'setting-vault-dropbox-refresh'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+      });
+      applySecretsStatusToUi(status);
+      showToast('✓ Server keys encrypted & saved securely!', 'success');
+    } catch (err) {
+      showToast(err.message || 'Failed to save encrypted keys.', 'error');
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = orig;
+      }
+    }
+  };
 
   document.getElementById('settings-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -8787,346 +8841,23 @@ EXTRACTION RULES:
       if (pdfBtn) {
         pdfBtn.classList.remove('hidden');
         pdfBtn.style.display = 'flex';
-        
-        pdfBtn.addEventListener('click', (e) => {
+
+        pdfBtn.addEventListener('click', async (e) => {
           e.preventDefault();
           e.stopPropagation();
 
-          const custName = document.getElementById('book-cust-name')?.value?.trim() || 'Valued Guest';
-          const custEmail = document.getElementById('book-cust-email')?.value?.trim() || '';
-          const custPhone = document.getElementById('book-cust-phone')?.value?.trim() || '';
+          const qb = getQuoteBuilderController();
+          const hasExistingSelected = qb.getState().selectedBoats.length > 0;
+          await qb.syncFromBookingModalForm({ resetBoats: !hasExistingSelected });
 
-          const boatSearchInput = document.getElementById('book-boat-search-input');
-          const boatSelect = document.getElementById('book-boat-select');
-          const boatId = boatSelect?.value || '';
-          let boatName = boatSearchInput?.value?.trim() || '';
-          if (!boatName && boatSelect && boatSelect.selectedIndex >= 0) {
-            boatName = boatSelect.options[boatSelect.selectedIndex]?.text || '';
-          }
-          if (!boatName || boatName === '-- Select Boat --') boatName = 'Luxury Yacht Charter';
-
-          const date = document.getElementById('book-date')?.value || new Date().toLocaleDateString('sv-SE');
-          const time = document.getElementById('book-time')?.value || '12:00 PM';
-          const duration = document.getElementById('book-duration')?.value || '4';
-          const guests = document.getElementById('book-guests')?.value || '1';
-          const total = document.getElementById('book-price')?.value || '0';
-
-          const issuedEl = document.getElementById('pdf-date-issued');
-          const custNameEl = document.getElementById('pdf-cust-name');
-          const custContactEl = document.getElementById('pdf-cust-contact');
-          const boatNameEl = document.getElementById('pdf-boat-name');
-          const charterDateEl = document.getElementById('pdf-charter-date');
-          const durationEl = document.getElementById('pdf-duration');
-          const totalPriceEl = document.getElementById('pdf-total-price');
-
-          if (issuedEl) issuedEl.textContent = `Issued: ${new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`;
-          if (custNameEl) custNameEl.textContent = custName;
-          if (custContactEl) custContactEl.textContent = `${custPhone} ${custEmail ? '| ' + custEmail : ''}`;
-          if (boatNameEl) boatNameEl.textContent = boatName;
-          if (charterDateEl) charterDateEl.textContent = `${date} at ${time}`;
-          if (durationEl) durationEl.textContent = `${duration} Hours • Up to ${guests} Guests`;
-          if (totalPriceEl) totalPriceEl.textContent = `$${parseFloat(total || 0).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}`;
-
-          // Super Itemized Breakdown Math for Single Yacht
-          const durHours = parseInt(duration, 10) || 4;
-          const primaryBoatObj = (typeof fleetCache !== 'undefined' && fleetCache.length > 0) ? fleetCache.find(b => b.id === boatId) : (window.fleetCache || allAdminBoatsCache || []).find(b => b.id === boatId);
-          const captRate = parseFloat(primaryBoatObj?.captain_hourly_rate) || 75;
-          const captTotal = captRate * durHours;
-
-          const grossTotal = parseFloat(total || 0);
-          const preTaxTotal = grossTotal / 1.07;
-          const taxTotal = grossTotal - preTaxTotal;
-          let boatBasePrice = preTaxTotal - captTotal;
-          if (boatBasePrice < 0) boatBasePrice = Math.max(0, grossTotal - captTotal - taxTotal);
-
-          // Line Items
-          const tbody = document.getElementById('pdf-line-items');
-          if (tbody) {
-            let itemsHtml = `
-              <tr style="border-bottom: 1px solid #e2e8f0;">
-                <td style="padding: 12px 16px; font-size: 13px; color: #0f172a;">
-                  <strong>Yacht Rental: ${escapeHtml(boatName)}</strong>
-                  <span style="display: block; font-size: 11px; color: #64748b; margin-top: 2px;">${durHours}-Hour Private Charter &amp; Vessel Amenities</span>
-                </td>
-                <td style="padding: 12px 16px; font-size: 13px; font-weight: 700; color: #0f172a; text-align: right;">$${boatBasePrice.toFixed(2)}</td>
-              </tr>
-              <tr style="border-bottom: 1px solid #e2e8f0;">
-                <td style="padding: 12px 16px; font-size: 13px; color: #0f172a;">
-                  <strong>USCG Licensed Captain &amp; Crew Service</strong>
-                  <span style="display: block; font-size: 11px; color: #64748b; margin-top: 2px;">$${captRate}/hr x ${durHours} Hours Professional Service</span>
-                </td>
-                <td style="padding: 12px 16px; font-size: 13px; font-weight: 700; color: #0f172a; text-align: right;">$${captTotal.toFixed(2)}</td>
-              </tr>
-              <tr style="border-bottom: 1px solid #e2e8f0;">
-                <td style="padding: 12px 16px; font-size: 13px; color: #0f172a;">
-                  <strong>FL Sales &amp; Marine Operations Tax (7%)</strong>
-                  <span style="display: block; font-size: 11px; color: #64748b; margin-top: 2px;">State &amp; Local Port Operations Surcharge</span>
-                </td>
-                <td style="padding: 12px 16px; font-size: 13px; font-weight: 700; color: #0f172a; text-align: right;">$${taxTotal.toFixed(2)}</td>
-              </tr>
-            `;
-            
-            document.querySelectorAll('.addon-cb').forEach(cb => {
-              if (cb && cb.checked) {
-                const row = cb.closest('.dynamic-addon-row') || cb.parentElement;
-                const qty = row ? row.querySelector('.addon-qty') : null;
-                const priceInput = row ? row.querySelector('.addon-price-input') : null;
-                const qtyVal = qty ? (parseInt(qty.value, 10) || 1) : 1;
-                const price = priceInput ? (parseFloat(priceInput.value) || 0) : (parseFloat(cb.dataset.price) || 0);
-                const name = cb.dataset.name || 'Add-on Option';
-                if (price > 0) {
-                  itemsHtml += `
-                    <tr style="border-bottom: 1px solid #e2e8f0;">
-                      <td style="padding: 12px 16px; font-size: 13px; color: #334155;">${escapeHtml(name)} (x${qtyVal})</td>
-                      <td style="padding: 12px 16px; font-size: 13px; font-weight: 700; color: #0f172a; text-align: right;">$${(price * qtyVal).toFixed(2)}</td>
-                    </tr>
-                  `;
-                }
-              }
-            });
-
-            const customName = document.getElementById('custom-addon-name')?.value?.trim();
-            const customPrice = parseFloat(document.getElementById('custom-addon-price')?.value) || 0;
-            if (customName && customPrice > 0) {
-              itemsHtml += `
-                <tr style="border-bottom: 1px solid #e2e8f0;">
-                  <td style="padding: 12px 16px; font-size: 13px; color: #334155;">Custom: ${escapeHtml(customName)}</td>
-                  <td style="padding: 12px 16px; font-size: 13px; font-weight: 700; color: #0f172a; text-align: right;">$${customPrice.toFixed(2)}</td>
-                </tr>
-              `;
-            }
-
-            tbody.innerHTML = itemsHtml;
-          }
-
-          // Gather Multi-Yacht Options (Option 1, Option 2, Option 3, Option 4)
-          const multiBoatRows = document.querySelectorAll('.multi-boat-row');
-          const optionsList = [];
-
-          if (multiBoatRows && multiBoatRows.length > 0) {
-            multiBoatRows.forEach((row, idx) => {
-              const sel = row.querySelector('.multi-boat-select');
-              const priceInput = row.querySelector('.multi-boat-price');
-              const optBoatId = sel?.value;
-              const optBoatObj = (typeof fleetCache !== 'undefined' && fleetCache.length > 0) ? fleetCache.find(b => b.id === optBoatId) : (window.fleetCache || allAdminBoatsCache || []).find(b => b.id === optBoatId);
-              let optBoatName = optBoatObj ? `${optBoatObj.name}${optBoatObj.length_ft ? ' (' + optBoatObj.length_ft + ' FT)' : ''}` : (sel?.options[sel.selectedIndex]?.text || `Yacht Option ${idx + 1}`);
-              if (!optBoatName || optBoatName.includes('-- Select')) optBoatName = boatName || 'Luxury Yacht';
-
-              let optPrice = parseFloat(priceInput?.value) || 0;
-              if (!optPrice && optBoatId) {
-                optPrice = window.calculateBoatPriceForDuration(optBoatId, duration, date);
-              }
-              if (!optPrice) optPrice = parseFloat(total || 0);
-
-              optionsList.push({
-                optionNum: idx + 1,
-                boatName: optBoatName,
-                boatId: optBoatId,
-                date: date,
-                time: time,
-                duration: duration,
-                guests: guests,
-                totalPrice: optPrice
-              });
-            });
-          } else {
-            optionsList.push({
-              optionNum: 1,
-              boatName: boatName,
-              boatId: boatId,
-              date: date,
-              time: time,
-              duration: duration,
-              guests: guests,
-              totalPrice: parseFloat(total || 0)
-            });
-          }
-
-          const isMultiYacht = optionsList.length > 1;
-
-          const element = document.getElementById('pdf-quote-template');
-          if (!element) {
-            alert('⚠️ PDF Template missing from document.');
+          if (qb.getState().selectedBoats.length === 0) {
+            // Switch user directly to the Quote tab so they can pick 1 or more boats
+            window.switchBookingModalTab('quote');
+            showToast('Select 1 or more yachts below to generate your customer Quote PDF.', 'info');
             return;
           }
 
-          if (typeof showToast === 'function') showToast(isMultiYacht ? `📄 Generating Multi-Yacht Proposal (${optionsList.length} Boats)...` : '📄 Generating Quote PDF...', 'info');
-
-          // Render clone inside interactive Quote Preview Modal
-          const clone = element.cloneNode(true);
-          clone.id = 'pdf-quote-active-clone';
-          clone.style.display = 'block';
-          clone.style.position = 'relative';
-          clone.style.top = '0px';
-          clone.style.left = '0px';
-          clone.style.width = '100%';
-          clone.style.maxWidth = '794px';
-          clone.style.background = '#ffffff';
-          clone.style.color = '#1e293b';
-          clone.style.padding = '36px';
-          clone.style.margin = '0 auto';
-          clone.style.boxSizing = 'border-box';
-          clone.style.boxShadow = '0 10px 25px -5px rgba(0,0,0,0.1)';
-          clone.style.borderRadius = '12px';
-          clone.style.opacity = '1';
-          clone.style.visibility = 'visible';
-
-          if (isMultiYacht) {
-            const h2 = clone.querySelector('h2');
-            if (h2) h2.textContent = 'MULTI-YACHT PROPOSAL';
-
-            const boatNameElClone = clone.querySelector('#pdf-boat-name');
-            if (boatNameElClone) boatNameElClone.textContent = `${optionsList.length} Yacht Comparison Options`;
-
-            const table = clone.querySelector('table');
-            if (table) table.style.display = 'none';
-
-            let multiHtml = `
-              <div style="margin-bottom: 24px;">
-                <p style="font-size: 13px; font-weight: 700; color: #4338ca; margin: 0 0 16px 0;">We are pleased to present the following ${optionsList.length} luxury yacht options for your charter on <strong>${date}</strong>:</p>
-                
-                <div style="display: flex; flex-direction: column; gap: 14px; margin-bottom: 24px;">
-            `;
-
-            optionsList.forEach(opt => {
-              const optBoatObj = (typeof fleetCache !== 'undefined' && fleetCache.length > 0) ? fleetCache.find(b => b.id === opt.boatId) : (window.fleetCache || allAdminBoatsCache || []).find(b => b.id === opt.boatId);
-              const durH = parseInt(opt.duration, 10) || 4;
-              const cRate = parseFloat(optBoatObj?.captain_hourly_rate) || 75;
-              const cTotal = cRate * durH;
-
-              const gTotal = parseFloat(opt.totalPrice || 0);
-              const pTax = gTotal / 1.07;
-              const tTotal = gTotal - pTax;
-              let vPrice = pTax - cTotal;
-              if (vPrice < 0) vPrice = Math.max(0, gTotal - cTotal - tTotal);
-
-              multiHtml += `
-                <div style="background-color: #f8fafc; border: 1.5px solid #cbd5e1; border-radius: 12px; padding: 18px; margin-bottom: 14px;">
-                  <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 12px;">
-                    <div>
-                      <span style="background-color: #4f46e5; color: #ffffff; font-size: 10px; font-weight: 800; padding: 3px 8px; border-radius: 4px; text-transform: uppercase; letter-spacing: 0.5px;">OPTION ${opt.optionNum}</span>
-                      <h3 style="font-size: 18px; font-weight: 800; color: #0f172a; margin: 6px 0 2px 0;">${escapeHtml(opt.boatName)}</h3>
-                      <p style="font-size: 12px; color: #475569; margin: 0;">${opt.duration} Hours • ${date} at ${opt.time} • Up to ${opt.guests} Guests</p>
-                    </div>
-                    <div style="text-align: right;">
-                      <span style="font-size: 10px; font-weight: 700; color: #64748b; text-transform: uppercase; display: block;">All-Inclusive Rate</span>
-                      <span style="font-size: 22px; font-weight: 800; color: #4f46e5;">$${gTotal.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</span>
-                    </div>
-                  </div>
-
-                  <!-- Super Itemized Cost Breakdown -->
-                  <div style="background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 14px; display: flex; justify-content: space-between; gap: 12px; font-size: 11px;">
-                    <div style="flex: 1;">
-                      <span style="color: #64748b; font-weight: 600; display: block; text-transform: uppercase; font-size: 9px; letter-spacing: 0.5px;">Vessel Rental</span>
-                      <strong style="color: #0f172a; font-size: 13px;">$${vPrice.toFixed(2)}</strong>
-                    </div>
-                    <div style="flex: 1; border-left: 1px solid #f1f5f9; padding-left: 12px;">
-                      <span style="color: #64748b; font-weight: 600; display: block; text-transform: uppercase; font-size: 9px; letter-spacing: 0.5px;">Captain &amp; Crew ($${cRate}/hr)</span>
-                      <strong style="color: #0f172a; font-size: 13px;">$${cTotal.toFixed(2)}</strong>
-                    </div>
-                    <div style="flex: 1; border-left: 1px solid #f1f5f9; padding-left: 12px; text-align: right;">
-                      <span style="color: #64748b; font-weight: 600; display: block; text-transform: uppercase; font-size: 9px; letter-spacing: 0.5px;">Taxes &amp; Port Fees (7%)</span>
-                      <strong style="color: #0f172a; font-size: 13px;">$${tTotal.toFixed(2)}</strong>
-                    </div>
-                  </div>
-                </div>
-              `;
-            });
-
-            multiHtml += `
-                </div>
-
-                <table style="width: 100%; text-align: left; margin-bottom: 24px; border-collapse: collapse;">
-                  <thead>
-                    <tr style="background-color: #eef2ff; border-top: 1px solid #c7d2fe; border-bottom: 1px solid #c7d2fe;">
-                      <th style="padding: 10px 14px; font-weight: 700; font-size: 12px; color: #1e1b4b;">Option</th>
-                      <th style="padding: 10px 14px; font-weight: 700; font-size: 12px; color: #1e1b4b;">Yacht Name</th>
-                      <th style="padding: 10px 14px; font-weight: 700; font-size: 12px; color: #1e1b4b;">Duration</th>
-                      <th style="padding: 10px 14px; font-weight: 700; font-size: 12px; color: #1e1b4b; text-align: right;">Total Price</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-            `;
-
-            multiHtml += `
-                </div>
-
-                <table style="width: 100%; text-align: left; margin-bottom: 24px; border-collapse: collapse;">
-                  <thead>
-                    <tr style="background-color: #eef2ff; border-top: 1px solid #c7d2fe; border-bottom: 1px solid #c7d2fe;">
-                      <th style="padding: 10px 14px; font-weight: 700; font-size: 12px; color: #1e1b4b;">Option</th>
-                      <th style="padding: 10px 14px; font-weight: 700; font-size: 12px; color: #1e1b4b;">Yacht Name</th>
-                      <th style="padding: 10px 14px; font-weight: 700; font-size: 12px; color: #1e1b4b;">Duration</th>
-                      <th style="padding: 10px 14px; font-weight: 700; font-size: 12px; color: #1e1b4b; text-align: right;">Total Price</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-            `;
-
-            optionsList.forEach(opt => {
-              multiHtml += `
-                <tr style="border-bottom: 1px solid #e2e8f0;">
-                  <td style="padding: 10px 14px; font-size: 12px; font-weight: 800; color: #4f46e5;">Option ${opt.optionNum}</td>
-                  <td style="padding: 10px 14px; font-size: 12px; font-weight: 700; color: #0f172a;">${escapeHtml(opt.boatName)}</td>
-                  <td style="padding: 10px 14px; font-size: 12px; color: #475569;">${opt.duration} Hours (${opt.guests} Guests)</td>
-                  <td style="padding: 10px 14px; font-size: 13px; font-weight: 800; color: #0f172a; text-align: right;">$${parseFloat(opt.totalPrice || 0).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</td>
-                </tr>
-              `;
-            });
-
-            multiHtml += `
-                  </tbody>
-                </table>
-              </div>
-            `;
-
-            const termsBox = clone.querySelector('div[style*="background-color: #f8fafc"]');
-            const multiDiv = document.createElement('div');
-            multiDiv.innerHTML = multiHtml;
-            if (termsBox) {
-              clone.insertBefore(multiDiv, termsBox);
-            } else {
-              clone.appendChild(multiDiv);
-            }
-          }
-
-          // Mount clone into preview modal body and open preview popup window!
-          const previewModal = document.getElementById('quote-preview-modal');
-          const previewBody = document.getElementById('quote-preview-body');
-          if (previewModal && previewBody) {
-            previewBody.innerHTML = '';
-            previewBody.appendChild(clone);
-            previewModal.classList.remove('hidden');
-
-            const fileName = isMultiYacht ? `Multi_Yacht_Quote_${custName.replace(/\s+/g, '_')}.pdf` : `Quote_${custName.replace(/\s+/g, '_')}.pdf`;
-
-            // Wire up Download PDF Button inside Preview Window
-            const dlBtn = document.getElementById('download-quote-pdf-btn');
-            if (dlBtn) {
-              dlBtn.onclick = () => {
-                if (typeof showToast === 'function') showToast('📄 Downloading PDF Proposal File...', 'info');
-                
-                const opt = {
-                  margin:       [0.3, 0.3, 0.3, 0.3],
-                  filename:     fileName,
-                  image:        { type: 'jpeg', quality: 0.98 },
-                  html2canvas:  { scale: 2, useCORS: true, allowTaint: true, logging: false, scrollY: 0, scrollX: 0 },
-                  jsPDF:        { unit: 'in', format: 'letter', orientation: 'portrait' }
-                };
-
-                if (typeof html2pdf !== 'undefined') {
-                  html2pdf().set(opt).from(clone).save().then(() => {
-                    if (typeof showToast === 'function') showToast('✓ Quote saved to Documents!', 'success');
-                  }).catch(err => {
-                    console.error('html2pdf export error:', err);
-                    if (typeof showToast === 'function') showToast('Quote Export Error: ' + err.message, 'error');
-                  });
-                } else {
-                  alert('⚠️ PDF library is initializing. Please try downloading again in 2 seconds.');
-                }
-              };
-            }
-          }
+          qb.openPreviewModal();
         });
       }
 
@@ -11486,10 +11217,6 @@ EXTRACTION RULES:
 
   async function getGeminiAvailabilitySummary(dateStr, boatName, availability) {
     try {
-      const { data: setting } = await supabase.from('site_settings').select('value').eq('key', 'gemini_api_key').single();
-      const apiKey = setting?.value?.key || setting?.value;
-      if (!apiKey || apiKey === 'YOUR_GEMINI_API_KEY') return null;
-
       const windows = availability.freeWindows.map(w =>
         `${minsToTimeStr(w.startMins)} – ${minsToTimeStr(w.endMins)} (${Math.round((w.endMins - w.startMins) / 60 * 10) / 10} hrs)`
       ).join(', ');
@@ -11507,20 +11234,9 @@ Blocked Hours: ${availability.totalBlockedHrs} hrs
 
 Write ONLY the summary sentence(s), no extra explanation.`;
 
-      const modelsToTry = ['gemini-2.0-flash', 'gemini-1.5-flash', 'gemini-1.5-pro'];
-      for (const model of modelsToTry) {
-        try {
-          const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] })
-          });
-          if (res.ok) {
-            const json = await res.json();
-            const txt = json?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-            if (txt) return txt;
-          }
-        } catch(e) {}
+      const aiRes = await callAdminGemini({ supabase, prompt });
+      if (aiRes && aiRes.ok && aiRes.text) {
+        return aiRes.text.trim();
       }
       return null;
     } catch (e) {
@@ -11757,27 +11473,17 @@ Write ONLY the summary sentence(s), no extra explanation.`;
     let aiIntroText = `Found **${matchedBoats.length} available yacht(s)** matching your request for **${dateLabel} (${targetDateStr})** with at least **${reqDurationHrs} hours** open:`;
 
     try {
-      const { data: setting } = await supabase.from('site_settings').select('value').eq('key', 'gemini_api_key').single();
-      const apiKey = setting?.value?.key || setting?.value;
-      if (apiKey && apiKey !== 'YOUR_GEMINI_API_KEY') {
-        const boatSummaryStr = matchedBoats.map(m => `- ${m.boat.name} (${m.boat.length || 50}ft): ${minsToTimeStr(m.bestWindow.startMins)} to ${minsToTimeStr(m.bestWindow.endMins)} (${m.freeHrs} hrs free)`).join('\n');
-        const prompt = `User prompt: "${queryText}"
+      const boatSummaryStr = matchedBoats.map(m => `- ${m.boat.name} (${m.boat.length || 50}ft): ${minsToTimeStr(m.bestWindow.startMins)} to ${minsToTimeStr(m.bestWindow.endMins)} (${m.freeHrs} hrs free)`).join('\n');
+      const prompt = `User prompt: "${queryText}"
 Target Date: ${targetDateStr} (${dateLabel})
 Requested Duration: ${reqDurationHrs} hours
 Available Boats:\n${boatSummaryStr || 'None'}
 
 Write a friendly 1-2 sentence recommendation directly addressing the user.`;
 
-        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${apiKey}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] })
-        });
-        if (res.ok) {
-          const json = await res.json();
-          const txt = json?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-          if (txt) aiIntroText = txt;
-        }
+      const aiRes = await callAdminGemini({ supabase, prompt });
+      if (aiRes && aiRes.ok && aiRes.text) {
+        aiIntroText = aiRes.text.trim();
       }
     } catch (e) {}
 
@@ -12174,12 +11880,8 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
       if (quoteTab) quoteTab.classList.remove('hidden');
       if (btnQuote) btnQuote.className = activeClass;
 
-      const container = document.getElementById('multi-boat-options-container');
-      if (container && container.querySelectorAll('.multi-boat-row').length === 0) {
-        const primaryBoatId = document.getElementById('book-boat-select')?.value;
-        const primaryPrice = document.getElementById('book-price')?.value;
-        window.addMultiBoatOptionRow(primaryBoatId, primaryPrice);
-      }
+      const qb = getQuoteBuilderController();
+      qb.syncFromBookingModalForm({ resetBoats: true });
     } else if (tab === 'activity') {
       if (activityTab) activityTab.classList.remove('hidden');
       if (btnActivity) btnActivity.className = activeClass;
@@ -12625,8 +12327,8 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
 
       const pdfBtn = document.getElementById('generate-pdf-quote-btn');
       if (pdfBtn) {
-        if (b.status === 'inquiry') pdfBtn.classList.remove('hidden');
-        else pdfBtn.classList.add('hidden');
+        pdfBtn.classList.remove('hidden');
+        pdfBtn.style.display = 'flex';
       }
       
       const delBtn = document.getElementById('delete-booking-btn');
@@ -13986,19 +13688,13 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
     const addInqBtn = document.getElementById('add-inquiry-btn');
     if (addInqBtn && !addInqBtn.hasAttribute('data-bound')) {
       addInqBtn.setAttribute('data-bound', 'true');
-      addInqBtn.addEventListener('click', () => {
-        const form = document.getElementById('book-form');
-        if (form) form.reset();
-        const bookingId = document.getElementById('booking-id');
-        if (bookingId) bookingId.value = '';
-        const statusEl = document.getElementById('book-status');
-        if (statusEl) { statusEl.value = 'inquiry'; statusEl.dispatchEvent(new Event('change')); }
-        const modal = document.getElementById('booking-modal');
-        if (modal) {
-          modal.classList.remove('hidden');
-          modal.style.display = 'flex';
+      addInqBtn.addEventListener('click', async () => {
+        if (typeof window.openNewBookingModal === 'function') {
+          await window.openNewBookingModal({ status: 'inquiry', leadStatus: 'Draft Quote' });
+          if (typeof window.switchBookingModalTab === 'function') {
+            window.switchBookingModalTab('quote');
+          }
         }
-        document.body.style.overflow = 'hidden';
       });
     }
 
@@ -14059,41 +13755,15 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
     // Setup Draft Quote button
     const draftBtn = document.getElementById('cp-draft-quote-btn');
     if (draftBtn) {
-      draftBtn.onclick = () => {
-        // Close the customer profile modal
+      draftBtn.onclick = async () => {
         document.getElementById('customer-profile-modal').classList.add('hidden');
-
-        // Directly open and populate the booking modal (same modal used by add-booking-btn)
-        const form = document.getElementById('book-form');
-        if (form) form.reset();
-
-        const bookingIdEl = document.getElementById('booking-id');
-        if (bookingIdEl) bookingIdEl.value = '';
-
-        // Set status to inquiry first so the status-dependent fields render correctly
-        const statusEl = document.getElementById('book-status');
-        if (statusEl) {
-          statusEl.value = 'inquiry';
-          statusEl.dispatchEvent(new Event('change'));
+        if (typeof window.openQuoteBuilderSection === 'function') {
+          await window.openQuoteBuilderSection({
+            customerName: c.name || '',
+            customerEmail: c.email !== '-' ? c.email : '',
+            customerPhone: c.phone !== '-' ? c.phone : ''
+          });
         }
-
-        // Populate customer fields
-        setTimeout(() => {
-          const nameEl = document.getElementById('book-cust-name');
-          if (nameEl) nameEl.value = c.name || '';
-          const emailEl = document.getElementById('book-cust-email');
-          if (emailEl) emailEl.value = c.email !== '-' ? c.email : '';
-          const phoneEl = document.getElementById('book-cust-phone');
-          if (phoneEl) phoneEl.value = c.phone !== '-' ? c.phone : '';
-        }, 50);
-
-        // Open the modal
-        const modal = document.getElementById('booking-modal');
-        if (modal) {
-          modal.classList.remove('hidden');
-          modal.style.display = 'flex';
-        }
-        document.body.style.overflow = 'hidden';
       };
     }
 
@@ -14367,7 +14037,7 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
     const settings = await getAllSettings();
     const kInput = document.getElementById('setting-quo-api-key');
     const pInput = document.getElementById('setting-quo-phone');
-    if (kInput && settings.quo_api_key) kInput.value = settings.quo_api_key.value || '0a17aaecd376f44708bc17d8e42e06acc4b215605f24451cce99a10a55bb5500';
+    if (kInput && settings.quo_api_key) kInput.value = settings.quo_api_key.value || '';
     if (pInput && settings.quo_phone) pInput.value = settings.quo_phone.value || '';
   }
   // Auto-redirect to last active module or default

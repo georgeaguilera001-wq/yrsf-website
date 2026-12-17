@@ -35,6 +35,22 @@ module.exports = async (req, res) => {
   }
 
   try {
+    const action =
+      (req.query && req.query.action) ||
+      (req.body && typeof req.body === 'object' && req.body.action) ||
+      '';
+
+    const { handleAdminAiCloudAction, verifyAdminAuth } = require('../lib/admin-ai-cloud-handler');
+
+    if (action) {
+      return await handleAdminAiCloudAction(req, res, String(action));
+    }
+
+    const auth = await verifyAdminAuth(req);
+    if (!auth.ok) {
+      return res.status(auth.status).json({ error: auth.error });
+    }
+
     const targetUrl = req.query.url;
     if (!targetUrl) return res.status(400).json({ error: 'Missing url parameter' });
     if (!isSafePublicUrl(targetUrl)) {

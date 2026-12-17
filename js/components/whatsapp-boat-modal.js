@@ -19,6 +19,11 @@ import {
   formatStandardBoatName
 } from '../utils/whatsapp-boat-agent.js';
 import { DEFAULT_CAPTAIN_HOURLY_RATE, DEFAULT_MARKUP_RATE } from '../utils/pricing.js';
+import {
+  listAdminDriveFolder,
+  listAdminDropboxFolder,
+  downloadAdminDropboxFile
+} from '../services/admin-ai-cloud.js';
 
 // ─── Shared Client-Side WebP Image Optimizer ─────────────────────────────────
 
@@ -64,34 +69,6 @@ export async function compressBoatImageBlob(blob, origName = 'photo.jpg') {
 
 // ─── Reusable Cloud Folder / Gallery Photo Puller ────────────────────────────
 
-async function getDropboxAccessToken() {
-  if (typeof window !== 'undefined' && window._cachedDropboxToken && Date.now() < window._dropboxTokenExpiry) {
-    return window._cachedDropboxToken;
-  }
-  const APP_KEY = 'kmjfb3ppc5ehe08';
-  const APP_SECRET = '79dyuepoujk7o3i';
-  const REFRESH_TOKEN = 'oAZiFQJtSo4AAAAAAAAAAcyEQA0jHAYk2dZrIyIYictEe9_kHiLxe_OGnZCDkfV8';
-
-  const authHeader = 'Basic ' + btoa(`${APP_KEY}:${APP_SECRET}`);
-  const res = await fetch('https://api.dropboxapi.com/oauth2/token', {
-    method: 'POST',
-    headers: {
-      Authorization: authHeader,
-      'Content-Type': 'application/x-www-form-urlencoded'
-    },
-    body: `grant_type=refresh_token&refresh_token=${REFRESH_TOKEN}`
-  });
-  if (!res.ok) {
-    throw new Error('Dropbox token renewal failed: ' + await res.text());
-  }
-  const data = await res.json();
-  if (typeof window !== 'undefined') {
-    window._cachedDropboxToken = data.access_token;
-    window._dropboxTokenExpiry = Date.now() + ((data.expires_in - 300) * 1000);
-  }
-  return data.access_token;
-}
-
 export async function pullPhotosFromCloudLink(rawLink, {
   supabase,
   getAdminAuthHeaders,
@@ -108,22 +85,18 @@ export async function pullPhotosFromCloudLink(rawLink, {
     return [{ url: link, alt_text: 'Yacht Photo' }];
   }
 
-  // 2. Google Drive Folder or File URL
+  // 2. Google Drive Folder or File URL (routed via server proxy with zero-API-key fallback)
   if (link.includes('drive.google.com')) {
-    const GOOGLE_KEY = 'AIzaSyDtEp1y-e-nV6HYM6S8H4qDU1ksb8DMFvM';
     const folderMatch = link.match(/folders\/([a-zA-Z0-9_-]+)/);
     if (folderMatch) {
       onProgress('Scanning Google Drive folder...');
       const folderId = folderMatch[1];
-      const res = await fetch(`https://www.googleapis.com/drive/v3/files?q='${folderId}'+in+parents&fields=files(id,name,mimeType)&key=${GOOGLE_KEY}`);
-      if (!res.ok) throw new Error('Google Drive folder access failed (make sure folder sharing is "Anyone with the link").');
-      const data = await res.json();
-      const driveFiles = (data.files || []).filter(f => f.mimeType && f.mimeType.startsWith('image/'));
-      if (driveFiles.length === 0) {
+      const driveFiles = await listAdminDriveFolder(folderId, { supabase });
+      if (!driveFiles || driveFiles.length === 0) {
         throw new Error('No image files found inside that Google Drive folder.');
       }
       return driveFiles.map(f => ({
-        url: `https://lh3.googleusercontent.com/d/${f.id}=w1600`,
+        url: f.url || `https://lh3.googleusercontent.com/d/${f.id}=w1600`,
         alt_text: f.name || 'Yacht Photo'
       }));
     }
@@ -138,45 +111,11 @@ export async function pullPhotosFromCloudLink(rawLink, {
     throw new Error('Could not find a folder or file ID in that Google Drive URL.');
   }
 
-  // 3. Dropbox Shared Folder URL
+  // 3. Dropbox Shared Folder URL (routed via authenticated server proxy)
   if (link.includes('dropbox.com')) {
     onProgress('Connecting to Dropbox...');
-    let token = await getDropboxAccessToken();
-    let res = await fetch('https://api.dropboxapi.com/2/files/list_folder', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({ path: '', shared_link: { url: link } })
-    });
-
-    if (!res.ok && res.status === 401) {
-      if (typeof window !== 'undefined') window._cachedDropboxToken = null;
-      token = await getDropboxAccessToken();
-      res = await fetch('https://api.dropboxapi.com/2/files/list_folder', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ path: '', shared_link: { url: link } })
-      });
-    }
-    if (!res.ok) throw new Error('Dropbox folder read failed (' + res.status + ').');
-
-    let data = await res.json();
-    let entries = [...(data.entries || [])];
-    while (data.has_more && data.cursor) {
-      const contRes = await fetch('https://api.dropboxapi.com/2/files/list_folder/continue', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ cursor: data.cursor })
-      });
-      if (!contRes.ok) break;
-      data = await contRes.json();
-      entries = entries.concat(data.entries || []);
-    }
-
-    const rawFiles = entries.filter(f => f['.tag'] === 'file' && /\.(jpg|jpeg|png|webp|gif|mp4|mov)$/i.test(f.name));
-    if (rawFiles.length === 0) throw new Error('No photos found in that Dropbox folder.');
+    const rawFiles = await listAdminDropboxFolder(link, { supabase });
+    if (!rawFiles || rawFiles.length === 0) throw new Error('No photos found in that Dropbox folder.');
 
     const uploaded = [];
     const BATCH_SIZE = 4;
@@ -185,16 +124,7 @@ export async function pullPhotosFromCloudLink(rawLink, {
       onProgress(`Transferring Dropbox photos ${i + 1}–${Math.min(i + BATCH_SIZE, rawFiles.length)} of ${rawFiles.length}...`);
       await Promise.all(batch.map(async (f) => {
         try {
-          const currentToken = await getDropboxAccessToken();
-          const dlRes = await fetch('https://content.dropboxapi.com/2/sharing/get_shared_link_file', {
-            method: 'POST',
-            headers: {
-              Authorization: `Bearer ${currentToken}`,
-              'Dropbox-API-Arg': JSON.stringify({ url: link, path: '/' + f.name })
-            }
-          });
-          if (!dlRes.ok) return;
-          const rawBlob = await dlRes.blob();
+          const rawBlob = await downloadAdminDropboxFile(link, f.name, { supabase });
           const optimized = await compressBoatImageBlob(rawBlob, f.name);
           let cleanName = f.name.replace(/[^a-zA-Z0-9.\-_]/g, '');
           if (optimized.ext) {
