@@ -7,7 +7,9 @@
  *     (e.g. 2, 3, 4, 6, 8 hours) so the customer can compare durations and choose.
  *  3. Keep every boat's pricing table 100% separate when 2+ boats are included
  *     (never summing multiple boats into a single combined grand total).
- *  4. Preview live and export a reliable, CORS-safe branded PDF + Print/WhatsApp summary.
+ *  4. Generate a pixel-perfect, mathematically centered native vector Letter PDF via jsPDF
+ *     (completely immune to Windows DPI scaling, scroll offsets, or html2canvas shifts),
+ *     plus live preview, Print-to-PDF, and WhatsApp summary copy.
  */
 
 import { escapeHtml } from '../utils/dom.js';
@@ -33,9 +35,27 @@ export function formatMoney(val, showCents = false) {
   });
 }
 
+/**
+ * Sanitizes text for jsPDF built-in Helvetica (WinAnsi / Latin-1) so dashes,
+ * bullets, smart quotes, and accented names never render garbled glyphs.
+ */
+export function sanitizePdfText(raw) {
+  return String(raw ?? '')
+    .replace(/[\u2013\u2014\u2212]/g, '-')
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/\u2022/g, '|')
+    .replace(/\u2026/g, '...')
+    .replace(/\u00A0/g, ' ')
+    // Strip non-Latin-1 emojis/symbols unsupported by standard Helvetica
+    .replace(/[^\x20-\x7E\xA1-\xFF]/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
 export function resolveDayKeyFromConfig(charterDate = '', rateTier = 'auto') {
   if (rateTier && rateTier !== 'auto' && rateTier !== 'both') {
-    if (rateTier === 'weekday') return { dayKey: 'price_wed', label: 'Weekday (Mon–Thu) Rates' };
+    if (rateTier === 'weekday') return { dayKey: 'price_wed', label: 'Weekday (Mon-Thu) Rates' };
     if (rateTier === 'friday') return { dayKey: 'price_fri', label: 'Friday Rates' };
     if (rateTier === 'saturday') return { dayKey: 'price_sat', label: 'Saturday Rates' };
     if (rateTier === 'sunday') return { dayKey: 'price_sun', label: 'Sunday Rates' };
@@ -78,7 +98,6 @@ function getTierBaseBoatPrice(tierRow, dayKey) {
   const base = tierRow.price ? parseFloat(tierRow.price) : 0;
   if (base > 0) return base;
 
-  // Fallback to first positive day column on the row
   for (const k of ['price_mon', 'price_tue', 'price_wed', 'price_thu', 'price_fri', 'price_sat', 'price_sun']) {
     const v = parseFloat(tierRow[k]) || 0;
     if (v > 0) return v;
@@ -103,19 +122,6 @@ export function getBoatPrimaryPhotoUrl(boat) {
   return chosen.url;
 }
 
-/**
- * Computes all available duration pricing rows for a single yacht.
- * Each row has:
- *  - durationHours (e.g. 4, 6, 8)
- *  - label (e.g. "4 Hours")
- *  - vesselPrice (retail vessel portion before tax)
- *  - captainFee (captainHourlyRate * durationHours)
- *  - charterSubtotal (vesselPrice + captainFee — i.e. retail pre-tax rate)
- *  - weekdaySubtotal / weekendSubtotal (when rateTier === 'both')
- *  - taxAmount (7% FL tax)
- *  - totalWithTax (charterSubtotal + taxAmount)
- *  - depositAmount (50% of effective total)
- */
 export function extractBoatDurationOptions(boat, {
   charterDate = '',
   rateTier = 'auto',
@@ -193,7 +199,7 @@ export function extractBoatDurationOptions(boat, {
     }
   }
 
-  // 3. Fallback: boat_hourly_rate across standard charter durations (4, 6, 8 hrs)
+  // 3. Fallback: boat_hourly_rate across standard charter durations
   if (rowsByHours.size === 0 && (boatHourlyRate > 0 || parseFloat(boat.price) > 0)) {
     const defaultDurs = [2, 3, 4, 6, 8].filter(h => h >= minDur);
     const dursToUse = defaultDurs.length > 0 ? defaultDurs : [4, 6, 8];
@@ -311,9 +317,9 @@ function getBoatIncludedList(boat) {
 }
 
 /**
- * Generates pure, self-styled HTML for the Customer Quote Proposal PDF.
+ * Generates pure, centered HTML for the on-screen Preview & Print-to-PDF view.
  * Every selected boat is rendered as its own independent option card with its own
- * duration/hours pricing table — boats are NEVER combined into one summed price.
+ * centered, equal-column duration pricing table.
  */
 export function buildQuoteProposalHtml(state) {
   const {
@@ -377,7 +383,7 @@ export function buildQuoteProposalHtml(state) {
         const specsPills = [lengthBadge, capBadge, cabinsBadge]
           .filter(Boolean)
           .map(
-            s => `<span style="display:inline-block; padding:3px 9px; border-radius:999px; background:#f1f5f9; color:#0f172a; font-size:10.5px; font-weight:700; margin-right:5px;">${escapeHtml(s)}</span>`
+            s => `<span style="display:inline-block; padding:3px 9px; border-radius:999px; background:#e2e8f0; color:#0f172a; font-size:10.5px; font-weight:700; margin-right:5px;">${escapeHtml(s)}</span>`
           )
           .join('');
 
@@ -385,12 +391,14 @@ export function buildQuoteProposalHtml(state) {
         let tableRowsHtml = '';
 
         if (compareWeekdayWeekend) {
+          const numCols = showDeposit ? 3 : 2;
+          const numColWidth = `${Math.floor(62 / numCols)}%`;
           tableHeaderHtml = `
             <tr style="background:#0b1528; color:#ffffff;">
-              <th style="padding:9px 12px; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:0.5px; text-align:left;">Duration</th>
-              <th style="padding:9px 12px; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:0.5px; text-align:right;">Weekday (Mon–Thu)${includeTax ? ' Total' : ''}</th>
-              <th style="padding:9px 12px; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:0.5px; text-align:right;">Weekend (Fri–Sun)${includeTax ? ' Total' : ''}</th>
-              ${showDeposit ? `<th style="padding:9px 12px; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:0.5px; text-align:right;">50% Deposit</th>` : ''}
+              <th style="width:38%; padding:10px 12px; font-size:10.5px; font-weight:700; text-transform:uppercase; letter-spacing:0.5px; text-align:left; vertical-align:middle;">Charter Duration</th>
+              <th style="width:${numColWidth}; padding:10px 8px; font-size:10.5px; font-weight:700; text-transform:uppercase; letter-spacing:0.5px; text-align:center; vertical-align:middle; border-left:1px solid #1e293b;">Weekday (Mon–Thu)</th>
+              <th style="width:${numColWidth}; padding:10px 8px; font-size:10.5px; font-weight:700; text-transform:uppercase; letter-spacing:0.5px; text-align:center; vertical-align:middle; border-left:1px solid #1e293b;">Weekend (Fri–Sun)</th>
+              ${showDeposit ? `<th style="width:${numColWidth}; padding:10px 8px; font-size:10.5px; font-weight:700; text-transform:uppercase; letter-spacing:0.5px; text-align:center; vertical-align:middle; border-left:1px solid #1e293b;">50% Deposit</th>` : ''}
             </tr>
           `;
           tableRowsHtml = enabledDurations.map((d, rIdx) => {
@@ -400,31 +408,33 @@ export function buildQuoteProposalHtml(state) {
               : `${formatMoney(d.weekdayDeposit)} – ${formatMoney(d.weekendDeposit)}`;
             return `
               <tr style="background:${zebra}; border-bottom:1px solid #e2e8f0;">
-                <td style="padding:10px 12px; font-size:13px; font-weight:800; color:#0f172a;">
+                <td style="padding:10px 12px; font-size:13px; font-weight:800; color:#0f172a; vertical-align:middle;">
                   ${escapeHtml(d.label)}
                   ${d.isPopular ? `<span style="margin-left:6px; padding:2px 6px; border-radius:4px; background:#e0f2fe; color:#0369a1; font-size:9.5px; font-weight:800; text-transform:uppercase;">Popular</span>` : ''}
-                  <span style="display:block; font-size:10.5px; font-weight:500; color:#64748b; margin-top:1px;">Includes Vessel &amp; Licensed Captain</span>
+                  <span style="display:block; font-size:10.5px; font-weight:500; color:#64748b; margin-top:2px;">Includes Vessel &amp; Licensed Captain</span>
                 </td>
-                <td style="padding:10px 12px; font-size:13.5px; font-weight:800; color:#0f172a; text-align:right;">
+                <td style="padding:10px 8px; font-size:13px; font-weight:800; color:#0f172a; text-align:center; vertical-align:middle; border-left:1px solid #e2e8f0; font-variant-numeric:tabular-nums; white-space:nowrap;">
                   ${formatMoney(d.weekdayEffectiveTotal, true)}
-                  ${includeTax ? `<span style="display:block; font-size:10px; font-weight:500; color:#64748b;">(${formatMoney(d.weekdaySubtotal)} + 7% tax)</span>` : ''}
+                  ${includeTax ? `<span style="display:block; font-size:9.5px; font-weight:500; color:#64748b;">(${formatMoney(d.weekdaySubtotal)} + tax)</span>` : ''}
                 </td>
-                <td style="padding:10px 12px; font-size:13.5px; font-weight:800; color:#0b1528; text-align:right;">
+                <td style="padding:10px 8px; font-size:13px; font-weight:800; color:#0b1528; text-align:center; vertical-align:middle; border-left:1px solid #e2e8f0; font-variant-numeric:tabular-nums; white-space:nowrap;">
                   ${formatMoney(d.weekendEffectiveTotal, true)}
-                  ${includeTax ? `<span style="display:block; font-size:10px; font-weight:500; color:#64748b;">(${formatMoney(d.weekendSubtotal)} + 7% tax)</span>` : ''}
+                  ${includeTax ? `<span style="display:block; font-size:9.5px; font-weight:500; color:#64748b;">(${formatMoney(d.weekendSubtotal)} + tax)</span>` : ''}
                 </td>
-                ${showDeposit ? `<td style="padding:10px 12px; font-size:12.5px; font-weight:700; color:#0284c7; text-align:right;">${depRange}</td>` : ''}
+                ${showDeposit ? `<td style="padding:10px 8px; font-size:12.5px; font-weight:800; color:#0284c7; text-align:center; vertical-align:middle; border-left:1px solid #e2e8f0; font-variant-numeric:tabular-nums; white-space:nowrap;">${depRange}</td>` : ''}
               </tr>
             `;
           }).join('');
         } else {
+          const numCols = 1 + (includeTax ? 2 : 0) + (showDeposit ? 1 : 0);
+          const numColWidth = `${(64 / numCols).toFixed(2)}%`;
           tableHeaderHtml = `
             <tr style="background:#0b1528; color:#ffffff;">
-              <th style="padding:9px 12px; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:0.5px; text-align:left;">Charter Duration</th>
-              <th style="padding:9px 12px; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:0.5px; text-align:right;">Charter Rate</th>
-              ${includeTax ? `<th style="padding:9px 12px; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:0.5px; text-align:right;">7% FL Tax</th>` : ''}
-              <th style="padding:9px 12px; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:0.5px; text-align:right;">${includeTax ? 'Total Price' : 'Charter Total'}</th>
-              ${showDeposit ? `<th style="padding:9px 12px; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:0.5px; text-align:right;">50% Deposit</th>` : ''}
+              <th style="width:36%; padding:10px 12px; font-size:10.5px; font-weight:700; text-transform:uppercase; letter-spacing:0.5px; text-align:left; vertical-align:middle;">Charter Duration</th>
+              ${includeTax ? `<th style="width:${numColWidth}; padding:10px 8px; font-size:10.5px; font-weight:700; text-transform:uppercase; letter-spacing:0.5px; text-align:center; vertical-align:middle; border-left:1px solid #1e293b;">Charter Rate</th>` : ''}
+              ${includeTax ? `<th style="width:${numColWidth}; padding:10px 8px; font-size:10.5px; font-weight:700; text-transform:uppercase; letter-spacing:0.5px; text-align:center; vertical-align:middle; border-left:1px solid #1e293b;">7% FL Tax</th>` : ''}
+              <th style="width:${numColWidth}; padding:10px 8px; font-size:10.5px; font-weight:700; text-transform:uppercase; letter-spacing:0.5px; text-align:center; vertical-align:middle; border-left:1px solid #1e293b;">${includeTax ? 'Total Price' : 'Charter Total'}</th>
+              ${showDeposit ? `<th style="width:${numColWidth}; padding:10px 8px; font-size:10.5px; font-weight:700; text-transform:uppercase; letter-spacing:0.5px; text-align:center; vertical-align:middle; border-left:1px solid #1e293b;">50% Deposit</th>` : ''}
             </tr>
           `;
           tableRowsHtml = enabledDurations.map((d, rIdx) => {
@@ -434,15 +444,15 @@ export function buildQuoteProposalHtml(state) {
               : 'Includes Vessel & Licensed Captain';
             return `
               <tr style="background:${zebra}; border-bottom:1px solid #e2e8f0;">
-                <td style="padding:10px 12px; font-size:13px; font-weight:800; color:#0f172a;">
+                <td style="padding:10px 12px; font-size:13px; font-weight:800; color:#0f172a; vertical-align:middle;">
                   ${escapeHtml(d.label)}
                   ${d.isPopular ? `<span style="margin-left:6px; padding:2px 6px; border-radius:4px; background:#e0f2fe; color:#0369a1; font-size:9.5px; font-weight:800; text-transform:uppercase;">Popular</span>` : ''}
-                  <span style="display:block; font-size:10.5px; font-weight:500; color:#64748b; margin-top:1px;">${escapeHtml(subBreakdown)}</span>
+                  <span style="display:block; font-size:10.5px; font-weight:500; color:#64748b; margin-top:2px;">${escapeHtml(subBreakdown)}</span>
                 </td>
-                <td style="padding:10px 12px; font-size:12.5px; font-weight:700; color:#334155; text-align:right;">${formatMoney(d.charterSubtotal, true)}</td>
-                ${includeTax ? `<td style="padding:10px 12px; font-size:12px; font-weight:600; color:#64748b; text-align:right;">${formatMoney(d.taxAmount, true)}</td>` : ''}
-                <td style="padding:10px 12px; font-size:14px; font-weight:800; color:#0b1528; text-align:right;">${formatMoney(d.effectiveClientTotal, true)}</td>
-                ${showDeposit ? `<td style="padding:10px 12px; font-size:12.5px; font-weight:800; color:#0284c7; text-align:right;">${formatMoney(d.depositAmount, true)}</td>` : ''}
+                ${includeTax ? `<td style="padding:10px 8px; font-size:12.5px; font-weight:700; color:#334155; text-align:center; vertical-align:middle; border-left:1px solid #e2e8f0; font-variant-numeric:tabular-nums; white-space:nowrap;">${formatMoney(d.charterSubtotal, true)}</td>` : ''}
+                ${includeTax ? `<td style="padding:10px 8px; font-size:12px; font-weight:600; color:#64748b; text-align:center; vertical-align:middle; border-left:1px solid #e2e8f0; font-variant-numeric:tabular-nums; white-space:nowrap;">${formatMoney(d.taxAmount, true)}</td>` : ''}
+                <td style="padding:10px 8px; font-size:13.5px; font-weight:800; color:#0b1528; text-align:center; vertical-align:middle; border-left:1px solid #e2e8f0; font-variant-numeric:tabular-nums; white-space:nowrap;">${formatMoney(d.effectiveClientTotal, true)}</td>
+                ${showDeposit ? `<td style="padding:10px 8px; font-size:12.5px; font-weight:800; color:#0284c7; text-align:center; vertical-align:middle; border-left:1px solid #e2e8f0; font-variant-numeric:tabular-nums; white-space:nowrap;">${formatMoney(d.depositAmount, true)}</td>` : ''}
               </tr>
             `;
           }).join('');
@@ -452,10 +462,9 @@ export function buildQuoteProposalHtml(state) {
 
         return `
           <div class="pdf-yacht-card" style="page-break-inside:avoid; break-inside:avoid; border:1.5px solid #cbd5e1; border-radius:14px; overflow:hidden; margin-bottom:20px; background:#ffffff;">
-            <!-- Yacht Card Header -->
             <div style="display:flex; gap:16px; padding:16px; background:#f8fafc; border-bottom:1px solid #e2e8f0; align-items:center;">
               ${photoUrl ? `
-                <div style="width:136px; height:96px; border-radius:10px; overflow:hidden; flex-shrink:0; background:#0b1528; border:1px solid #cbd5e1;">
+                <div style="width:136px; height:94px; border-radius:10px; overflow:hidden; flex-shrink:0; background:#0b1528; border:1px solid #cbd5e1;">
                   <img src="${escapeHtml(photoUrl)}" alt="${escapeHtml(boatTitle)}" crossorigin="anonymous" style="width:100%; height:100%; object-fit:cover; display:block;" />
                 </div>
               ` : ''}
@@ -474,21 +483,19 @@ export function buildQuoteProposalHtml(state) {
               </div>
             </div>
 
-            <!-- Included Highlights Strip -->
             <div style="padding:9px 16px; background:#ffffff; border-bottom:1px solid #f1f5f9; font-size:11px; color:#334155;">
               <strong style="color:#0f172a; text-transform:uppercase; font-size:10px; letter-spacing:0.5px; margin-right:6px;">Included Aboard:</strong>
               ${includedItems.map(item => escapeHtml(item)).join('  •  ')}
             </div>
 
-            <!-- Hourly Duration Pricing Table for THIS Boat Only -->
-            <div style="padding:14px 16px 14px 16px;">
+            <div style="padding:14px 16px;">
               <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:8px;">
                 <span style="font-size:11px; font-weight:800; color:#0b1528; text-transform:uppercase; letter-spacing:0.6px;">
                   Choose Your Charter Duration — ${escapeHtml(boatTitle)}
                 </span>
                 ${!includeTax ? `<span style="font-size:10.5px; color:#64748b; font-weight:600;">*7% FL sales tax applies at booking</span>` : ''}
               </div>
-              <table style="width:100%; border-collapse:collapse; border:1px solid #e2e8f0; border-radius:8px; overflow:hidden;">
+              <table style="width:100%; table-layout:fixed; border-collapse:collapse; border:1px solid #cbd5e1;">
                 <thead>${tableHeaderHtml}</thead>
                 <tbody>${tableRowsHtml}</tbody>
               </table>
@@ -499,12 +506,11 @@ export function buildQuoteProposalHtml(state) {
       }).join('');
 
   return `
-    <div id="yrsf-quote-pdf-document" style="width:794px; max-width:100%; background:#ffffff; color:#0f172a; padding:34px 36px; font-family:'Helvetica Neue', Arial, Helvetica, sans-serif; box-sizing:border-box; line-height:1.4;">
-      <!-- Top Branded Header -->
+    <div id="yrsf-quote-pdf-document" style="width:760px; max-width:100%; margin:0 auto; background:#ffffff; color:#0f172a; padding:32px 34px; font-family:'Helvetica Neue', Arial, Helvetica, sans-serif; box-sizing:border-box; line-height:1.4;">
       <div style="display:flex; justify-content:space-between; align-items:flex-start; padding-bottom:18px; margin-bottom:20px; border-bottom:3px solid #0b1528;">
         <div>
-          <img src="/img/logo-wide.png" alt="Yacht Rentals of South Florida" style="height:44px; width:auto; object-fit:contain; margin-bottom:10px; display:block;" />
-          <div style="font-size:19px; font-weight:900; color:#0b1528; letter-spacing:0.4px;">${escapeHtml(headerTitle)}</div>
+          <img src="/img/logo-wide.png" alt="Yacht Rentals of South Florida" style="height:42px; width:auto; object-fit:contain; margin-bottom:10px; display:block;" />
+          <div style="font-size:18px; font-weight:900; color:#0b1528; letter-spacing:0.4px;">${escapeHtml(headerTitle)}</div>
           <div style="font-size:11.5px; color:#64748b; margin-top:2px;">Issued ${escapeHtml(issuedDateStr)} • Direct Private Yacht Concierge</div>
         </div>
         <div style="text-align:right; font-size:12px; color:#334155;">
@@ -516,8 +522,7 @@ export function buildQuoteProposalHtml(state) {
         </div>
       </div>
 
-      <!-- Client & Charter Summary Box -->
-      <div class="pdf-avoid-break" style="display:flex; justify-content:space-between; gap:16px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:12px; padding:14px 18px; margin-bottom:16px;">
+      <div class="pdf-avoid-break" style="display:flex; justify-content:space-between; gap:16px; background:#f8fafc; border:1px solid #cbd5e1; border-radius:12px; padding:14px 18px; margin-bottom:16px;">
         <div style="flex:1;">
           <div style="font-size:10px; font-weight:800; color:#64748b; text-transform:uppercase; letter-spacing:0.8px; margin-bottom:3px;">Prepared Exclusively For</div>
           <div style="font-size:16px; font-weight:800; color:#0f172a;">${escapeHtml(customerName || 'Valued Guest')}</div>
@@ -534,7 +539,6 @@ export function buildQuoteProposalHtml(state) {
         </div>
       </div>
 
-      <!-- Intro & Optional Concierge Note -->
       <p style="margin:0 0 14px 0; font-size:12.5px; color:#334155;">
         ${escapeHtml(introText)}
       </p>
@@ -544,10 +548,8 @@ export function buildQuoteProposalHtml(state) {
         </div>
       ` : ''}
 
-      <!-- Per-Yacht Separate Option Cards -->
       ${yachtCardsHtml}
 
-      <!-- How to Reserve & Terms Footer -->
       <div class="pdf-avoid-break" style="page-break-inside:avoid; break-inside:avoid; background:#0b1528; color:#ffffff; border-radius:12px; padding:14px 18px; margin-top:8px;">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:16px; margin-bottom:6px;">
           <div style="font-size:13px; font-weight:800; color:#38bdf8;">Ready to Lock In Your Yacht &amp; Hours?</div>
@@ -561,9 +563,6 @@ export function buildQuoteProposalHtml(state) {
   `;
 }
 
-/**
- * Generates a clean text / WhatsApp message summary with each boat's separate hourly pricing.
- */
 export function buildQuoteWhatsAppText(state) {
   const {
     customerName = '',
@@ -632,11 +631,11 @@ export function buildQuoteWhatsAppText(state) {
   return lines.join('\n');
 }
 
-// ─── Image Inlining & Bulletproof PDF Export Helpers ─────────────────────────
+// ─── Image Loading & Canvas Normalization for Vector jsPDF ───────────────────
 
-const _inlinedImageCache = new Map();
+const _rawDataUrlCache = new Map();
 
-async function blobToDataUrl(blob) {
+function blobToDataUrl(blob) {
   return new Promise((resolve) => {
     const reader = new FileReader();
     reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : '');
@@ -645,12 +644,11 @@ async function blobToDataUrl(blob) {
   });
 }
 
-async function resolveImageAsDataUrl(rawSrc, { supabase } = {}) {
+async function fetchImageDataUrl(rawSrc, { supabase } = {}) {
   if (!rawSrc || typeof rawSrc !== 'string') return '';
   if (rawSrc.startsWith('data:image/')) return rawSrc;
-  if (_inlinedImageCache.has(rawSrc)) return _inlinedImageCache.get(rawSrc);
+  if (_rawDataUrlCache.has(rawSrc)) return _rawDataUrlCache.get(rawSrc);
 
-  // 1. Try direct browser CORS/same-origin fetch first (works for /img/logo-wide.png, /api/boat-image, Supabase storage)
   try {
     const absUrl = rawSrc.startsWith('/') ? `${window.location.origin}${rawSrc}` : rawSrc;
     const res = await fetch(absUrl, { mode: 'cors', credentials: 'omit' });
@@ -659,18 +657,17 @@ async function resolveImageAsDataUrl(rawSrc, { supabase } = {}) {
       if (blob && blob.type && blob.type.startsWith('image/')) {
         const dataUrl = await blobToDataUrl(blob);
         if (dataUrl) {
-          _inlinedImageCache.set(rawSrc, dataUrl);
+          _rawDataUrlCache.set(rawSrc, dataUrl);
           return dataUrl;
         }
       }
     }
   } catch {}
 
-  // 2. Server-side image_data_url proxy fallback (handles Google Drive lh3.googleusercontent.com etc.)
   if (/^https?:\/\//i.test(rawSrc)) {
     const proxied = await fetchAdminImageDataUrl(rawSrc, { supabase });
     if (proxied) {
-      _inlinedImageCache.set(rawSrc, proxied);
+      _rawDataUrlCache.set(rawSrc, proxied);
       return proxied;
     }
   }
@@ -678,34 +675,714 @@ async function resolveImageAsDataUrl(rawSrc, { supabase } = {}) {
   return '';
 }
 
-async function inlineImagesInsideElement(rootEl, { supabase } = {}) {
-  const imgs = Array.from(rootEl.querySelectorAll('img'));
-  await Promise.all(imgs.map(async (img) => {
-    const src = img.getAttribute('src') || '';
-    if (!src || src.startsWith('data:image/')) return;
-    const dataUrl = await resolveImageAsDataUrl(src, { supabase });
-    if (dataUrl) {
-      img.setAttribute('src', dataUrl);
-      img.removeAttribute('crossorigin');
-    } else {
-      // Prevent tainted canvas or broken image icon in PDF
-      const wrapper = img.parentElement;
-      if (wrapper && wrapper.style && wrapper.style.width === '136px') {
-        wrapper.style.display = 'none';
-      } else {
-        img.style.display = 'none';
-      }
-    }
-  }));
+/**
+ * Converts any image (including WebP/AVIF/PNG/JPEG) into a jsPDF-ready JPEG or PNG
+ * with exact aspect ratio handling (`contain` for logos, rounded `cover` crop for yacht photos).
+ */
+async function prepareRasterSlotForPdf(rawSrc, {
+  mode = 'cover', // 'cover' | 'contain'
+  slotW = 116,
+  slotH = 78,
+  radiusPt = 6,
+  supabase
+} = {}) {
+  if (typeof document === 'undefined') return null;
+  const dataUrl = await fetchImageDataUrl(rawSrc, { supabase });
+  if (!dataUrl) return null;
 
-  // Wait for decoded images
-  await Promise.all(imgs.map(img => {
-    if (img.style.display === 'none') return Promise.resolve();
-    if (typeof img.decode === 'function') {
-      return img.decode().catch(() => {});
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const natW = img.naturalWidth || img.width || 1;
+        const natH = img.naturalHeight || img.height || 1;
+        const scale = 3; // 3x DPI for crisp retina print
+
+        if (mode === 'contain') {
+          const ratio = Math.min(slotW / natW, slotH / natH);
+          const drawWPt = Math.max(1, Math.round(natW * ratio * 10) / 10);
+          const drawHPt = Math.max(1, Math.round(natH * ratio * 10) / 10);
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(drawWPt * scale));
+          canvas.height = Math.max(1, Math.round(drawHPt * scale));
+          const ctx = canvas.getContext('2d');
+          // White backdrop so dark/transparent logo pixels render cleanly in PDF
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          resolve({
+            dataUrl: canvas.toDataURL('image/png'),
+            format: 'PNG',
+            widthPt: drawWPt,
+            heightPt: drawHPt
+          });
+          return;
+        }
+
+        // 'cover' center-crop with rounded corners baked onto white card bg (#f8fafc)
+        const canvas = document.createElement('canvas');
+        const cw = Math.round(slotW * scale);
+        const ch = Math.round(slotH * scale);
+        canvas.width = cw;
+        canvas.height = ch;
+        const ctx = canvas.getContext('2d');
+
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillRect(0, 0, cw, ch);
+
+        const r = Math.round(radiusPt * scale);
+        ctx.beginPath();
+        ctx.moveTo(r, 0);
+        ctx.lineTo(cw - r, 0);
+        ctx.quadraticCurveTo(cw, 0, cw, r);
+        ctx.lineTo(cw, ch - r);
+        ctx.quadraticCurveTo(cw, ch, cw - r, ch);
+        ctx.lineTo(r, ch);
+        ctx.quadraticCurveTo(0, ch, 0, ch - r);
+        ctx.lineTo(0, r);
+        ctx.quadraticCurveTo(0, 0, r, 0);
+        ctx.closePath();
+        ctx.clip();
+
+        const imgAspect = natW / natH;
+        const slotAspect = cw / ch;
+        let sx = 0;
+        let sy = 0;
+        let sw = natW;
+        let sh = natH;
+        if (imgAspect > slotAspect) {
+          sw = natH * slotAspect;
+          sx = (natW - sw) / 2;
+        } else {
+          sh = natW / slotAspect;
+          sy = (natH - sh) / 2;
+        }
+        ctx.drawImage(img, sx, sy, sw, sh, 0, 0, cw, ch);
+
+        resolve({
+          dataUrl: canvas.toDataURL('image/jpeg', 0.92),
+          format: 'JPEG',
+          widthPt: slotW,
+          heightPt: slotH
+        });
+      } catch {
+        resolve(null);
+      }
+    };
+    img.onerror = () => resolve(null);
+    img.src = dataUrl;
+  });
+}
+
+async function ensureJsPdfConstructor() {
+  const existing = window.jspdf?.jsPDF || window.jsPDF;
+  if (typeof existing === 'function') return existing;
+
+  // Dynamically load jsPDF UMD if cached HTML didn't include the script tag yet
+  await new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = 'https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js';
+    script.onload = resolve;
+    script.onerror = () => reject(new Error('Could not load jsPDF library.'));
+    document.head.appendChild(script);
+  });
+
+  const loaded = window.jspdf?.jsPDF || window.jsPDF;
+  if (typeof loaded !== 'function') {
+    throw new Error('jsPDF constructor unavailable.');
+  }
+  return loaded;
+}
+
+/**
+ * Draws the entire multi-boat, multi-hour quote directly onto a 612 x 792 pt (US Letter)
+ * vector jsPDF document with exact 36 pt left/right symmetry and centered equal-width pricing columns.
+ */
+export function drawVectorQuotePdf(doc, state, { logoAsset = null, boatPhotoAssets = new Map() } = {}) {
+  const PAGE_W = 612; // 8.5 in * 72 pt
+  const PAGE_H = 792; // 11.0 in * 72 pt
+  const MARGIN_X = 36; // Exact 0.5 in left & 0.5 in right margins
+  const MARGIN_TOP = 32;
+  const MARGIN_BOTTOM = 34;
+  const CONTENT_W = PAGE_W - MARGIN_X * 2; // Exact 540 pt centered content width (x: 36..576)
+  const RIGHT_X = PAGE_W - MARGIN_X; // 576 pt
+  const CENTER_X = PAGE_W / 2; // 306 pt
+
+  const {
+    customerName = 'Valued Guest',
+    customerPhone = '',
+    customerEmail = '',
+    charterDate = '',
+    startTime = '',
+    guestCount = '',
+    rateTier = 'auto',
+    customNote = '',
+    includeTax = true,
+    showDeposit = true,
+    showPhotos = true,
+    quoteValidityText = 'Quote valid for 48 hours, subject to yacht availability at time of deposit.',
+    selectedBoats = []
+  } = state || {};
+
+  const activeBoats = (selectedBoats || []).filter(
+    item => item && item.boat && Array.isArray(item.durations) && item.durations.some(d => d.enabled)
+  );
+  const isMultiBoat = activeBoats.length > 1;
+  const compareBoth = rateTier === 'both';
+
+  const issuedDateStr = sanitizePdfText(
+    new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+  );
+  const { label: rateTierLabelRaw } = resolveDayKeyFromConfig(charterDate, rateTier);
+  const rateTierLabel = sanitizePdfText(compareBoth ? 'Weekday & Weekend Pricing' : rateTierLabelRaw);
+  const formattedDate = sanitizePdfText(charterDate ? formatDisplayDate(charterDate) : 'Flexible Date');
+  const cleanCustName = sanitizePdfText(customerName || 'Valued Guest') || 'Valued Guest';
+  const contactStr = sanitizePdfText(
+    [customerPhone, customerEmail].map(s => String(s || '').trim()).filter(Boolean).join('  |  ')
+  );
+
+  // Helper: baseline Y to vertically center single-line text of `fontSize` inside `[boxY, boxY + boxH]`
+  const vCenterBaseline = (boxY, boxH, fontSize) => boxY + (boxH + fontSize * 0.72) / 2 - 0.4;
+
+  let cursorY = MARGIN_TOP;
+
+  function drawTopBrandHeader(compact = false) {
+    if (compact) {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(10);
+      doc.setTextColor(11, 21, 40);
+      doc.text(
+        isMultiBoat ? `YACHT RENTALS OF SOUTH FLORIDA  -  CHARTER OPTIONS (CONT.)` : 'YACHT RENTALS OF SOUTH FLORIDA  -  CHARTER QUOTE',
+        MARGIN_X,
+        cursorY + 10
+      );
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8.5);
+      doc.setTextColor(100, 116, 139);
+      doc.text(`Prepared for ${cleanCustName}  |  (305) 990-2192`, RIGHT_X, cursorY + 10, { align: 'right' });
+
+      doc.setDrawColor(11, 21, 40);
+      doc.setLineWidth(1.5);
+      doc.line(MARGIN_X, cursorY + 16, RIGHT_X, cursorY + 16);
+      cursorY += 28;
+      return;
     }
-    return Promise.resolve();
-  }));
+
+    // Left: Brand Logo (or crisp fallback wordmark) + Document Title
+    let leftTitleY = cursorY + 14;
+    if (logoAsset && logoAsset.dataUrl) {
+      doc.addImage(logoAsset.dataUrl, logoAsset.format, MARGIN_X, cursorY, logoAsset.widthPt, logoAsset.heightPt);
+      leftTitleY = cursorY + logoAsset.heightPt + 15;
+    } else {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(13);
+      doc.setTextColor(11, 21, 40);
+      doc.text('YACHT RENTALS OF SOUTH FLORIDA', MARGIN_X, cursorY + 12);
+      leftTitleY = cursorY + 28;
+    }
+
+    const docHeadline = isMultiBoat
+      ? `PRIVATE YACHT CHARTER OPTIONS (${activeBoats.length} YACHTS)`
+      : 'PRIVATE YACHT CHARTER QUOTE';
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(13);
+    doc.setTextColor(11, 21, 40);
+    doc.text(docHeadline, MARGIN_X, leftTitleY);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    doc.setTextColor(100, 116, 139);
+    doc.text(`Issued ${issuedDateStr}  |  Direct Private Yacht Concierge`, MARGIN_X, leftTitleY + 12);
+
+    // Right: Company Contact Block (right-aligned to exact RIGHT_X = 576)
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(11);
+    doc.setTextColor(11, 21, 40);
+    doc.text('Yacht Rentals of South Florida', RIGHT_X, cursorY + 11, { align: 'right' });
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    doc.setTextColor(71, 85, 105);
+    doc.text('Miami & Fort Lauderdale, FL', RIGHT_X, cursorY + 23, { align: 'right' });
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.setTextColor(15, 23, 42);
+    doc.text('Phone / WhatsApp: (305) 990-2192', RIGHT_X, cursorY + 34, { align: 'right' });
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    doc.setTextColor(71, 85, 105);
+    doc.text('www.sfyachtrentals.com  |  pay@sfyachtrentals.com', RIGHT_X, cursorY + 45, { align: 'right' });
+
+    const dividerY = Math.max(leftTitleY + 21, cursorY + 55);
+    doc.setDrawColor(11, 21, 40);
+    doc.setLineWidth(2);
+    doc.line(MARGIN_X, dividerY, RIGHT_X, dividerY);
+
+    cursorY = dividerY + 14;
+  }
+
+  drawTopBrandHeader(false);
+
+  // ── Client & Requested Charter Summary Card (x = 36, w = 540) ─────────────
+  const summaryH = contactStr ? 52 : 42;
+  doc.setFillColor(248, 250, 252);
+  doc.setDrawColor(203, 213, 225);
+  doc.setLineWidth(0.8);
+  doc.roundedRect(MARGIN_X, cursorY, CONTENT_W, summaryH, 6, 6, 'FD');
+
+  // Subtle center divider line at x = 306
+  doc.setDrawColor(226, 232, 240);
+  doc.setLineWidth(0.7);
+  doc.line(CENTER_X, cursorY + 9, CENTER_X, cursorY + summaryH - 9);
+
+  // Left half: Prepared For
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.5);
+  doc.setTextColor(100, 116, 139);
+  doc.text('PREPARED EXCLUSIVELY FOR', MARGIN_X + 14, cursorY + 14);
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(12);
+  doc.setTextColor(15, 23, 42);
+  const custLines = doc.splitTextToSize(cleanCustName, 244);
+  doc.text(custLines[0] || 'Valued Guest', MARGIN_X + 14, cursorY + 28);
+
+  if (contactStr) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    doc.setTextColor(71, 85, 105);
+    const cLines = doc.splitTextToSize(contactStr, 244);
+    doc.text(cLines[0], MARGIN_X + 14, cursorY + 41);
+  }
+
+  // Right half: Requested Charter Details
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.5);
+  doc.setTextColor(100, 116, 139);
+  doc.text('REQUESTED CHARTER DETAILS', RIGHT_X - 14, cursorY + 14, { align: 'right' });
+
+  const cleanTime = sanitizePdfText(startTime);
+  const dateAndTime = cleanTime ? `${formattedDate}  |  ${cleanTime}` : formattedDate;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10.5);
+  doc.setTextColor(11, 21, 40);
+  doc.text(dateAndTime, RIGHT_X - 14, cursorY + 28, { align: 'right' });
+
+  const guestSummary = [
+    guestCount ? `Up to ${sanitizePdfText(guestCount)} Guests` : '',
+    isMultiBoat ? `${activeBoats.length} Separate Yacht Quotes` : 'Compare Hourly Options Below'
+  ].filter(Boolean).join('  |  ');
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(71, 85, 105);
+  doc.text(guestSummary, RIGHT_X - 14, cursorY + 41, { align: 'right' });
+
+  cursorY += summaryH + 10;
+
+  // Intro line
+  const introStr = isMultiBoat
+    ? `Below are ${activeBoats.length} private yacht options for your charter. Each yacht lists its own separate hourly pricing options - simply choose your preferred yacht and duration.`
+    : 'Below are the available charter hour durations and pricing options for your private yacht charter. Simply choose the duration that best fits your plans.';
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.8);
+  doc.setTextColor(51, 65, 85);
+  const introLines = doc.splitTextToSize(introStr, CONTENT_W);
+  doc.text(introLines, MARGIN_X, cursorY + 8);
+  cursorY += introLines.length * 11 + 6;
+
+  // Optional Concierge Note
+  const cleanNote = sanitizePdfText(customNote);
+  if (cleanNote) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    const noteLines = doc.splitTextToSize(`Concierge Note: ${cleanNote}`, CONTENT_W - 24);
+    const noteBoxH = noteLines.length * 11 + 12;
+    doc.setFillColor(240, 249, 255);
+    doc.setDrawColor(186, 230, 253);
+    doc.setLineWidth(0.8);
+    doc.roundedRect(MARGIN_X, cursorY, CONTENT_W, noteBoxH, 5, 5, 'FD');
+    doc.setTextColor(15, 23, 42);
+    doc.text(noteLines, MARGIN_X + 12, cursorY + 13);
+    cursorY += noteBoxH + 10;
+  }
+
+  // ── Per-Yacht Separate Option Cards ───────────────────────────────────────
+  const CARD_PAD_X = 12;
+  const TABLE_X = MARGIN_X + CARD_PAD_X; // 48 pt
+  const TABLE_W = CONTENT_W - CARD_PAD_X * 2; // 516 pt (spans 48..564 — exact 12pt symmetry!)
+  const TABLE_RIGHT = TABLE_X + TABLE_W; // 564 pt
+  const DUR_COL_W = 196; // Left column width (48..244)
+  const NUM_ZONE_X = TABLE_X + DUR_COL_W; // 244 pt
+  const NUM_ZONE_W = TABLE_W - DUR_COL_W; // 320 pt (spans 244..564)
+
+  activeBoats.forEach((entry, idx) => {
+    const boat = entry.boat || {};
+    const enabledDurs = entry.durations.filter(d => d.enabled);
+    const photoAsset = showPhotos ? (boatPhotoAssets.get(String(entry.boatId)) || null) : null;
+    const hasPhoto = Boolean(photoAsset && photoAsset.dataUrl);
+
+    const boatName = sanitizePdfText(boat.name || 'Luxury Charter Yacht');
+    const specsText = [
+      boat.length_ft ? `${sanitizePdfText(boat.length_ft)} FT` : '',
+      boat.capacity ? `Up to ${sanitizePdfText(boat.capacity)} Guests` : '',
+      boat.cabins ? `${sanitizePdfText(boat.cabins)} Cabin${Number(boat.cabins) === 1 ? '' : 's'}` : ''
+    ].filter(Boolean).join('   |   ');
+    const marinaText = `Departure Marina: ${sanitizePdfText(boat.location || 'Miami / South Florida Marina')}`;
+    const includedText = getBoatIncludedList(boat).map(sanitizePdfText).filter(Boolean).join('  |  ');
+    const boatNoteClean = sanitizePdfText(entry.note || '');
+
+    // Pre-measure heights for exact page-break protection
+    const headerTextX = hasPhoto ? (MARGIN_X + 12 + 116 + 12) : (MARGIN_X + 14);
+    const headerAvailW = RIGHT_X - 14 - headerTextX;
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(12.5);
+    const nameLines = doc.splitTextToSize(boatName, headerAvailW);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.3);
+    const marinaLines = doc.splitTextToSize(marinaText, headerAvailW);
+
+    const textBlockH = 18 + nameLines.length * 14 + (specsText ? 13 : 0) + marinaLines.length * 10.5 + 8;
+    const topBandH = Math.max(hasPhoto ? 96 : 68, textBlockH + 12);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    const incLines = doc.splitTextToSize(`Included Aboard:  ${includedText}`, CONTENT_W - 28);
+    const incBandH = incLines.length * 10 + 10;
+
+    const tableTitleH = 16;
+    const tableHeaderH = 22;
+    const tableRowH = 31;
+    const tableTotalH = tableHeaderH + enabledDurs.length * tableRowH;
+
+    let boatNoteLines = [];
+    let boatNoteH = 0;
+    if (boatNoteClean) {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8.2);
+      boatNoteLines = doc.splitTextToSize(`Note: ${boatNoteClean}`, TABLE_W - 18);
+      boatNoteH = boatNoteLines.length * 10.5 + 10;
+    }
+
+    const cardBodyH = 10 + tableTitleH + tableTotalH + (boatNoteH ? boatNoteH + 7 : 0) + 12;
+    const totalCardH = topBandH + incBandH + cardBodyH;
+
+    // Page break BEFORE card if it wouldn't fit cleanly on the current page
+    if (cursorY + totalCardH > PAGE_H - MARGIN_BOTTOM && cursorY > 110) {
+      doc.addPage();
+      cursorY = MARGIN_TOP;
+      drawTopBrandHeader(true);
+    }
+
+    const cardY = cursorY;
+
+    // 1. Top Header Band background
+    doc.setFillColor(248, 250, 252);
+    doc.roundedRect(MARGIN_X, cardY, CONTENT_W, topBandH, 7, 7, 'F');
+    // Square off bottom corners of top band so it joins seamlessly with body
+    doc.rect(MARGIN_X, cardY + topBandH - 7, CONTENT_W, 7, 'F');
+
+    // Yacht Photo (center-cropped JPEG with rounded corners)
+    if (hasPhoto) {
+      const photoY = cardY + (topBandH - photoAsset.heightPt) / 2;
+      doc.addImage(photoAsset.dataUrl, photoAsset.format, MARGIN_X + 12, photoY, photoAsset.widthPt, photoAsset.heightPt);
+      doc.setDrawColor(203, 213, 225);
+      doc.setLineWidth(0.6);
+      doc.roundedRect(MARGIN_X + 12, photoY, photoAsset.widthPt, photoAsset.heightPt, 6, 6, 'S');
+    }
+
+    // Option Pill Badge (vertically & horizontally centered inside pill!)
+    let hy = cardY + 11;
+    const badgeLabel = isMultiBoat ? `YACHT OPTION ${idx + 1} - SEPARATE QUOTE` : 'SELECTED YACHT';
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    const badgeW = doc.getTextWidth(badgeLabel) + 14;
+    const badgeH = 15;
+    doc.setFillColor(11, 21, 40);
+    doc.roundedRect(headerTextX, hy, badgeW, badgeH, 4, 4, 'F');
+    doc.setTextColor(56, 189, 248);
+    doc.text(badgeLabel, headerTextX + badgeW / 2, vCenterBaseline(hy, badgeH, 7.5), { align: 'center' });
+
+    // Rate Tier Label on right of top band
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.setTextColor(71, 85, 105);
+    doc.text(rateTierLabel, RIGHT_X - 14, vCenterBaseline(hy, badgeH, 8), { align: 'right' });
+
+    hy += badgeH + 13;
+
+    // Yacht Title
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(12.5);
+    doc.setTextColor(15, 23, 42);
+    doc.text(nameLines, headerTextX, hy);
+    hy += nameLines.length * 14;
+
+    // Specs Line
+    if (specsText) {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.5);
+      doc.setTextColor(3, 105, 161);
+      doc.text(specsText, headerTextX, hy);
+      hy += 12.5;
+    }
+
+    // Marina Line
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.3);
+    doc.setTextColor(71, 85, 105);
+    doc.text(marinaLines, headerTextX, hy);
+
+    // Divider under Top Band
+    const incY = cardY + topBandH;
+    doc.setDrawColor(226, 232, 240);
+    doc.setLineWidth(0.7);
+    doc.line(MARGIN_X, incY, RIGHT_X, incY);
+
+    // 2. Included Aboard Strip
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    doc.setTextColor(51, 65, 85);
+    doc.text(incLines, MARGIN_X + 14, incY + 11.5);
+
+    const bodyY = incY + incBandH;
+    doc.setDrawColor(241, 245, 249);
+    doc.line(MARGIN_X, bodyY, RIGHT_X, bodyY);
+
+    // 3. Pricing Section Title
+    const titleBaselineY = bodyY + 16;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.setTextColor(11, 21, 40);
+    doc.text(`CHOOSE YOUR CHARTER DURATION  -  ${boatName.toUpperCase()}`, TABLE_X, titleBaselineY);
+
+    if (!includeTax) {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.8);
+      doc.setTextColor(100, 116, 139);
+      doc.text('*7% FL sales tax applies at booking', TABLE_RIGHT, titleBaselineY, { align: 'right' });
+    }
+
+    // 4. Centered Equal-Column Hourly Pricing Table
+    const tableY = bodyY + 10 + tableTitleH;
+    const numericCols = [];
+    if (compareBoth) {
+      numericCols.push({ header: 'WEEKDAY (MON-THU)', key: 'weekday' });
+      numericCols.push({ header: 'WEEKEND (FRI-SUN)', key: 'weekend' });
+      if (showDeposit) numericCols.push({ header: '50% DEPOSIT', key: 'both_deposit' });
+    } else {
+      if (includeTax) {
+        numericCols.push({ header: 'CHARTER RATE', key: 'subtotal' });
+        numericCols.push({ header: '7% FL TAX', key: 'tax' });
+      }
+      numericCols.push({ header: includeTax ? 'TOTAL PRICE' : 'CHARTER TOTAL', key: 'total' });
+      if (showDeposit) numericCols.push({ header: '50% DEPOSIT', key: 'deposit' });
+    }
+
+    const colW = NUM_ZONE_W / numericCols.length;
+
+    // Navy Table Header Row
+    doc.setFillColor(11, 21, 40);
+    doc.rect(TABLE_X, tableY, TABLE_W, tableHeaderH, 'F');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.setTextColor(255, 255, 255);
+    const thBaseY = vCenterBaseline(tableY, tableHeaderH, 7.5);
+    doc.text('CHARTER DURATION', TABLE_X + 10, thBaseY);
+
+    numericCols.forEach((col, cIdx) => {
+      const colLeft = NUM_ZONE_X + cIdx * colW;
+      const colCenter = colLeft + colW / 2;
+      doc.setDrawColor(30, 41, 59);
+      doc.setLineWidth(0.6);
+      doc.line(colLeft, tableY, colLeft, tableY + tableHeaderH);
+      doc.text(col.header, colCenter, thBaseY, { align: 'center' });
+    });
+
+    // Data Rows (each hourly option)
+    enabledDurs.forEach((d, rIdx) => {
+      const ry = tableY + tableHeaderH + rIdx * tableRowH;
+      if (rIdx % 2 === 1) {
+        doc.setFillColor(248, 250, 252);
+        doc.rect(TABLE_X, ry, TABLE_W, tableRowH, 'F');
+      }
+
+      // Row bottom line
+      doc.setDrawColor(226, 232, 240);
+      doc.setLineWidth(0.6);
+      doc.line(TABLE_X, ry + tableRowH, TABLE_RIGHT, ry + tableRowH);
+
+      // Left Column: Duration Label + Popular Pill + Sub-breakdown (vertically balanced!)
+      const durLabel = sanitizePdfText(d.label);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9.5);
+      doc.setTextColor(15, 23, 42);
+      doc.text(durLabel, TABLE_X + 10, ry + 13.5);
+
+      if (d.isPopular) {
+        const durW = doc.getTextWidth(durLabel);
+        const popX = TABLE_X + 10 + durW + 6;
+        const popW = 38;
+        const popH = 10.5;
+        const popY = ry + 5.2;
+        doc.setFillColor(224, 242, 254);
+        doc.roundedRect(popX, popY, popW, popH, 2.5, 2.5, 'F');
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(6.3);
+        doc.setTextColor(3, 105, 161);
+        doc.text('POPULAR', popX + popW / 2, vCenterBaseline(popY, popH, 6.3), { align: 'center' });
+      }
+
+      const subBreakdown = d.captainFee > 0 && !compareBoth
+        ? `Vessel ${formatMoney(d.vesselPrice)} + Captain ${formatMoney(d.captainFee)}`
+        : 'Includes Vessel & Licensed Captain';
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.3);
+      doc.setTextColor(100, 116, 139);
+      doc.text(subBreakdown, TABLE_X + 10, ry + 23.8);
+
+      // Numeric Columns — EVERY price centered horizontally & vertically inside its exact column box!
+      numericCols.forEach((col, cIdx) => {
+        const colLeft = NUM_ZONE_X + cIdx * colW;
+        const colCenter = colLeft + colW / 2;
+
+        // Vertical column gridline
+        doc.setDrawColor(226, 232, 240);
+        doc.setLineWidth(0.6);
+        doc.line(colLeft, ry, colLeft, ry + tableRowH);
+
+        if (col.key === 'subtotal') {
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(9);
+          doc.setTextColor(51, 65, 85);
+          doc.text(formatMoney(d.charterSubtotal, true), colCenter, vCenterBaseline(ry, tableRowH, 9), { align: 'center' });
+        } else if (col.key === 'tax') {
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(8.5);
+          doc.setTextColor(100, 116, 139);
+          doc.text(formatMoney(d.taxAmount, true), colCenter, vCenterBaseline(ry, tableRowH, 8.5), { align: 'center' });
+        } else if (col.key === 'total') {
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(10);
+          doc.setTextColor(11, 21, 40);
+          doc.text(formatMoney(d.effectiveClientTotal, true), colCenter, vCenterBaseline(ry, tableRowH, 10), { align: 'center' });
+        } else if (col.key === 'deposit') {
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(9.2);
+          doc.setTextColor(2, 132, 199);
+          doc.text(formatMoney(d.depositAmount, true), colCenter, vCenterBaseline(ry, tableRowH, 9.2), { align: 'center' });
+        } else if (col.key === 'weekday') {
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(9.5);
+          doc.setTextColor(15, 23, 42);
+          if (includeTax) {
+            doc.text(formatMoney(d.weekdayEffectiveTotal, true), colCenter, ry + 13.5, { align: 'center' });
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(6.8);
+            doc.setTextColor(100, 116, 139);
+            doc.text(`(${formatMoney(d.weekdaySubtotal)} + tax)`, colCenter, ry + 23.5, { align: 'center' });
+          } else {
+            doc.text(formatMoney(d.weekdayEffectiveTotal, true), colCenter, vCenterBaseline(ry, tableRowH, 9.5), { align: 'center' });
+          }
+        } else if (col.key === 'weekend') {
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(9.5);
+          doc.setTextColor(11, 21, 40);
+          if (includeTax) {
+            doc.text(formatMoney(d.weekendEffectiveTotal, true), colCenter, ry + 13.5, { align: 'center' });
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(6.8);
+            doc.setTextColor(100, 116, 139);
+            doc.text(`(${formatMoney(d.weekendSubtotal)} + tax)`, colCenter, ry + 23.5, { align: 'center' });
+          } else {
+            doc.text(formatMoney(d.weekendEffectiveTotal, true), colCenter, vCenterBaseline(ry, tableRowH, 9.5), { align: 'center' });
+          }
+        } else if (col.key === 'both_deposit') {
+          const depRange = d.weekdayDeposit === d.weekendDeposit
+            ? formatMoney(d.weekdayDeposit, true)
+            : `${formatMoney(d.weekdayDeposit)} - ${formatMoney(d.weekendDeposit)}`;
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(8.8);
+          doc.setTextColor(2, 132, 199);
+          doc.text(depRange, colCenter, vCenterBaseline(ry, tableRowH, 8.8), { align: 'center' });
+        }
+      });
+    });
+
+    // Outer table frame
+    doc.setDrawColor(203, 213, 225);
+    doc.setLineWidth(0.8);
+    doc.rect(TABLE_X, tableY, TABLE_W, tableTotalH, 'S');
+
+    // Optional per-boat note
+    if (boatNoteH > 0) {
+      const ny = tableY + tableTotalH + 7;
+      doc.setFillColor(240, 249, 255);
+      doc.setDrawColor(186, 230, 253);
+      doc.setLineWidth(0.7);
+      doc.roundedRect(TABLE_X, ny, TABLE_W, boatNoteH, 4, 4, 'FD');
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8.2);
+      doc.setTextColor(15, 23, 42);
+      doc.text(boatNoteLines, TABLE_X + 9, ny + 12);
+    }
+
+    // Outer Yacht Card Frame (drawn last so border sits crisp around top band + body)
+    doc.setDrawColor(180, 194, 211);
+    doc.setLineWidth(1);
+    doc.roundedRect(MARGIN_X, cardY, CONTENT_W, totalCardH, 7, 7, 'S');
+
+    cursorY += totalCardH + 14;
+  });
+
+  // ── Footer How-To-Reserve Box (x = 36, w = 540) ───────────────────────────
+  const footerTerms = sanitizePdfText(
+    `Reply with your preferred ${isMultiBoat ? 'yacht option and ' : ''}hour duration and we will send your reservation portal link immediately. A 50% deposit secures your date & time on the calendar; the remaining 50% balance is due prior to boarding. ${quoteValidityText} Crew gratuity (customary 15%-20%) is not included unless specified.`
+  );
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.8);
+  const footerLines = doc.splitTextToSize(footerTerms, CONTENT_W - 28);
+  const footerH = 26 + footerLines.length * 10 + 8;
+
+  if (cursorY + footerH > PAGE_H - MARGIN_BOTTOM) {
+    doc.addPage();
+    cursorY = MARGIN_TOP;
+    drawTopBrandHeader(true);
+  }
+
+  doc.setFillColor(11, 21, 40);
+  doc.roundedRect(MARGIN_X, cursorY, CONTENT_W, footerH, 7, 7, 'F');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(56, 189, 248);
+  doc.text('Ready to Lock In Your Yacht & Hours?', MARGIN_X + 14, cursorY + 16);
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.8);
+  doc.setTextColor(226, 232, 240);
+  doc.text('Reply via WhatsApp / Text: (305) 990-2192', RIGHT_X - 14, cursorY + 16, { align: 'right' });
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.8);
+  doc.setTextColor(203, 213, 225);
+  doc.text(footerLines, MARGIN_X + 14, cursorY + 29);
+
+  // Page Numbers centered at bottom if multi-page
+  const pageCount = typeof doc.getNumberOfPages === 'function' ? doc.getNumberOfPages() : 1;
+  if (pageCount > 1) {
+    for (let p = 1; p <= pageCount; p++) {
+      doc.setPage(p);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.5);
+      doc.setTextColor(148, 163, 184);
+      doc.text(`Yacht Rentals of South Florida  |  Page ${p} of ${pageCount}`, CENTER_X, PAGE_H - 14, { align: 'center' });
+    }
+  }
 }
 
 export function openPrintQuoteFallback(proposalHtml, title = 'YRSF Charter Quote') {
@@ -723,9 +1400,9 @@ export function openPrintQuoteFallback(proposalHtml, title = 'YRSF Charter Quote
   <meta charset="utf-8" />
   <title>${escapeHtml(title)}</title>
   <style>
-    @page { size: letter portrait; margin: 0.35in; }
+    @page { size: letter portrait; margin: 0.4in; }
     html, body { margin: 0; padding: 0; background: #ffffff; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-    #yrsf-quote-pdf-document { margin: 0 auto !important; padding: 12px 16px !important; width: 100% !important; max-width: 780px !important; }
+    #yrsf-quote-pdf-document { margin: 0 auto !important; padding: 8px 12px !important; width: 100% !important; max-width: 740px !important; }
     .pdf-yacht-card, .pdf-avoid-break { break-inside: avoid; page-break-inside: avoid; }
   </style>
 </head>
@@ -741,68 +1418,56 @@ export function openPrintQuoteFallback(proposalHtml, title = 'YRSF Charter Quote
   win.document.close();
 }
 
-export async function exportProposalHtmlToPdf(proposalHtml, {
+export async function exportQuoteStateToVectorPdf(state, {
   fileName = 'YRSF_Charter_Quote.pdf',
   supabase,
   onStatus = () => {}
 } = {}) {
-  if (typeof window.html2pdf === 'undefined') {
-    onStatus('Opening Print / Save as PDF...');
-    openPrintQuoteFallback(proposalHtml, fileName.replace(/\.pdf$/i, ''));
-    return { ok: true, mode: 'print_fallback' };
-  }
-
-  onStatus('Preparing high-resolution photos & layout...');
-
-  // Stage inside a visible, un-scrolled 794px viewport container so html2canvas never clips scrolled modals
-  const stageOverlay = document.createElement('div');
-  stageOverlay.id = 'yrsf-pdf-render-stage';
-  stageOverlay.style.cssText = [
-    'position:fixed',
-    'left:0',
-    'top:0',
-    'width:794px',
-    'background:#ffffff',
-    'z-index:-1',
-    'opacity:1',
-    'pointer-events:none',
-    'overflow:visible'
-  ].join(';');
-  stageOverlay.innerHTML = proposalHtml;
-  document.body.appendChild(stageOverlay);
-
   try {
-    const docEl = stageOverlay.querySelector('#yrsf-quote-pdf-document') || stageOverlay;
-    await inlineImagesInsideElement(docEl, { supabase });
-    await new Promise(r => requestAnimationFrame(() => setTimeout(r, 60)));
+    onStatus('Loading PDF engine...');
+    const JsPDFCtor = await ensureJsPdfConstructor();
 
-    onStatus('Rendering PDF pages...');
-    const opt = {
-      margin: [0.28, 0.28, 0.28, 0.28],
-      filename: fileName,
-      image: { type: 'jpeg', quality: 0.96 },
-      html2canvas: {
-        scale: 2,
-        useCORS: true,
-        allowTaint: false,
-        backgroundColor: '#ffffff',
-        logging: false,
-        width: 794,
-        windowWidth: 794,
-        scrollX: 0,
-        scrollY: 0
-      },
-      pagebreak: {
-        mode: ['css', 'legacy'],
-        avoid: ['.pdf-yacht-card', '.pdf-avoid-break']
-      },
-      jsPDF: { unit: 'in', format: 'letter', orientation: 'portrait' }
-    };
+    onStatus('Preparing logo & yacht photos...');
+    const activeBoats = (state.selectedBoats || []).filter(
+      item => item && item.boat && Array.isArray(item.durations) && item.durations.some(d => d.enabled)
+    );
 
-    const worker = window.html2pdf().set(opt).from(docEl);
-    const pdfBlob = await worker.outputPdf('blob');
+    const [logoAsset, ...photoResults] = await Promise.all([
+      prepareRasterSlotForPdf('/img/logo-wide.png', {
+        mode: 'contain',
+        slotW: 135,
+        slotH: 30,
+        supabase
+      }),
+      ...activeBoats.map(async (entry) => {
+        if (!state.showPhotos) return [String(entry.boatId), null];
+        const url = getBoatPrimaryPhotoUrl(entry.boat);
+        if (!url) return [String(entry.boatId), null];
+        const asset = await prepareRasterSlotForPdf(url, {
+          mode: 'cover',
+          slotW: 116,
+          slotH: 78,
+          radiusPt: 6,
+          supabase
+        });
+        return [String(entry.boatId), asset];
+      })
+    ]);
 
-    if (!pdfBlob || pdfBlob.size < 1200) {
+    const boatPhotoAssets = new Map(photoResults);
+
+    onStatus('Building centered vector PDF...');
+    const doc = new JsPDFCtor({
+      unit: 'pt',
+      format: 'letter',
+      orientation: 'portrait',
+      compress: true
+    });
+
+    drawVectorQuotePdf(doc, state, { logoAsset, boatPhotoAssets });
+
+    const pdfBlob = doc.output('blob');
+    if (!pdfBlob || pdfBlob.size < 1000) {
       throw new Error('Generated PDF blob was empty.');
     }
 
@@ -815,13 +1480,11 @@ export async function exportProposalHtmlToPdf(proposalHtml, {
     link.remove();
     setTimeout(() => URL.revokeObjectURL(blobUrl), 15000);
 
-    return { ok: true, mode: 'html2pdf_blob', bytes: pdfBlob.size };
+    return { ok: true, mode: 'jspdf_vector', bytes: pdfBlob.size };
   } catch (err) {
-    console.warn('[quote-pdf-builder] html2pdf failed, opening native Print-to-PDF fallback:', err);
-    openPrintQuoteFallback(proposalHtml, fileName.replace(/\.pdf$/i, ''));
+    console.warn('[quote-pdf-builder] Vector jsPDF export failed, opening Print-to-PDF fallback:', err);
+    openPrintQuoteFallback(buildQuoteProposalHtml(state), fileName.replace(/\.pdf$/i, ''));
     return { ok: true, mode: 'print_fallback', warning: err.message };
-  } finally {
-    stageOverlay.remove();
   }
 }
 
@@ -846,7 +1509,7 @@ export function initQuotePdfBuilder({
     showDeposit: true,
     showPhotos: true,
     boatSearchQuery: '',
-    selectedBoats: [] // [{ boatId, boat, note, durations: [...] }]
+    selectedBoats: []
   };
 
   function getSortedActiveFleet() {
@@ -871,7 +1534,6 @@ export function initQuotePdfBuilder({
       });
 
       if (!preserveManualOverrides) {
-        // Keep enabled toggles if same duration exists
         const prevMap = new Map((entry.durations || []).map(d => [d.durationHours, d]));
         return {
           ...entry,
@@ -943,16 +1605,15 @@ export function initQuotePdfBuilder({
     }
 
     try {
-      const html = buildQuoteProposalHtml(state);
       const fileName = buildPdfFileName();
-      const res = await exportProposalHtmlToPdf(html, {
+      const res = await exportQuoteStateToVectorPdf(state, {
         fileName,
         supabase,
         onStatus: (msg) => {
           if (btnEl) btnEl.innerHTML = `<span class="admin-spinner w-4 h-4"></span> ${escapeHtml(msg)}`;
         }
       });
-      if (res.mode === 'html2pdf_blob') {
+      if (res.mode === 'jspdf_vector') {
         showToast(`✓ Downloaded ${fileName}!`, 'success');
       } else {
         showToast('Opened Print / Save as PDF window.', 'info');
@@ -979,7 +1640,7 @@ export function initQuotePdfBuilder({
     if (!previewModal || !previewBody) return;
 
     const proposalHtml = buildQuoteProposalHtml(state);
-    previewBody.innerHTML = `<div class="shadow-xl rounded-xl overflow-hidden bg-white">${proposalHtml}</div>`;
+    previewBody.innerHTML = `<div class="shadow-xl rounded-xl overflow-hidden bg-white" style="margin:0 auto;">${proposalHtml}</div>`;
     previewModal.style.zIndex = '10050';
     previewModal.classList.remove('hidden');
 
@@ -1001,7 +1662,7 @@ export function initQuotePdfBuilder({
     }
   }
 
-  function renderSelectedBoatsCardsHtml(prefix) {
+  function renderSelectedBoatsCardsHtml() {
     if (state.selectedBoats.length === 0) {
       return `
         <div class="p-5 text-center border border-slate-200 rounded-2xl bg-slate-50 text-xs text-slate-500">
@@ -1017,8 +1678,11 @@ export function initQuotePdfBuilder({
       const boat = entry.boat;
       const photo = getBoatPrimaryPhotoUrl(boat);
 
+      const rowStateTruthy = 'bg-white border-slate-200';
+      const rowStateFalsy = 'bg-slate-50 border-slate-200/60 opacity-60';
+
       const durationRowsHtml = entry.durations.map((d, dIdx) => `
-        <div class="flex flex-wrap items-center justify-between gap-2 p-2 rounded-xl border ${d.enabled ? 'bg-white border-slate-200' : 'bg-slate-50 border-slate-200/60 opacity-60'}">
+        <div class="flex flex-wrap items-center justify-between gap-2 p-2 rounded-xl border ${d.enabled ? rowStateTruthy : rowStateFalsy}">
           <label class="flex items-center gap-2 cursor-pointer" style="min-width: 115px;">
             <input type="checkbox" class="qb-dur-toggle rounded text-secondary" data-boat-id="${escapeHtml(String(entry.boatId))}" data-dur-idx="${dIdx}" ${d.enabled ? 'checked' : ''} />
             <span class="font-bold text-xs text-slate-900">${escapeHtml(d.label)}</span>
@@ -1101,10 +1765,11 @@ export function initQuotePdfBuilder({
       const btnStateClasses = isSelected
         ? 'bg-sky-50 border-sky-200 text-slate-900'
         : 'bg-white hover:bg-slate-50 border-slate-200/80 text-slate-700';
+      const iconColorClass = isSelected ? 'text-secondary' : 'text-slate-300';
       return `
         <button type="button" data-boat-id="${escapeHtml(String(b.id))}" class="qb-toggle-fleet-boat w-full flex items-center justify-between gap-2 px-3 py-2 text-left rounded-xl border transition-all cursor-pointer ${btnStateClasses}">
           <div class="flex items-center gap-2 min-w-0">
-            <span class="material-symbols-outlined text-base ${isSelected ? 'text-secondary' : 'text-slate-300'}">${isSelected ? 'check_box' : 'check_box_outline_blank'}</span>
+            <span class="material-symbols-outlined text-base ${iconColorClass}">${isSelected ? 'check_box' : 'check_box_outline_blank'}</span>
             <div class="min-w-0">
               <div class="font-bold text-xs truncate">${escapeHtml(b.name || 'Yacht')}</div>
               <div class="text-[10px] text-slate-500 truncate">${b.capacity ? `Up to ${b.capacity} guests • ` : ''}${escapeHtml(b.location || 'Miami')}</div>
@@ -1131,11 +1796,9 @@ export function initQuotePdfBuilder({
 
   function renderBuilderIntoContainer(containerEl, { compact = false } = {}) {
     if (!containerEl) return;
-    const prefix = compact ? 'modal-qb' : 'page-qb';
 
     containerEl.innerHTML = `
       <div class="space-y-4">
-        <!-- 1. Customer & Trip Context -->
         <div class="p-4 bg-white border border-slate-200 rounded-2xl space-y-3 shadow-2xs">
           <div class="flex items-center justify-between gap-2">
             <h4 class="font-bold text-xs text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
@@ -1206,7 +1869,6 @@ export function initQuotePdfBuilder({
           </div>
         </div>
 
-        <!-- 2. Select 1 or More Yachts -->
         <div class="p-4 bg-white border border-slate-200 rounded-2xl space-y-3 shadow-2xs">
           <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
@@ -1230,7 +1892,6 @@ export function initQuotePdfBuilder({
           </div>
         </div>
 
-        <!-- 3. Per-Boat Separate Hourly Pricing Tables -->
         <div class="space-y-3">
           <div class="flex items-center justify-between">
             <h4 class="font-bold text-xs text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
@@ -1238,11 +1899,10 @@ export function initQuotePdfBuilder({
             </h4>
           </div>
           <div class="qb-selected-boats-cards space-y-3">
-            ${renderSelectedBoatsCardsHtml(prefix)}
+            ${renderSelectedBoatsCardsHtml()}
           </div>
         </div>
 
-        <!-- 4. Export / Preview Actions Bar -->
         <div class="p-4 bg-[#0b1528] text-white rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-md">
           <div>
             <h4 class="font-bold text-sm text-white flex items-center gap-1.5">
@@ -1277,7 +1937,7 @@ export function initQuotePdfBuilder({
     updateLivePreviewPanes();
   }
 
-  function bindContainerEvents(containerEl, { compact }) {
+  function bindContainerEvents(containerEl) {
     const syncField = (selector, prop, onAfterChange = null) => {
       const el = containerEl.querySelector(selector);
       if (!el) return;

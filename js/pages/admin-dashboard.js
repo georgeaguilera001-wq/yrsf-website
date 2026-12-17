@@ -35,7 +35,7 @@ import {
   openPrintQuoteFallback,
   buildQuoteProposalHtml,
   buildQuoteWhatsAppText
-} from '../components/quote-pdf-builder.js';
+} from '../components/quote-pdf-builder.js?v=20261216v1315';
 
 // Expose showToast & supabase globally
 window.showToast = showToast;
