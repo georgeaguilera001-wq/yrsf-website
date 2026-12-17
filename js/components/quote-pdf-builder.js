@@ -13,7 +13,13 @@
  */
 
 import { escapeHtml } from '../utils/dom.js';
-import { fetchAdminImageDataUrl } from '../services/admin-ai-cloud.js';
+import {
+  fetchAdminImageDataUrl,
+  listAdminSavedQuotes,
+  saveAdminQuoteRecord,
+  updateAdminSavedQuoteStatus,
+  deleteAdminSavedQuote
+} from '../services/admin-ai-cloud.js?v=20261216v1330';
 
 export const FL_SALES_TAX_RATE = 0.07;
 export const DEFAULT_DEPOSIT_RATE = 0.50;
@@ -1488,15 +1494,119 @@ export async function exportQuoteStateToVectorPdf(state, {
   }
 }
 
+// ─── Saved Quote Serialization & Hydration Helpers ───────────────────────────
+
+const LOCAL_SAVED_QUOTES_KEY = 'yrsf_saved_quotes_cache_v1';
+
+export function serializeQuoteStateForVault(state, { status = 'sent', saveAsCopy = false } = {}) {
+  const activeBoats = (state.selectedBoats || []).filter(
+    item => item && item.boat && Array.isArray(item.durations) && item.durations.some(d => d.enabled)
+  );
+
+  return {
+    id: saveAsCopy ? '' : (state.activeSavedQuoteId || ''),
+    quoteNumber: saveAsCopy ? '' : (state.activeSavedQuoteNumber || ''),
+    status: status || state.activeSavedQuoteStatus || 'sent',
+    customerName: state.customerName || '',
+    customerPhone: state.customerPhone || '',
+    customerEmail: state.customerEmail || '',
+    charterDate: state.charterDate || '',
+    startTime: state.startTime || '',
+    guestCount: state.guestCount || '',
+    rateTier: state.rateTier || 'auto',
+    customNote: state.customNote || '',
+    includeTax: state.includeTax !== false,
+    showDeposit: state.showDeposit !== false,
+    showPhotos: state.showPhotos !== false,
+    boats: activeBoats.map(entry => ({
+      boatId: entry.boatId,
+      note: entry.note || '',
+      boat: {
+        id: entry.boat.id,
+        name: entry.boat.name || 'Yacht',
+        length_ft: entry.boat.length_ft || null,
+        capacity: entry.boat.capacity || null,
+        cabins: entry.boat.cabins || null,
+        location: entry.boat.location || '',
+        captain_hourly_rate: parseFloat(entry.boat.captain_hourly_rate) || 0,
+        primary_image_url: getBoatPrimaryPhotoUrl(entry.boat),
+        boat_amenities: Array.isArray(entry.boat.boat_amenities)
+          ? entry.boat.boat_amenities.slice(0, 6).map(a => ({ name: a?.name || '' }))
+          : []
+      },
+      durations: entry.durations.map(d => ({ ...d }))
+    }))
+  };
+}
+
+export function hydrateSavedQuoteIntoStateObject(savedRecord, findBoatById = null) {
+  const hydratedBoats = (Array.isArray(savedRecord.boats) ? savedRecord.boats : []).map(b => {
+    const liveBoat = typeof findBoatById === 'function' ? findBoatById(b.boatId) : null;
+    const mergedBoat = liveBoat
+      ? {
+          ...liveBoat,
+          name: b.boat?.name || liveBoat.name,
+          primary_image_url: b.boat?.primary_image_url || getBoatPrimaryPhotoUrl(liveBoat)
+        }
+      : (b.boat || { id: b.boatId, name: 'Yacht' });
+    return {
+      boatId: b.boatId || mergedBoat.id,
+      boat: mergedBoat,
+      note: b.note || '',
+      durations: (Array.isArray(b.durations) ? b.durations : []).map(d => ({ ...d }))
+    };
+  });
+
+  return {
+    activeSavedQuoteId: savedRecord.id || '',
+    activeSavedQuoteNumber: savedRecord.quoteNumber || '',
+    activeSavedQuoteStatus: savedRecord.status || 'sent',
+    customerName: savedRecord.customerName || '',
+    customerPhone: savedRecord.customerPhone || '',
+    customerEmail: savedRecord.customerEmail || '',
+    charterDate: savedRecord.charterDate || '',
+    startTime: savedRecord.startTime || '',
+    guestCount: savedRecord.guestCount || '',
+    rateTier: savedRecord.rateTier || 'auto',
+    customNote: savedRecord.customNote || '',
+    includeTax: savedRecord.includeTax !== false,
+    showDeposit: savedRecord.showDeposit !== false,
+    showPhotos: savedRecord.showPhotos !== false,
+    selectedBoats: hydratedBoats
+  };
+}
+
+function readLocalSavedQuotesCache() {
+  if (typeof localStorage === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(LOCAL_SAVED_QUOTES_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalSavedQuotesCache(list) {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(LOCAL_SAVED_QUOTES_KEY, JSON.stringify((list || []).slice(0, 200)));
+  } catch {}
+}
+
 // ─── Interactive Admin Quote Builder Controller ──────────────────────────────
 
 export function initQuotePdfBuilder({
   supabase,
   getBoatsList,
   ensureBoatsLoaded,
+  onConvertToBooking = null,
   showToast = () => {}
 } = {}) {
   const state = {
+    activeSavedQuoteId: '',
+    activeSavedQuoteNumber: '',
+    activeSavedQuoteStatus: 'sent',
     customerName: '',
     customerPhone: '',
     customerEmail: '',
@@ -1512,6 +1622,11 @@ export function initQuotePdfBuilder({
     selectedBoats: []
   };
 
+  let savedQuotesList = readLocalSavedQuotesCache();
+  let savedSearchQuery = '';
+  let savedStatusFilter = 'all';
+  let savedQuotesLoadedOnce = false;
+
   function getSortedActiveFleet() {
     const raw = (typeof getBoatsList === 'function' ? getBoatsList() : []) || [];
     return [...raw]
@@ -1522,6 +1637,358 @@ export function initQuotePdfBuilder({
   function findBoatById(boatId) {
     const raw = (typeof getBoatsList === 'function' ? getBoatsList() : []) || [];
     return raw.find(b => String(b.id) === String(boatId)) || null;
+  }
+
+  function resetToBlankQuote() {
+    state.activeSavedQuoteId = '';
+    state.activeSavedQuoteNumber = '';
+    state.activeSavedQuoteStatus = 'sent';
+    state.customerName = '';
+    state.customerPhone = '';
+    state.customerEmail = '';
+    state.charterDate = new Date().toLocaleDateString('sv-SE');
+    state.startTime = '';
+    state.guestCount = '10';
+    state.rateTier = 'auto';
+    state.customNote = '';
+    state.selectedBoats = [];
+    rerenderAllBuilderContainers();
+  }
+
+  async function refreshSavedQuotesFromServer() {
+    try {
+      const remote = await listAdminSavedQuotes({ supabase });
+      if (Array.isArray(remote)) {
+        savedQuotesList = remote;
+        writeLocalSavedQuotesCache(savedQuotesList);
+        savedQuotesLoadedOnce = true;
+        renderSavedQuotesHistoryPanel();
+      }
+    } catch (err) {
+      console.warn('[quote-pdf-builder] Could not fetch remote saved quotes, using local cache:', err);
+      renderSavedQuotesHistoryPanel();
+    }
+  }
+
+  async function saveCurrentQuote({
+    status = 'sent',
+    saveAsCopy = false,
+    silent = false,
+    btnEl = null
+  } = {}) {
+    const activeCount = state.selectedBoats.filter(b => b.durations.some(d => d.enabled)).length;
+    if (activeCount === 0) {
+      if (!silent) {
+        showToast('Please select at least 1 yacht (with at least 1 hour option checked) before saving.', 'warning');
+      }
+      return null;
+    }
+
+    const origHtml = btnEl ? btnEl.innerHTML : '';
+    if (btnEl) {
+      btnEl.disabled = true;
+      btnEl.innerHTML = `<span class="admin-spinner w-4 h-4"></span> Saving...`;
+    }
+
+    try {
+      const payload = serializeQuoteStateForVault(state, { status, saveAsCopy });
+      const res = await saveAdminQuoteRecord(payload, { supabase });
+      if (res && res.quote) {
+        state.activeSavedQuoteId = res.quote.id;
+        state.activeSavedQuoteNumber = res.quote.quoteNumber;
+        state.activeSavedQuoteStatus = res.quote.status;
+        if (Array.isArray(res.quotes)) {
+          savedQuotesList = res.quotes;
+          writeLocalSavedQuotesCache(savedQuotesList);
+        }
+        rerenderAllBuilderContainers();
+        renderSavedQuotesHistoryPanel();
+        if (!silent) {
+          showToast(`✓ Saved quote ${res.quote.quoteNumber} for ${res.quote.customerName || 'Valued Guest'}!`, 'success');
+        }
+        return res.quote;
+      }
+    } catch (err) {
+      // Fallback: persist locally so user never loses work if offline
+      const fallbackRecord = {
+        ...serializeQuoteStateForVault(state, { status, saveAsCopy }),
+        id: (!saveAsCopy && state.activeSavedQuoteId) ? state.activeSavedQuoteId : `local_${Date.now()}`,
+        quoteNumber: (!saveAsCopy && state.activeSavedQuoteNumber) ? state.activeSavedQuoteNumber : `Q-${1001 + savedQuotesList.length}`,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      };
+      state.activeSavedQuoteId = fallbackRecord.id;
+      state.activeSavedQuoteNumber = fallbackRecord.quoteNumber;
+      savedQuotesList = [fallbackRecord, ...savedQuotesList.filter(q => q.id !== fallbackRecord.id)];
+      writeLocalSavedQuotesCache(savedQuotesList);
+      rerenderAllBuilderContainers();
+      renderSavedQuotesHistoryPanel();
+      if (!silent) {
+        showToast(`Saved quote ${fallbackRecord.quoteNumber} locally (${err.message || 'offline'}).`, 'warning');
+      }
+      return fallbackRecord;
+    } finally {
+      if (btnEl) {
+        btnEl.disabled = false;
+        btnEl.innerHTML = origHtml;
+      }
+    }
+    return null;
+  }
+
+  function loadSavedQuoteById(quoteId) {
+    const found = savedQuotesList.find(q => String(q.id) === String(quoteId));
+    if (!found) return;
+    const hydrated = hydrateSavedQuoteIntoStateObject(found, findBoatById);
+    Object.assign(state, hydrated);
+    rerenderAllBuilderContainers();
+    document.getElementById('standalone-quote-builder-controls')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    showToast(`Loaded saved quote ${found.quoteNumber || ''} for ${found.customerName || 'Valued Guest'}.`, 'info');
+  }
+
+  function renderSavedQuotesHistoryPanel() {
+    const count = savedQuotesList.length;
+    const pill1 = document.getElementById('saved-quotes-count-pill');
+    const pill2 = document.getElementById('jump-saved-quotes-badge');
+    if (pill1) pill1.textContent = String(count);
+    if (pill2) pill2.textContent = String(count);
+
+    const listEl = document.getElementById('saved-quotes-list-container');
+    if (!listEl) return;
+
+    const q = (savedSearchQuery || '').trim().toLowerCase();
+    const filtered = savedQuotesList.filter(item => {
+      if (!item) return false;
+      if (savedStatusFilter !== 'all' && String(item.status || 'sent') !== savedStatusFilter) {
+        return false;
+      }
+      if (q) {
+        const boatNames = (item.boats || []).map(b => b.boat?.name || '').join(' ');
+        const hay = `${item.quoteNumber || ''} ${item.customerName || ''} ${item.customerPhone || ''} ${item.customerEmail || ''} ${item.charterDate || ''} ${boatNames}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    if (savedQuotesList.length === 0) {
+      listEl.innerHTML = `
+        <div class="p-8 text-center text-xs text-slate-500">
+          No saved quotes yet. Click <strong>Save Sent Quote</strong> or <strong>Download PDF Quote</strong> above and every quote you send will be saved right here.
+        </div>
+      `;
+      return;
+    }
+
+    if (filtered.length === 0) {
+      listEl.innerHTML = `
+        <div class="p-6 text-center text-xs text-slate-400">
+          No saved quotes match your current search/filter.
+        </div>
+      `;
+      return;
+    }
+
+    const statusBadgeMap = {
+      sent: 'bg-sky-50 text-sky-800 border-sky-200',
+      draft: 'bg-amber-50 text-amber-800 border-amber-200',
+      booked: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+      expired: 'bg-slate-100 text-slate-600 border-slate-200'
+    };
+
+    listEl.innerHTML = filtered.map(item => {
+      const boats = Array.isArray(item.boats) ? item.boats : [];
+      const isEditingThis = String(state.activeSavedQuoteId) === String(item.id);
+      const savedTs = item.updatedAt
+        ? new Date(item.updatedAt).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })
+        : '';
+      const dateDisplay = item.charterDate ? formatDisplayDate(item.charterDate) : 'Flexible Date';
+      const statusKey = String(item.status || 'sent').toLowerCase();
+      const statusClasses = statusBadgeMap[statusKey] || statusBadgeMap.sent;
+
+      const boatSummariesHtml = boats.map((b, idx) => {
+        const enabledDurs = (b.durations || []).filter(d => d.enabled !== false);
+        const hrsText = enabledDurs.map(d => `${d.durationHours}h`).join('/');
+        const totals = enabledDurs.map(d => Number(d.effectiveClientTotal) || Number(d.totalWithTax) || Number(d.charterSubtotal) || 0).filter(v => v > 0);
+        const minP = totals.length ? Math.min(...totals) : 0;
+        const maxP = totals.length ? Math.max(...totals) : 0;
+        const priceRange = minP > 0
+          ? (minP === maxP ? formatMoney(minP) : `${formatMoney(minP)}–${formatMoney(maxP)}`)
+          : '';
+        return `
+          <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200 text-[11px] font-semibold text-slate-800">
+            ${boats.length > 1 ? `<strong class="text-secondary">Opt ${idx + 1}:</strong>` : ''}
+            <span>${escapeHtml(b.boat?.name || 'Yacht')}</span>
+            ${hrsText ? `<span class="text-slate-500 font-mono">(${escapeHtml(hrsText)})</span>` : ''}
+            ${priceRange ? `<span class="font-bold font-mono text-slate-900">${escapeHtml(priceRange)}</span>` : ''}
+          </span>
+        `;
+      }).join('');
+
+      const activeRowHighlight = isEditingThis ? 'bg-sky-50/50' : 'bg-white hover:bg-slate-50/60';
+
+      return `
+        <div class="p-4 transition-colors ${activeRowHighlight}">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div class="space-y-1.5 min-w-0 flex-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="px-2 py-0.5 rounded-md bg-[#0b1528] text-[#38bdf8] font-mono text-[11px] font-extrabold">${escapeHtml(item.quoteNumber || 'QUOTE')}</span>
+                <span class="font-bold text-sm text-slate-900">${escapeHtml(item.customerName || 'Valued Guest')}</span>
+                ${item.customerPhone ? `<span class="text-xs font-mono text-slate-600">${escapeHtml(item.customerPhone)}</span>` : ''}
+                ${item.customerEmail ? `<span class="text-xs text-slate-500">${escapeHtml(item.customerEmail)}</span>` : ''}
+                <select data-quote-id="${escapeHtml(String(item.id))}" class="qb-saved-status-select px-2 py-0.5 rounded-full border text-[10.5px] font-extrabold uppercase tracking-wider cursor-pointer ${statusClasses}">
+                  <option value="sent" ${statusKey === 'sent' ? 'selected' : ''}>Sent</option>
+                  <option value="draft" ${statusKey === 'draft' ? 'selected' : ''}>Draft</option>
+                  <option value="booked" ${statusKey === 'booked' ? 'selected' : ''}>Booked</option>
+                  <option value="expired" ${statusKey === 'expired' ? 'selected' : ''}>Expired</option>
+                </select>
+                ${isEditingThis ? `<span class="text-[10.5px] font-bold text-secondary">Currently Open in Editor</span>` : ''}
+              </div>
+
+              <div class="text-xs text-slate-500 flex flex-wrap items-center gap-3">
+                <span><strong>Charter Date:</strong> ${escapeHtml(dateDisplay)}${item.startTime ? ` at ${escapeHtml(item.startTime)}` : ''}</span>
+                ${item.guestCount ? `<span><strong>Guests:</strong> ${escapeHtml(String(item.guestCount))}</span>` : ''}
+                <span><strong>Yachts:</strong> ${boats.length} (${boats.length > 1 ? 'Separate Quotes' : 'Single Yacht'})</span>
+                ${savedTs ? `<span><strong>Saved:</strong> ${escapeHtml(savedTs)}</span>` : ''}
+              </div>
+
+              <div class="flex flex-wrap gap-1.5 pt-0.5">${boatSummariesHtml}</div>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+              <button type="button" data-quote-id="${escapeHtml(String(item.id))}" class="qb-saved-load-btn px-3 py-1.5 bg-white hover:bg-slate-100 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 flex items-center gap-1 cursor-pointer">
+                <span class="material-symbols-outlined text-sm text-secondary">edit_document</span> Open / Edit
+              </button>
+              <button type="button" data-quote-id="${escapeHtml(String(item.id))}" class="qb-saved-pdf-btn px-3 py-1.5 bg-[#0b1528] hover:bg-[#162744] text-white rounded-xl text-xs font-bold flex items-center gap-1 cursor-pointer">
+                <span class="material-symbols-outlined text-sm text-[#38bdf8]">picture_as_pdf</span> PDF
+              </button>
+              <button type="button" data-quote-id="${escapeHtml(String(item.id))}" class="qb-saved-wa-btn px-2.5 py-1.5 bg-white hover:bg-slate-100 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 flex items-center gap-1 cursor-pointer" title="Copy WhatsApp Summary">
+                <span class="material-symbols-outlined text-sm text-emerald-600">chat</span> Copy
+              </button>
+              <button type="button" data-quote-id="${escapeHtml(String(item.id))}" class="qb-saved-book-btn px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-xl text-xs font-bold text-emerald-800 flex items-center gap-1 cursor-pointer" title="Convert Quote into Booking / Portal">
+                <span class="material-symbols-outlined text-sm">event_available</span> Book
+              </button>
+              <button type="button" data-quote-id="${escapeHtml(String(item.id))}" class="qb-saved-del-btn p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer" title="Delete Saved Quote">
+                <span class="material-symbols-outlined text-base">delete</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    listEl.querySelectorAll('.qb-saved-load-btn').forEach(btn => {
+      btn.addEventListener('click', () => loadSavedQuoteById(btn.dataset.quoteId));
+    });
+
+    listEl.querySelectorAll('.qb-saved-pdf-btn').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const rec = savedQuotesList.find(q => String(q.id) === String(btn.dataset.quoteId));
+        if (!rec) return;
+        const tempState = hydrateSavedQuoteIntoStateObject(rec, findBoatById);
+        const cleanCust = (rec.customerName || 'Client').trim().replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'Client';
+        const fileName = `${rec.quoteNumber ? rec.quoteNumber + '_' : ''}YRSF_Quote_${cleanCust}.pdf`;
+        const orig = btn.innerHTML;
+        btn.disabled = true;
+        btn.innerHTML = `<span class="admin-spinner w-3.5 h-3.5"></span> PDF...`;
+        try {
+          await exportQuoteStateToVectorPdf(tempState, { fileName, supabase });
+          showToast(`✓ Downloaded ${fileName}!`, 'success');
+        } finally {
+          btn.disabled = false;
+          btn.innerHTML = orig;
+        }
+      });
+    });
+
+    listEl.querySelectorAll('.qb-saved-wa-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const rec = savedQuotesList.find(q => String(q.id) === String(btn.dataset.quoteId));
+        if (!rec) return;
+        const tempState = hydrateSavedQuoteIntoStateObject(rec, findBoatById);
+        const txt = buildQuoteWhatsAppText(tempState);
+        navigator.clipboard.writeText(txt);
+        showToast(`✓ Copied WhatsApp quote ${rec.quoteNumber || ''}!`, 'success');
+      });
+    });
+
+    listEl.querySelectorAll('.qb-saved-book-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const rec = savedQuotesList.find(q => String(q.id) === String(btn.dataset.quoteId));
+        if (!rec) return;
+        if (typeof onConvertToBooking === 'function') {
+          onConvertToBooking(rec);
+        }
+      });
+    });
+
+    listEl.querySelectorAll('.qb-saved-status-select').forEach(sel => {
+      sel.addEventListener('change', async () => {
+        const qId = sel.dataset.quoteId;
+        const nextStatus = sel.value;
+        try {
+          const updated = await updateAdminSavedQuoteStatus(qId, nextStatus, { supabase });
+          savedQuotesList = updated;
+          writeLocalSavedQuotesCache(savedQuotesList);
+          if (String(state.activeSavedQuoteId) === String(qId)) {
+            state.activeSavedQuoteStatus = nextStatus;
+          }
+          renderSavedQuotesHistoryPanel();
+          showToast(`Quote status updated to ${nextStatus.toUpperCase()}.`, 'success');
+        } catch (err) {
+          showToast(err.message || 'Failed updating status.', 'error');
+        }
+      });
+    });
+
+    listEl.querySelectorAll('.qb-saved-del-btn').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const rec = savedQuotesList.find(q => String(q.id) === String(btn.dataset.quoteId));
+        if (!rec) return;
+        if (!window.confirm(`Delete saved quote ${rec.quoteNumber || ''} for ${rec.customerName || 'this customer'}?`)) {
+          return;
+        }
+        try {
+          const updated = await deleteAdminSavedQuote(rec.id, { supabase });
+          savedQuotesList = updated;
+        } catch {
+          savedQuotesList = savedQuotesList.filter(q => String(q.id) !== String(rec.id));
+        }
+        writeLocalSavedQuotesCache(savedQuotesList);
+        if (String(state.activeSavedQuoteId) === String(rec.id)) {
+          state.activeSavedQuoteId = '';
+          state.activeSavedQuoteNumber = '';
+        }
+        rerenderAllBuilderContainers();
+        renderSavedQuotesHistoryPanel();
+        showToast('Saved quote deleted.', 'info');
+      });
+    });
+  }
+
+  function bindSavedQuotesToolbarOnce() {
+    const searchEl = document.getElementById('saved-quotes-search-input');
+    if (searchEl && !searchEl.dataset.bound) {
+      searchEl.dataset.bound = 'true';
+      searchEl.addEventListener('input', () => {
+        savedSearchQuery = searchEl.value;
+        renderSavedQuotesHistoryPanel();
+      });
+    }
+
+    const filterEl = document.getElementById('saved-quotes-status-filter');
+    if (filterEl && !filterEl.dataset.bound) {
+      filterEl.dataset.bound = 'true';
+      filterEl.addEventListener('change', () => {
+        savedStatusFilter = filterEl.value;
+        renderSavedQuotesHistoryPanel();
+      });
+    }
+
+    const refreshBtn = document.getElementById('saved-quotes-refresh-btn');
+    if (refreshBtn && !refreshBtn.dataset.bound) {
+      refreshBtn.dataset.bound = 'true';
+      refreshBtn.addEventListener('click', () => refreshSavedQuotesFromServer());
+    }
   }
 
   function refreshAllSelectedBoatDurations(preserveManualOverrides = false) {
@@ -1587,8 +2054,9 @@ export function initQuotePdfBuilder({
       .trim()
       .replace(/[^a-zA-Z0-9]+/g, '_')
       .replace(/^_+|_+$/g, '') || 'Client';
+    const numPrefix = state.activeSavedQuoteNumber ? `${state.activeSavedQuoteNumber}_` : '';
     const prefix = state.selectedBoats.length > 1 ? 'YRSF_Multi_Yacht_Quote' : 'YRSF_Yacht_Quote';
-    return `${prefix}_${cleanCust}.pdf`;
+    return `${numPrefix}${prefix}_${cleanCust}.pdf`;
   }
 
   async function triggerPdfDownload(btnEl = null) {
@@ -1605,6 +2073,11 @@ export function initQuotePdfBuilder({
     }
 
     try {
+      // Auto-save / update in Sent Quotes archive so every exported PDF is automatically preserved
+      const savedRec = await saveCurrentQuote({
+        status: state.activeSavedQuoteStatus || 'sent',
+        silent: true
+      });
       const fileName = buildPdfFileName();
       const res = await exportQuoteStateToVectorPdf(state, {
         fileName,
@@ -1614,9 +2087,10 @@ export function initQuotePdfBuilder({
         }
       });
       if (res.mode === 'jspdf_vector') {
-        showToast(`✓ Downloaded ${fileName}!`, 'success');
+        const tag = savedRec?.quoteNumber ? ` & saved as ${savedRec.quoteNumber}` : '';
+        showToast(`✓ Downloaded ${fileName}${tag}!`, 'success');
       } else {
-        showToast('Opened Print / Save as PDF window.', 'info');
+        showToast('Opened Print / Save as PDF window & saved quote.', 'info');
       }
     } catch (err) {
       showToast('PDF Export Error: ' + (err.message || err), 'error');
@@ -1797,8 +2271,25 @@ export function initQuotePdfBuilder({
   function renderBuilderIntoContainer(containerEl, { compact = false } = {}) {
     if (!containerEl) return;
 
+    const editingSavedBannerHtml = state.activeSavedQuoteId
+      ? `
+        <div class="p-3 rounded-2xl bg-sky-50 border border-sky-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div class="flex items-center gap-2">
+            <span class="px-2 py-0.5 rounded-md bg-[#0b1528] text-[#38bdf8] font-mono text-[11px] font-extrabold">${escapeHtml(state.activeSavedQuoteNumber || 'SAVED')}</span>
+            <span class="font-bold text-slate-900">Editing Saved Quote${state.customerName ? ` for ${escapeHtml(state.customerName)}` : ''}</span>
+          </div>
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button type="button" class="qb-update-saved-btn px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] cursor-pointer">Update Saved</button>
+            <button type="button" class="qb-save-copy-btn px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 border border-sky-200 text-slate-800 font-bold text-[11px] cursor-pointer">Save as Copy</button>
+            <button type="button" class="qb-start-new-btn px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 font-bold text-[11px] cursor-pointer">+ New Blank</button>
+          </div>
+        </div>
+      `
+      : '';
+
     containerEl.innerHTML = `
       <div class="space-y-4">
+        ${editingSavedBannerHtml}
         <div class="p-4 bg-white border border-slate-200 rounded-2xl space-y-3 shadow-2xs">
           <div class="flex items-center justify-between gap-2">
             <h4 class="font-bold text-xs text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
@@ -1906,19 +2397,22 @@ export function initQuotePdfBuilder({
         <div class="p-4 bg-[#0b1528] text-white rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-md">
           <div>
             <h4 class="font-bold text-sm text-white flex items-center gap-1.5">
-              <span class="material-symbols-outlined text-base text-[#38bdf8]">picture_as_pdf</span> Export Customer Proposal PDF
+              <span class="material-symbols-outlined text-base text-[#38bdf8]">picture_as_pdf</span> Save &amp; Export Proposal PDF
             </h4>
-            <p class="text-[11px] text-slate-300">Each yacht's hourly pricing options are shown separately so your customer can pick their favorite.</p>
+            <p class="text-[11px] text-slate-300">Downloading a PDF automatically saves it to your Sent Quotes list.</p>
           </div>
           <div class="flex flex-wrap items-center gap-2">
+            <button type="button" class="qb-save-quote-btn px-3.5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl transition-all flex items-center gap-1.5 cursor-pointer">
+              <span class="material-symbols-outlined text-sm">bookmark_added</span> ${state.activeSavedQuoteId ? 'Update Saved' : 'Save Quote'}
+            </button>
             <button type="button" class="qb-copy-wa-btn px-3.5 py-2.5 bg-slate-800 hover:opacity-90 text-white font-bold text-xs rounded-xl transition-all flex items-center gap-1.5 cursor-pointer">
               <span class="material-symbols-outlined text-sm text-emerald-400">chat</span> Copy Text
             </button>
-            <button type="button" class="qb-preview-pdf-btn px-4 py-2.5 bg-slate-800 hover:opacity-90 text-white font-bold text-xs rounded-xl transition-all flex items-center gap-1.5 cursor-pointer">
+            <button type="button" class="qb-preview-pdf-btn px-3.5 py-2.5 bg-slate-800 hover:opacity-90 text-white font-bold text-xs rounded-xl transition-all flex items-center gap-1.5 cursor-pointer">
               <span class="material-symbols-outlined text-sm text-[#38bdf8]">visibility</span> Preview
             </button>
-            <button type="button" class="qb-download-pdf-btn px-5 py-2.5 bg-sky-500 hover:bg-sky-400 text-[#0b1528] font-extrabold text-xs rounded-xl shadow transition-all flex items-center gap-1.5 cursor-pointer">
-              <span class="material-symbols-outlined text-sm">download</span> Download PDF Quote
+            <button type="button" class="qb-download-pdf-btn px-4 py-2.5 bg-sky-500 hover:bg-sky-400 text-[#0b1528] font-extrabold text-xs rounded-xl shadow transition-all flex items-center gap-1.5 cursor-pointer">
+              <span class="material-symbols-outlined text-sm">download</span> Download PDF
             </button>
           </div>
         </div>
@@ -1935,6 +2429,7 @@ export function initQuotePdfBuilder({
     if (pageContainer) renderBuilderIntoContainer(pageContainer, { compact: false });
     if (modalContainer) renderBuilderIntoContainer(modalContainer, { compact: true });
     updateLivePreviewPanes();
+    renderSavedQuotesHistoryPanel();
   }
 
   function bindContainerEvents(containerEl) {
@@ -1954,6 +2449,14 @@ export function initQuotePdfBuilder({
     syncField('.qb-input-time', 'startTime');
     syncField('.qb-input-guests', 'guestCount');
     syncField('.qb-input-note', 'customNote');
+
+    containerEl.querySelector('.qb-update-saved-btn')?.addEventListener('click', (e) => {
+      saveCurrentQuote({ status: state.activeSavedQuoteStatus || 'sent', saveAsCopy: false, btnEl: e.currentTarget });
+    });
+    containerEl.querySelector('.qb-save-copy-btn')?.addEventListener('click', (e) => {
+      saveCurrentQuote({ status: 'sent', saveAsCopy: true, btnEl: e.currentTarget });
+    });
+    containerEl.querySelector('.qb-start-new-btn')?.addEventListener('click', () => resetToBlankQuote());
 
     const dateInput = containerEl.querySelector('.qb-input-date');
     if (dateInput) {
@@ -2084,6 +2587,9 @@ export function initQuotePdfBuilder({
       });
     });
 
+    containerEl.querySelector('.qb-save-quote-btn')?.addEventListener('click', (e) => {
+      saveCurrentQuote({ status: state.activeSavedQuoteStatus || 'sent', btnEl: e.currentTarget });
+    });
     containerEl.querySelector('.qb-preview-pdf-btn')?.addEventListener('click', () => openPreviewModal());
     containerEl.querySelector('.qb-download-pdf-btn')?.addEventListener('click', (e) => triggerPdfDownload(e.currentTarget));
     containerEl.querySelector('.qb-copy-wa-btn')?.addEventListener('click', () => {
@@ -2123,6 +2629,12 @@ export function initQuotePdfBuilder({
     const notesVal = document.getElementById('book-notes')?.value?.trim() || '';
     const boatId = document.getElementById('book-boat-select')?.value || '';
 
+    if (resetBoats) {
+      state.activeSavedQuoteId = '';
+      state.activeSavedQuoteNumber = '';
+      state.activeSavedQuoteStatus = 'sent';
+    }
+
     if (custName) state.customerName = custName;
     if (custPhone) state.customerPhone = custPhone;
     if (custEmail) state.customerEmail = custEmail;
@@ -2146,8 +2658,12 @@ export function initQuotePdfBuilder({
     if (typeof ensureBoatsLoaded === 'function') {
       await ensureBoatsLoaded();
     }
+    bindSavedQuotesToolbarOnce();
     refreshAllSelectedBoatDurations(true);
     rerenderAllBuilderContainers();
+    if (!savedQuotesLoadedOnce) {
+      refreshSavedQuotesFromServer();
+    }
   }
 
   return {
@@ -2156,6 +2672,9 @@ export function initQuotePdfBuilder({
     syncFromBookingModalForm,
     openPreviewModal,
     triggerPdfDownload,
+    saveCurrentQuote,
+    resetToBlankQuote,
+    refreshSavedQuotesFromServer,
     rerenderAllBuilderContainers,
     addBoatToQuote
   };

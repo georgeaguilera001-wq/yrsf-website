@@ -118,7 +118,9 @@ export async function getAllSettings() {
     const { data, error } = await supabase
       .from('site_settings')
       .select('key, value')
-      .neq('key', 'cached_ical_events');
+      .neq('key', 'cached_ical_events')
+      .neq('key', 'admin_saved_quotes_v1')
+      .neq('key', 'admin_encrypted_secrets_v1');
 
     if (error) {
       console.error('Error fetching all settings:', error);

@@ -29,13 +29,13 @@ import {
   downloadAdminDropboxFile,
   getAdminSecretsStatus,
   saveAdminSecrets
-} from '../services/admin-ai-cloud.js';
+} from '../services/admin-ai-cloud.js?v=20261216v1330';
 import {
   initQuotePdfBuilder,
   openPrintQuoteFallback,
   buildQuoteProposalHtml,
   buildQuoteWhatsAppText
-} from '../components/quote-pdf-builder.js?v=20261216v1315';
+} from '../components/quote-pdf-builder.js?v=20261216v1330';
 
 // Expose showToast & supabase globally
 window.showToast = showToast;
@@ -900,6 +900,28 @@ return; // Redirect in progress
             }
           }
         },
+        onConvertToBooking: async (savedQuote) => {
+          const firstBoat = Array.isArray(savedQuote.boats) && savedQuote.boats[0] ? savedQuote.boats[0] : null;
+          const firstEnabledDur = firstBoat && Array.isArray(firstBoat.durations)
+            ? (firstBoat.durations.find(d => d.enabled !== false) || firstBoat.durations[0])
+            : null;
+          if (typeof window.openNewBookingModal === 'function') {
+            await window.openNewBookingModal({
+              boatId: firstBoat?.boatId || '',
+              boatName: firstBoat?.boat?.name || '',
+              date: savedQuote.charterDate || '',
+              time: savedQuote.startTime || '12:00 PM',
+              duration: firstEnabledDur?.durationHours || 4,
+              custName: savedQuote.customerName || '',
+              custPhone: savedQuote.customerPhone || '',
+              custEmail: savedQuote.customerEmail || '',
+              guests: savedQuote.guestCount || '10',
+              notes: savedQuote.customNote || '',
+              status: 'inquiry',
+              leadStatus: 'quote_sent'
+            });
+          }
+        },
         showToast
       });
     }
@@ -909,6 +931,21 @@ return; // Redirect in progress
   async function initStandaloneQuotesSection() {
     const qb = getQuoteBuilderController();
     await qb.mountStandaloneSection();
+
+    const topNewBtn = document.getElementById('standalone-new-quote-btn');
+    if (topNewBtn && !topNewBtn.dataset.bound) {
+      topNewBtn.dataset.bound = 'true';
+      topNewBtn.addEventListener('click', () => {
+        qb.resetToBlankQuote();
+        showToast('Started a fresh blank quote.', 'info');
+      });
+    }
+
+    const topSaveBtn = document.getElementById('standalone-save-quote-btn');
+    if (topSaveBtn && !topSaveBtn.dataset.bound) {
+      topSaveBtn.dataset.bound = 'true';
+      topSaveBtn.addEventListener('click', () => qb.saveCurrentQuote({ status: 'sent', btnEl: topSaveBtn }));
+    }
 
     const topDlBtn = document.getElementById('standalone-top-download-pdf-btn');
     if (topDlBtn && !topDlBtn.dataset.bound) {

@@ -148,3 +148,55 @@ export async function fetchAdminImageDataUrl(imageUrl, { supabase } = {}) {
     return '';
   }
 }
+
+export async function listAdminSavedQuotes({ supabase } = {}) {
+  const headers = await buildAdminHeaders(supabase, false);
+  const res = await fetch('/api/scrape-images?action=list_saved_quotes', { headers });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || `Failed to load saved quotes (${res.status}).`);
+  }
+  return Array.isArray(data.quotes) ? data.quotes : [];
+}
+
+export async function saveAdminQuoteRecord(quotePayload, { supabase } = {}) {
+  const headers = await buildAdminHeaders(supabase, true);
+  const res = await fetch('/api/scrape-images?action=save_quote', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ action: 'save_quote', quote: quotePayload })
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || `Failed to save quote (${res.status}).`);
+  }
+  return data;
+}
+
+export async function updateAdminSavedQuoteStatus(id, status, { supabase } = {}) {
+  const headers = await buildAdminHeaders(supabase, true);
+  const res = await fetch('/api/scrape-images?action=update_quote_status', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ action: 'update_quote_status', id, status })
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || `Failed to update quote status (${res.status}).`);
+  }
+  return Array.isArray(data.quotes) ? data.quotes : [];
+}
+
+export async function deleteAdminSavedQuote(id, { supabase } = {}) {
+  const headers = await buildAdminHeaders(supabase, true);
+  const res = await fetch('/api/scrape-images?action=delete_saved_quote', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ action: 'delete_saved_quote', id })
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || `Failed to delete saved quote (${res.status}).`);
+  }
+  return Array.isArray(data.quotes) ? data.quotes : [];
+}

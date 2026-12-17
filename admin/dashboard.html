@@ -1391,11 +1391,20 @@
           <div>
             <span class="text-[10px] font-label font-extrabold uppercase tracking-[0.16em] text-secondary block mb-1">Client Proposals &amp; Pricing</span>
             <h1 class="font-headline text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">Customer Quotes &amp; PDF Proposals</h1>
-            <p class="font-body text-xs sm:text-sm text-slate-500 mt-1">Select 1 or more yachts to generate a customer PDF showing every hourly pricing option separately per yacht.</p>
+            <p class="font-body text-xs sm:text-sm text-slate-500 mt-1">Select 1 or more yachts to generate a customer PDF showing every hourly pricing option separately per yacht. Sent quotes are saved below.</p>
           </div>
           <div class="flex flex-wrap items-center gap-2">
+            <button type="button" id="standalone-new-quote-btn" class="bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 px-3 py-2.5 rounded-xl font-label text-xs font-bold transition-all flex items-center gap-1 shadow-2xs cursor-pointer">
+              <span class="material-symbols-outlined text-base text-secondary">add</span> New Quote
+            </button>
+            <button type="button" id="standalone-jump-saved-btn" onclick="document.getElementById('saved-quotes-history-card')?.scrollIntoView({ behavior: 'smooth' })" class="bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 px-3 py-2.5 rounded-xl font-label text-xs font-bold transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer">
+              <span class="material-symbols-outlined text-base text-secondary">history</span> Saved Quotes <span id="jump-saved-quotes-badge" class="px-1.5 py-0.5 rounded-full bg-sky-50 text-sky-800 border border-sky-200 text-[10px] font-mono">0</span>
+            </button>
+            <button type="button" id="standalone-save-quote-btn" class="bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2.5 rounded-xl font-label text-xs font-bold transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer">
+              <span class="material-symbols-outlined text-base">bookmark_added</span> Save Sent Quote
+            </button>
             <button type="button" id="standalone-top-copy-wa-btn" class="bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 px-3.5 py-2.5 rounded-xl font-label text-xs font-bold transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer">
-              <span class="material-symbols-outlined text-base text-emerald-600">chat</span> Copy WhatsApp Summary
+              <span class="material-symbols-outlined text-base text-emerald-600">chat</span> Copy Text
             </button>
             <button type="button" id="standalone-top-download-pdf-btn" class="bg-[#0b1528] hover:bg-[#162744] text-white px-4 py-2.5 rounded-xl font-label text-xs font-bold transition-all flex items-center gap-1.5 shadow-sm cursor-pointer">
               <span class="material-symbols-outlined text-base text-[#38bdf8]">download</span> Download PDF Quote
@@ -1422,6 +1431,45 @@
             <div id="standalone-quote-live-preview" class="bg-slate-100 border border-slate-200 rounded-2xl p-3 sm:p-4 overflow-x-auto">
               <!-- Live proposal HTML rendered here -->
             </div>
+          </div>
+        </div>
+
+        <!-- Saved & Sent Quotes Archive Panel -->
+        <div id="saved-quotes-history-card" class="mt-8 bg-white border border-slate-200 rounded-2xl shadow-xs overflow-hidden">
+          <div class="p-4 sm:p-5 border-b border-slate-200 bg-slate-50/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div class="flex items-center gap-2.5">
+              <div class="w-9 h-9 rounded-xl bg-sky-50 border border-sky-200 text-secondary flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined text-lg">bookmarks</span>
+              </div>
+              <div>
+                <div class="flex items-center gap-2">
+                  <h2 class="font-headline text-base sm:text-lg font-extrabold text-slate-900">Saved &amp; Sent Quotes</h2>
+                  <span id="saved-quotes-count-pill" class="px-2.5 py-0.5 rounded-full bg-sky-50 border border-sky-200 text-sky-800 text-xs font-bold font-mono">0</span>
+                </div>
+                <p class="text-xs text-slate-500">Every PDF quote you download or save is stored here so you can reopen, edit, re-download, or convert it to a booking anytime.</p>
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2">
+              <div class="relative">
+                <span class="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-base">search</span>
+                <input type="text" id="saved-quotes-search-input" placeholder="Search customer, phone, boat, #Q..." class="pl-9 pr-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 w-64" />
+              </div>
+              <select id="saved-quotes-status-filter" class="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-700 cursor-pointer">
+                <option value="all">All Statuses</option>
+                <option value="sent">Sent</option>
+                <option value="draft">Draft</option>
+                <option value="booked">Booked</option>
+                <option value="expired">Expired</option>
+              </select>
+              <button type="button" id="saved-quotes-refresh-btn" class="p-2 bg-white hover:bg-slate-100 border border-slate-200 rounded-xl text-slate-600 cursor-pointer" title="Refresh Saved Quotes">
+                <span class="material-symbols-outlined text-base">refresh</span>
+              </button>
+            </div>
+          </div>
+
+          <div id="saved-quotes-list-container" class="divide-y divide-slate-100">
+            <div class="p-6 text-center text-xs text-slate-400">Loading saved quotes...</div>
           </div>
         </div>
       </section>
@@ -4141,7 +4189,7 @@
   <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
   <script src="https://unpkg.com/html2pdf.js@0.10.1/dist/html2pdf.bundle.min.js"></script>
   <!-- Admin Module Setup -->
-  <script type="module" src="/js/pages/admin-dashboard.js?v=20261216v1315"></script>
+  <script type="module" src="/js/pages/admin-dashboard.js?v=20261216v1330"></script>
   <script>
     // -- Sidebar Drag-and-Drop Reordering -------------------------------------
     // -- Dynamic Sidebar Menu Editor ------------------------------------------
