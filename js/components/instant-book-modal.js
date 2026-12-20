@@ -871,6 +871,41 @@ export async function checkAndShowInstantPaymentConfirmation() {
     const data = await res.json();
     if (res.ok && data.booking) {
       const b = data.booking;
+
+      // Browser-origin email confirmation fallback (FormSubmit accepts real browser IPs reliably)
+      try {
+        const sentKey = `yrsf_conf_email_${b.id}`;
+        if (!data.notifications?.adminEmail?.sent && !localStorage.getItem(sentKey)) {
+          localStorage.setItem(sentKey, '1');
+          const receiptUrl = `${window.location.origin}/api/receipt?id=${encodeURIComponent(b.id)}`;
+          const emailPayload = {
+            _subject: `🛥️ YRSF Charter Confirmed: ${b.boat_name || 'Luxury Yacht'} — ${b.booking_date || ''} @ ${b.start_time || ''}`,
+            _template: 'table',
+            _captcha: 'false',
+            Confirmation_Status: 'Confirmed — Online Instant Booking (50% Deposit Paid)',
+            Yacht: b.boat_name || 'Luxury Yacht',
+            Charter_Date: b.booking_date || '',
+            Departure_Time: `${b.start_time || ''} (${b.duration_hours || 4} Hours)`,
+            Guests: String(b.guest_count || 1),
+            Departure_Marina: b.boat_location || '201 NW South River Dr, Miami, FL 33128',
+            Guest_Name: b.customer_name || 'Guest',
+            Guest_Phone: b.customer_phone || 'N/A',
+            Guest_Email: b.customer_email || 'N/A',
+            Deposit_Paid: formatMoney(b.deposit_amount || 0),
+            Remaining_Dock_Balance: formatMoney(b.remaining_balance || 0),
+            Official_Receipt: receiptUrl
+          };
+          if (b.customer_email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(b.customer_email)) {
+            emailPayload._cc = b.customer_email;
+          }
+          fetch('https://formsubmit.co/ajax/georgeaguilera001%40gmail.com', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: JSON.stringify(emailPayload)
+          }).catch(() => {});
+        }
+      } catch (_) {}
+
       container.querySelector('#ib-conf-title').textContent = 'Charter Confirmed!';
       container.querySelector('#ib-conf-sub').textContent = 'Your 50% deposit is paid and your yacht reservation is locked in.';
 

@@ -682,6 +682,35 @@
               receiptBtn.href = '/api/receipt?id=' + encodeURIComponent(b.id);
               receiptBtn.classList.remove('hidden');
             }
+            try {
+              const sentKey = 'yrsf_conf_email_' + b.id;
+              if (!(data.notifications && data.notifications.adminEmail && data.notifications.adminEmail.sent) && !localStorage.getItem(sentKey)) {
+                localStorage.setItem(sentKey, '1');
+                const emailPayload = {
+                  _subject: '🛥️ YRSF Charter Confirmed: ' + (b.boat_name || 'Luxury Yacht') + ' — ' + (b.booking_date || '') + ' @ ' + (b.start_time || ''),
+                  _template: 'table',
+                  _captcha: 'false',
+                  Confirmation_Status: 'Confirmed — Online Payment Received',
+                  Yacht: b.boat_name || 'Luxury Yacht',
+                  Charter_Date: b.booking_date || '',
+                  Departure_Time: (b.start_time || '') + ' (' + (b.duration_hours || 4) + ' Hours)',
+                  Departure_Marina: b.boat_location || '201 NW South River Dr, Miami, FL 33128',
+                  Guest_Name: b.customer_name || 'Guest',
+                  Guest_Phone: b.customer_phone || 'N/A',
+                  Amount_Paid: fmt(b.deposit_amount),
+                  Remaining_Balance: fmt(b.remaining_balance),
+                  Official_Receipt: window.location.origin + '/api/receipt?id=' + encodeURIComponent(b.id)
+                };
+                if (b.customer_email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(b.customer_email)) {
+                  emailPayload._cc = b.customer_email;
+                }
+                fetch('https://formsubmit.co/ajax/georgeaguilera001%40gmail.com', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+                  body: JSON.stringify(emailPayload)
+                }).catch(() => {});
+              }
+            } catch (_) {}
           }
         } catch (_) {}
       }
