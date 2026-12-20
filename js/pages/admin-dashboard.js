@@ -13,7 +13,7 @@ import { showToast } from '../components/toast.js';
 import { openModal, closeModal, confirmModal } from '../components/modal.js';
 import { escapeHtml, formatPrice, slugify } from '../utils/dom.js';
 import { initSocialHub } from '../components/social-hub.js';
-import { calculateCharterPricing, reverseCalculateWholesalePricing } from '../utils/pricing.js';
+import { calculateCharterPricing, reverseCalculateWholesalePricing } from '../utils/pricing.js?v=20261220v1125';
 import { clearCache } from '../utils/cache.js';
 import { resolveBoatCoords, saveBoatCoords, getSavedCoords, geocodeAddress, normalizeAddress, loadSavedCoords, searchSouthFloridaAddresses } from '../services/geo.js';
 import { ensureLeaflet } from '../utils/leaflet-loader.js';

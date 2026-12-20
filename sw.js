@@ -4,7 +4,7 @@
  * while falling back cleanly to cached versions when offline.
  */
 
-const CACHE_NAME = 'yrsf-main-v36';
+const CACHE_NAME = 'yrsf-main-v37';
 const ASSETS_TO_CACHE = [
   '/',
   '/index.html',
@@ -51,13 +51,18 @@ self.addEventListener('fetch', (event) => {
   }
   
   const isHtml = event.request.headers.get('accept')?.includes('text/html');
+  const isAdminRequest =
+    reqUrl.pathname.startsWith('/admin/') ||
+    (event.request.referrer && event.request.referrer.includes('/admin/'));
 
-  if (isHtml) {
-    // NETWORK FIRST for HTML to ensure SSG updates are visible immediately
+  if (isHtml || isAdminRequest) {
+    // NETWORK FIRST for HTML & Admin Portal modules so new exports/updates never mismatch cached chunks
     event.respondWith(
       fetch(event.request).then((networkResponse) => {
-        const responseToCache = networkResponse.clone();
-        caches.open(CACHE_NAME).then((cache) => cache.put(event.request, responseToCache));
+        if (networkResponse && networkResponse.status === 200 && networkResponse.type === 'basic') {
+          const responseToCache = networkResponse.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, responseToCache));
+        }
         return networkResponse;
       }).catch(() => caches.match(event.request))
     );

@@ -4,7 +4,7 @@
  * while falling back cleanly to cached versions when offline.
  */
 
-const CACHE_NAME = 'yrsf-admin-v42';
+const CACHE_NAME = 'yrsf-admin-v43';
 const ASSETS_TO_CACHE = [
   '/admin/dashboard.html',
   '/admin/index.html',
@@ -60,8 +60,9 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  // Stale-While-Revalidate for CSS, images, and fonts (0ms styling);
+  // JS ES modules fall through to Network-First below so module exports never mismatch across deploys.
   const isStaticAsset = url.pathname.startsWith('/css/') ||
-                        url.pathname.startsWith('/js/') ||
                         url.pathname.startsWith('/img/') ||
                         url.pathname === '/api/boat-image' ||
                         url.pathname.endsWith('.png') ||
