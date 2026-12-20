@@ -13,7 +13,7 @@ import { showToast } from '../components/toast.js';
 import { openModal, closeModal, confirmModal } from '../components/modal.js';
 import { escapeHtml, formatPrice, slugify } from '../utils/dom.js';
 import { initSocialHub } from '../components/social-hub.js';
-import { calculateCharterPricing } from '../utils/pricing.js';
+import { calculateCharterPricing, reverseCalculateWholesalePricing } from '../utils/pricing.js';
 import { clearCache } from '../utils/cache.js';
 import { resolveBoatCoords, saveBoatCoords, getSavedCoords, geocodeAddress, normalizeAddress, loadSavedCoords, searchSouthFloridaAddresses } from '../services/geo.js';
 import { ensureLeaflet } from '../utils/leaflet-loader.js';
@@ -1479,12 +1479,22 @@ return; // Redirect in progress
             window.fleetCache = fetched;
             try { localStorage.setItem('yrsf_admin_fleet_cache', JSON.stringify(fetched)); } catch(e) {}
             renderFleetTable();
+            if (bookingsCache && bookingsCache.length > 0) {
+              if (typeof renderOwnerPayoutsTable === 'function') renderOwnerPayoutsTable();
+              if (typeof renderManifestTable === 'function') renderManifestTable();
+              postCharterAlerts?.renderBanner();
+            }
           }
         }).catch(() => {});
       }
     }
     
     renderFleetTable();
+    if (bookingsCache && bookingsCache.length > 0) {
+      if (typeof renderOwnerPayoutsTable === 'function') renderOwnerPayoutsTable();
+      if (typeof renderManifestTable === 'function') renderManifestTable();
+      postCharterAlerts?.renderBanner();
+    }
   }
 
   function renderFleetTable() {
@@ -6551,12 +6561,113 @@ EXTRACTION RULES:
       }
     }
 
+    function extractBookingAddonsPreTax(specialRequests) {
+      if (!specialRequests) return 0;
+      const str = String(specialRequests);
+      const tagRegex = /\[Addon:[^\]]*?\(\$([0-9]+(?:\.[0-9]+)?)\)\]/gi;
+      let sum = 0;
+      let match;
+      while ((match = tagRegex.exec(str)) !== null) {
+        const val = parseFloat(match[1]);
+        if (val > 0) sum += val;
+      }
+      return roundCent(sum);
+    }
+
+    function computeBoatCatalogPreTaxForBooking(boat, bookingDateStr, durationHours) {
+      if (!boat) return 0;
+      const dur = parseFloat(durationHours) || parseFloat(boat.minimum_charter_duration) || 4;
+      if (!(dur > 0)) return 0;
+      const captainRate = Math.max(0, parseFloat(boat.captain_hourly_rate) || 0);
+
+      let dayKey = 'price_mon';
+      const dateClean = String(bookingDateStr || '').split('T')[0].trim();
+      const parts = dateClean.split('-').map(Number);
+      if (parts.length === 3 && parts[0] > 1900) {
+        const dow = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2], 12, 0, 0)).getUTCDay();
+        const dayKeys = ['price_sun', 'price_mon', 'price_tue', 'price_wed', 'price_thu', 'price_fri', 'price_sat'];
+        dayKey = dayKeys[dow] || 'price_mon';
+      }
+
+      let baseBoatPrice = 0;
+      if (Array.isArray(boat.boat_prices) && boat.boat_prices.length > 0) {
+        const matchingTier = boat.boat_prices.find(p => Number(p.duration_hours) === dur);
+        if (matchingTier) {
+          const dayPrice = parseFloat(matchingTier[dayKey]);
+          const fallbackPrice = parseFloat(matchingTier.price);
+          baseBoatPrice = dayPrice > 0 ? dayPrice : (fallbackPrice > 0 ? fallbackPrice : 0);
+        }
+      }
+
+      if (!(baseBoatPrice > 0)) {
+        if (dur === 2 && parseFloat(boat.price_2hr) > 0) baseBoatPrice = parseFloat(boat.price_2hr);
+        else if (dur === 3 && parseFloat(boat.price_3hr) > 0) baseBoatPrice = parseFloat(boat.price_3hr);
+        else if (dur === 4 && parseFloat(boat.price_4hr || boat.price_half_day) > 0) baseBoatPrice = parseFloat(boat.price_4hr || boat.price_half_day);
+        else if (dur === 6 && parseFloat(boat.price_6hr) > 0) baseBoatPrice = parseFloat(boat.price_6hr);
+        else if (dur === 8 && parseFloat(boat.price_8hr || boat.price_full_day) > 0) baseBoatPrice = parseFloat(boat.price_8hr || boat.price_full_day);
+        else if (parseFloat(boat.boat_hourly_rate) > 0) baseBoatPrice = parseFloat(boat.boat_hourly_rate) * dur;
+      }
+
+      if (!(baseBoatPrice > 0)) return 0;
+      return roundCent(baseBoatPrice + captainRate * dur);
+    }
+
+    /**
+     * Reverse-engineers the owner's all-in wholesale rate (including captain) from our 30% markup formula:
+     *   Customer Pre-Tax (Vessel + Captain) = Wholesale * 1.30  =>  Wholesale = Customer Pre-Tax / 1.30
+     */
+    function deriveAutoWholesaleForBooking(b, matchedBoat = null) {
+      const charterTotal = roundCent(b?.total_price || b?.amount || 0);
+      const preTaxSale = roundCent(charterTotal / 1.07);
+      const addonDollars = extractBookingAddonsPreTax(b?.special_requests);
+      const bookingCharterPreTax = roundCent(Math.max(0, preTaxSale - addonDollars));
+
+      const bookingReverse = reverseCalculateWholesalePricing({ retailPreTax: bookingCharterPreTax });
+      const catalogRetailPreTax = computeBoatCatalogPreTaxForBooking(matchedBoat, b?.booking_date, b?.duration_hours);
+      const catalogReverse = reverseCalculateWholesalePricing({ retailPreTax: catalogRetailPreTax });
+
+      let autoWholesaleRate = 0;
+      let autoSourceLabel = 'Auto 30% Markup (÷ 1.30)';
+
+      if (catalogReverse.wholesalePrice > 0) {
+        const closeToCatalog = Math.abs(bookingCharterPreTax - catalogRetailPreTax) <= 1.50;
+        const discountedOrPartnerTier =
+          bookingCharterPreTax > 0 &&
+          bookingCharterPreTax < catalogRetailPreTax &&
+          bookingCharterPreTax >= roundCent(catalogReverse.wholesalePrice * 0.95);
+
+        if (bookingCharterPreTax <= 0 || addonDollars > 0 || closeToCatalog || discountedOrPartnerTier) {
+          autoWholesaleRate = catalogReverse.wholesalePrice;
+          autoSourceLabel = 'Auto 30% Markup (÷ 1.30)';
+        } else {
+          autoWholesaleRate = bookingReverse.wholesalePrice;
+          autoSourceLabel = 'Auto Charter Sale (÷ 1.30)';
+        }
+      } else if (bookingReverse.wholesalePrice > 0) {
+        autoWholesaleRate = bookingReverse.wholesalePrice;
+        autoSourceLabel = 'Auto 30% Markup (÷ 1.30)';
+      }
+
+      return {
+        autoWholesaleRate,
+        autoSourceLabel,
+        catalogWholesale: catalogReverse.wholesalePrice,
+        bookingWholesale: bookingReverse.wholesalePrice,
+        catalogRetailPreTax,
+        bookingCharterPreTax,
+        addonDollars
+      };
+    }
+
     function getOwnerPayoutForBooking(b) {
       if (!b) return {
         isPaid: false,
         isSettled: false,
         hasSavedSettlement: false,
         hasWholesaleRate: false,
+        isAutoWholesale: false,
+        autoWholesaleRate: 0,
+        wholesaleSourceLabel: 'None',
         overallStatus: 'needs_rate',
         mode: 'standard',
         ownerName: 'Boat Owner',
@@ -6587,26 +6698,37 @@ EXTRACTION RULES:
         amount: 0,
         notes: '',
         ruleDescription: 'None',
-        payoutType: 'percentage',
+        payoutType: 'auto_markup',
         payoutRate: 0
       };
 
-      // 1. Resolve Boat Owner Config
+      // 1. Resolve Matched Yacht & Boat Owner Config
+      let matchedBoat = null;
+      if (fleetCache && fleetCache.length > 0) {
+        matchedBoat =
+          fleetCache.find(x => b.boat_id && x.id === b.boat_id) ||
+          fleetCache.find(x => x.name && b.boat_name && x.name.trim().toLowerCase() === b.boat_name.trim().toLowerCase()) ||
+          null;
+      }
+
       let boatRule = null;
       if (b.boat_id && boatOwnersCache[b.boat_id]) {
         boatRule = boatOwnersCache[b.boat_id];
       } else if (b.boat_name && boatOwnersCache[b.boat_name]) {
         boatRule = boatOwnersCache[b.boat_name];
-      } else if (fleetCache && fleetCache.length > 0) {
-        const foundBoat = fleetCache.find(x => x.id === b.boat_id || (x.name && b.boat_name && x.name.toLowerCase() === b.boat_name.toLowerCase()));
-        if (foundBoat && boatOwnersCache[foundBoat.id]) {
-          boatRule = boatOwnersCache[foundBoat.id];
-        }
+      } else if (matchedBoat && boatOwnersCache[matchedBoat.id]) {
+        boatRule = boatOwnersCache[matchedBoat.id];
       }
 
       const ownerName = (boatRule && boatRule.owner_name) ? boatRule.owner_name : 'Boat Owner';
-      const payoutType = (boatRule && boatRule.payout_type === 'fixed') ? 'fixed' : 'percentage';
+      const rawPayoutType = boatRule?.payout_type || 'auto_markup';
       const payoutRate = (boatRule && typeof boatRule.payout_value !== 'undefined') ? parseFloat(boatRule.payout_value) : 0;
+      const payoutType =
+        rawPayoutType === 'fixed' && payoutRate > 0
+          ? 'fixed'
+          : rawPayoutType === 'percentage' && payoutRate > 0
+            ? 'percentage'
+            : 'auto_markup';
 
       // 2. Booking Financials (Charter Total includes 7% FL tax)
       const charterTotal = roundCent(b.total_price || b.amount || 0);
@@ -6617,10 +6739,12 @@ EXTRACTION RULES:
       const customerDeposit = roundCent(Math.max(0, rawDeposit - refundedAmount));
       const dockBalanceAmount = roundCent(Math.max(0, charterTotal - customerDeposit));
 
-      let defaultWholesaleRate = 0;
-      let ruleDesc = 'Not configured';
+      // 2B. Reverse-engineer default Wholesale Rate automatically (Retail Pre-Tax incl. Captain ÷ 1.30)
+      const autoCalc = deriveAutoWholesaleForBooking(b, matchedBoat);
+      let defaultWholesaleRate = autoCalc.autoWholesaleRate;
+      let ruleDesc = autoCalc.autoWholesaleRate > 0 ? autoCalc.autoSourceLabel : 'Not configured';
       if (payoutType === 'fixed' && payoutRate > 0) {
-        ruleDesc = `$${payoutRate.toFixed(2)} Wholesale Rule`;
+        ruleDesc = `$${payoutRate.toFixed(2)} Fixed Rule`;
         defaultWholesaleRate = roundCent(payoutRate);
       } else if (payoutType === 'percentage' && payoutRate > 0) {
         ruleDesc = `${payoutRate}% Owner Rule`;
@@ -6707,18 +6831,27 @@ EXTRACTION RULES:
 
       const hasSavedSettlement = Boolean(settlement);
 
-      // 4. Resolve Wholesale Rate & Owner Deposit Sent (backward compatible with legacy records)
+      // 4. Resolve Wholesale Rate & Owner Deposit Sent (auto-detected via ÷ 1.30 when not manually overridden)
       let wholesaleRate = defaultWholesaleRate;
-      if (settlement && typeof settlement.wholesale_rate !== 'undefined') {
+      let isAutoWholesale = payoutType === 'auto_markup' && defaultWholesaleRate > 0;
+      let wholesaleSourceLabel = ruleDesc;
+
+      if (settlement && typeof settlement.wholesale_rate !== 'undefined' && roundCent(settlement.wholesale_rate) > 0) {
         wholesaleRate = roundCent(settlement.wholesale_rate);
-      } else if (settlement && settlement.mode === 'paid_in_full' && typeof settlement.wholesale_amount !== 'undefined') {
+        isAutoWholesale = autoCalc.autoWholesaleRate > 0 && Math.abs(wholesaleRate - autoCalc.autoWholesaleRate) < 0.01;
+        wholesaleSourceLabel = isAutoWholesale ? autoCalc.autoSourceLabel : 'Custom Saved Rate';
+      } else if (settlement && settlement.mode === 'paid_in_full' && typeof settlement.wholesale_amount !== 'undefined' && roundCent(settlement.wholesale_amount) > 0) {
         wholesaleRate = roundCent(settlement.wholesale_amount);
+        isAutoWholesale = autoCalc.autoWholesaleRate > 0 && Math.abs(wholesaleRate - autoCalc.autoWholesaleRate) < 0.01;
+        wholesaleSourceLabel = isAutoWholesale ? autoCalc.autoSourceLabel : 'Custom Saved Rate';
       } else if (settlement && typeof settlement.owner_deposit_amount !== 'undefined' && typeof settlement.commission_due_amount !== 'undefined') {
         const legDep = roundCent(settlement.owner_deposit_amount);
         const legDock = typeof settlement.dock_balance_amount !== 'undefined' ? roundCent(settlement.dock_balance_amount) : dockBalanceAmount;
         const legComm = roundCent(settlement.commission_due_amount);
         const impliedWholesale = roundCent((legDep + legDock) - legComm);
         wholesaleRate = impliedWholesale > 0 ? impliedWholesale : roundCent(settlement.wholesale_amount || defaultWholesaleRate);
+        isAutoWholesale = autoCalc.autoWholesaleRate > 0 && Math.abs(wholesaleRate - autoCalc.autoWholesaleRate) < 0.01;
+        wholesaleSourceLabel = isAutoWholesale ? autoCalc.autoSourceLabel : 'Custom Saved Rate';
       }
 
       const isLegacyPaidInFull = Boolean(settlement && settlement.mode === 'paid_in_full' && typeof settlement.wholesale_rate === 'undefined');
@@ -6775,14 +6908,12 @@ EXTRACTION RULES:
         overallStatus = 'needs_rate';
       } else if (ownerDepositAmount > 0 && ownerDepositStatus !== 'sent') {
         overallStatus = 'needs_deposit';
-      } else if (!hasSavedSettlement) {
-        overallStatus = 'needs_deposit';
-      } else if (balanceOwedToOwner > 0) {
-        overallStatus = 'owes_owner';
       } else if (commissionStatus === 'invoiced') {
         overallStatus = 'invoiced';
       } else if (commissionDueAmount > 0) {
         overallStatus = 'needs_comm';
+      } else if (balanceOwedToOwner > 0) {
+        overallStatus = 'owes_owner';
       } else {
         overallStatus = 'pending_dock';
       }
@@ -6795,6 +6926,9 @@ EXTRACTION RULES:
         isSettled,
         hasSavedSettlement,
         hasWholesaleRate,
+        isAutoWholesale,
+        autoWholesaleRate: autoCalc.autoWholesaleRate,
+        wholesaleSourceLabel,
         overallStatus,
         mode: 'standard',
         ownerName: settlement?.owner_name || ownerName,
@@ -6953,8 +7087,12 @@ EXTRACTION RULES:
 
         // Filter pills: 'all' | 'needs_deposit' | 'needs_comm' | 'settled'
         if (ownerFilterStatus === 'needs_deposit') {
-          const needsSetupOrDep = !p.isSettled && (!p.hasWholesaleRate || !p.hasSavedSettlement || (p.ownerDepositAmount > 0 && p.ownerDepositStatus !== 'sent') || p.balanceOwedToOwner > 0);
-          if (!needsSetupOrDep) return false;
+          const needsOwnerPayoutOrDep =
+            !p.isSettled &&
+            (!p.hasWholesaleRate ||
+              (p.ownerDepositAmount > 0 && p.ownerDepositStatus !== 'sent') ||
+              p.balanceOwedToOwner > 0);
+          if (!needsOwnerPayoutOrDep) return false;
         } else if (ownerFilterStatus === 'needs_comm') {
           if (p.isSettled || p.commissionDueAmount <= 0) return false;
         } else if (ownerFilterStatus === 'settled') {
@@ -6995,7 +7133,12 @@ EXTRACTION RULES:
         // Wholesale & Our Commission column
         const wholesaleHtml = p.hasWholesaleRate
           ? `
-            <div class="text-[11px] font-medium text-slate-700">Wholesale: <span class="font-mono tabular-nums font-bold text-indigo-900">$${p.wholesaleRate.toFixed(2)}</span></div>
+            <div class="text-[11px] font-medium text-slate-700 flex items-center gap-1">
+              <span>Wholesale: <span class="font-mono tabular-nums font-bold text-indigo-900">$${p.wholesaleRate.toFixed(2)}</span></span>
+              ${p.isAutoWholesale
+                ? `<span class="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200/80 text-[9px] font-bold" title="Reverse-engineered automatically from 30% markup (Retail Pre-Tax incl. Captain ÷ 1.30)">Auto</span>`
+                : ''}
+            </div>
             <div class="text-[11px] font-medium text-emerald-700 mt-0.5">Our Comm: <span class="font-mono tabular-nums font-extrabold">$${p.ourCommissionAmount.toFixed(2)}</span></div>
             <div class="text-[9.5px] text-slate-500 font-mono tabular-nums">+$${p.salesTax.toFixed(2)} tax ($${p.yrsfTotalShare.toFixed(2)} tot)</div>
           `
@@ -7331,13 +7474,42 @@ EXTRACTION RULES:
       const hidComm = document.getElementById('settle-commission-due-amount');
       if (hidComm) hidComm.value = commDueBack.toFixed(2);
 
-      // Step 1 captions
+      // Step 1 captions & Auto-Wholesale (÷ 1.30) indicator
+      const wholesaleEl = document.getElementById('settle-wholesale-rate');
+      const autoWholesaleAttr = roundCent(wholesaleEl?.dataset?.autoWholesale || 0);
+      const autoBadgeEl = document.getElementById('badge-wholesale-auto-source');
+      const resetAutoBtn = document.getElementById('btn-reset-auto-wholesale');
+      const isMatchingAuto = autoWholesaleAttr > 0 && Math.abs(wholesaleRate - autoWholesaleAttr) < 0.01;
+
+      if (autoBadgeEl) {
+        if (isMatchingAuto) {
+          autoBadgeEl.className = 'px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[9.5px] font-bold';
+          autoBadgeEl.textContent = 'Auto (÷ 1.30)';
+          autoBadgeEl.classList.remove('hidden');
+        } else if (hasWholesale && autoWholesaleAttr > 0) {
+          autoBadgeEl.className = 'px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[9.5px] font-bold';
+          autoBadgeEl.textContent = 'Custom';
+          autoBadgeEl.classList.remove('hidden');
+        } else {
+          autoBadgeEl.classList.add('hidden');
+        }
+      }
+
+      if (resetAutoBtn) {
+        if (autoWholesaleAttr > 0 && !isMatchingAuto) {
+          resetAutoBtn.textContent = `Use Auto ($${autoWholesaleAttr.toFixed(2)})`;
+          resetAutoBtn.classList.remove('hidden');
+        } else {
+          resetAutoBtn.classList.add('hidden');
+        }
+      }
+
       const detectedCommLabel = document.getElementById('label-detected-commission');
       if (detectedCommLabel) {
         if (hasWholesale) {
           detectedCommLabel.textContent = `Our Comm: $${ourComm.toFixed(2)} (+$${salesTax.toFixed(2)} tax = $${yrsfTotalShare.toFixed(2)})`;
         } else {
-          detectedCommLabel.textContent = 'Enter wholesale rate to detect comm.';
+          detectedCommLabel.textContent = 'Auto-detected from 30% markup (Pre-Tax ÷ 1.30)';
         }
       }
 
@@ -7552,9 +7724,10 @@ EXTRACTION RULES:
 
       const todayStr = new Date().toLocaleDateString('sv-SE');
 
-      // Populate Step 1: Wholesale Rate & Deposit Sent to Owner
+      // Populate Step 1: Auto-Calculated Wholesale Rate & Deposit Sent to Owner
       const wholesaleEl = document.getElementById('settle-wholesale-rate');
       if (wholesaleEl) {
+        wholesaleEl.dataset.autoWholesale = p.autoWholesaleRate > 0 ? p.autoWholesaleRate.toFixed(2) : '';
         wholesaleEl.value = p.wholesaleRate > 0 ? p.wholesaleRate.toFixed(2) : '';
       }
 
@@ -7643,8 +7816,18 @@ EXTRACTION RULES:
 
       if (wholesaleEl && !wholesaleEl.value) {
         setTimeout(() => wholesaleEl.focus(), 50);
+      } else if (ownerDepEl && !ownerDepEl.value) {
+        setTimeout(() => ownerDepEl.focus(), 50);
       }
     }
+
+    function resetSettlementWholesaleToAuto() {
+      const wholesaleEl = document.getElementById('settle-wholesale-rate');
+      if (!wholesaleEl || !wholesaleEl.dataset.autoWholesale) return;
+      wholesaleEl.value = wholesaleEl.dataset.autoWholesale;
+      recalcSettlementAccounting();
+    }
+    window.resetSettlementWholesaleToAuto = resetSettlementWholesaleToAuto;
 
     function closeOwnerSettlementModal() {
       document.getElementById('owner-settlement-modal')?.classList.add('hidden');
@@ -7855,8 +8038,21 @@ EXTRACTION RULES:
 
       tbody.innerHTML = filteredBoats.map(boat => {
         const rule = boatOwnersCache[boat.id] || {};
-        const isFixed = rule.payout_type === 'fixed';
-        const rateVal = typeof rule.payout_value !== 'undefined' ? rule.payout_value : '';
+        const numericVal = parseFloat(rule.payout_value) || 0;
+        const effectiveType =
+          rule.payout_type === 'fixed' && numericVal > 0
+            ? 'fixed'
+            : rule.payout_type === 'percentage' && numericVal > 0
+              ? 'percentage'
+              : 'auto_markup';
+        const isAutoMarkup = effectiveType === 'auto_markup';
+        const rateVal = !isAutoMarkup && numericVal > 0 ? numericVal : '';
+
+        // Preview auto-detected 4-hr (or min-duration) weekday wholesale for this boat
+        const previewDur = parseFloat(boat.minimum_charter_duration) || 4;
+        const samplePreTax = computeBoatCatalogPreTaxForBooking(boat, '2026-12-21', previewDur);
+        const sampleAutoW = reverseCalculateWholesalePricing({ retailPreTax: samplePreTax }).wholesalePrice;
+        const autoPlaceholder = sampleAutoW > 0 ? `Auto $${Math.round(sampleAutoW)} (${previewDur}h)` : 'Auto ÷ 1.30';
 
         return `
           <tr class="hover:bg-slate-50/80 transition-colors" id="owner-rule-row-${boat.id}">
@@ -7871,13 +8067,14 @@ EXTRACTION RULES:
               <input type="text" id="rule-contact-${boat.id}" value="${escapeHtml(rule.owner_phone || rule.owner_email || '')}" placeholder="Phone or email" class="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-mono tabular-nums focus:ring-1 focus:ring-secondary"/>
             </td>
             <td class="px-3 py-2.5 text-center">
-              <select id="rule-type-${boat.id}" class="px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-900 focus:ring-1 focus:ring-secondary">
-                <option value="percentage" ${!isFixed ? 'selected' : ''}>% Percentage</option>
-                <option value="fixed" ${isFixed ? 'selected' : ''}>$ Fixed Amount</option>
+              <select id="rule-type-${boat.id}" onchange="window.toggleOwnerRuleValueInput('${boat.id}')" class="px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-900 focus:ring-1 focus:ring-secondary">
+                <option value="auto_markup" ${isAutoMarkup ? 'selected' : ''}>Auto (÷ 1.30 Markup)</option>
+                <option value="percentage" ${effectiveType === 'percentage' ? 'selected' : ''}>% Custom Split</option>
+                <option value="fixed" ${effectiveType === 'fixed' ? 'selected' : ''}>$ Fixed Amount</option>
               </select>
             </td>
             <td class="px-3 py-2.5 text-right">
-              <input type="number" step="0.01" id="rule-val-${boat.id}" value="${rateVal}" placeholder="e.g. 60 or 800" class="w-24 px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-bold font-mono tabular-nums text-right focus:ring-1 focus:ring-secondary"/>
+              <input type="number" step="0.01" id="rule-val-${boat.id}" data-auto-placeholder="${escapeHtml(autoPlaceholder)}" value="${rateVal}" ${isAutoMarkup ? 'disabled' : ''} placeholder="${isAutoMarkup ? escapeHtml(autoPlaceholder) : 'e.g. 75 or 800'}" class="w-28 px-2.5 py-1.5 ${isAutoMarkup ? 'bg-slate-100 text-slate-500' : 'bg-white text-slate-900'} border border-slate-200 rounded-lg text-xs font-bold font-mono tabular-nums text-right focus:ring-1 focus:ring-secondary"/>
             </td>
             <td class="px-3 py-2.5">
               <input type="text" id="rule-notes-${boat.id}" value="${escapeHtml(rule.notes || '')}" placeholder="Payment details..." class="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-[11px] focus:ring-1 focus:ring-secondary"/>
@@ -7892,6 +8089,25 @@ EXTRACTION RULES:
       }).join('');
     }
 
+    window.toggleOwnerRuleValueInput = function(boatId) {
+      const typeEl = document.getElementById(`rule-type-${boatId}`);
+      const valEl = document.getElementById(`rule-val-${boatId}`);
+      if (!typeEl || !valEl) return;
+      const isAuto = typeEl.value === 'auto_markup';
+      valEl.disabled = isAuto;
+      if (isAuto) {
+        valEl.value = '';
+        valEl.placeholder = valEl.dataset.autoPlaceholder || 'Auto ÷ 1.30';
+        valEl.classList.remove('bg-white', 'text-slate-900');
+        valEl.classList.add('bg-slate-100', 'text-slate-500');
+      } else {
+        valEl.placeholder = typeEl.value === 'fixed' ? 'e.g. 800' : 'e.g. 75';
+        valEl.classList.remove('bg-slate-100', 'text-slate-500');
+        valEl.classList.add('bg-white', 'text-slate-900');
+        valEl.focus();
+      }
+    };
+
     async function saveSingleBoatOwnerRule(boatId, boatName) {
       const nameInput = document.getElementById(`rule-name-${boatId}`);
       const contactInput = document.getElementById(`rule-contact-${boatId}`);
@@ -7903,8 +8119,8 @@ EXTRACTION RULES:
 
       const ownerName = nameInput.value.trim();
       const contact = contactInput ? contactInput.value.trim() : '';
-      const payoutType = typeInput.value;
-      const payoutVal = parseFloat(valInput.value) || 0;
+      const payoutType = typeInput.value || 'auto_markup';
+      const payoutVal = payoutType === 'auto_markup' ? 0 : (parseFloat(valInput.value) || 0);
       const notes = notesInput ? notesInput.value.trim() : '';
 
       boatOwnersCache[boatId] = {

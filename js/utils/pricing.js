@@ -76,3 +76,57 @@ export function calculateCharterPricing({
     boatPrice: boatPriceCents / 100
   };
 }
+
+/**
+ * Deterministically reverse-engineers the owner's all-in wholesale price (including captain)
+ * from the customer pre-tax charter price (or boatPrice + durationHours * captainHourlyRate).
+ *
+ * Since forward pricing is:
+ *   retailPreTaxCents = Math.round(wholesaleCents * (1 + markupRate))   [default 1.30]
+ * and (1 + markupRate) > 1.0, `Math.round(retailPreTaxCents / (1 + markupRate))` is the
+ * exact cent-accurate left-inverse for every wholesale price.
+ *
+ * @param {Object} params
+ * @param {number} [params.retailPreTax] - Total pre-tax charter price (boat + captain) in dollars.
+ * @param {number} [params.boatPrice] - Stored pre-tax boat tier price (excluding captain) in dollars.
+ * @param {number} [params.durationHours] - Charter duration in hours (used when boatPrice is passed).
+ * @param {number} [params.captainHourlyRate] - Captain hourly rate in dollars (used when boatPrice is passed).
+ * @param {number} [params.markupRate] - Retail markup rate applied over wholesale (default 0.30 for 30%).
+ * @returns {Object} `{ wholesalePrice, retailPreTax, commission, markupRate }`
+ */
+export function reverseCalculateWholesalePricing({
+  retailPreTax,
+  boatPrice = 0,
+  durationHours = 0,
+  captainHourlyRate = 0,
+  markupRate = DEFAULT_MARKUP_RATE
+} = {}) {
+  const factor = 1 + (typeof markupRate === 'number' && !isNaN(markupRate) ? markupRate : DEFAULT_MARKUP_RATE);
+  if (factor <= 0) {
+    return { wholesalePrice: 0, retailPreTax: 0, commission: 0, markupRate };
+  }
+
+  let resolvedPreTax = Number(retailPreTax);
+  if (!(resolvedPreTax > 0)) {
+    const bPrice = Number(boatPrice) || 0;
+    const dur = Math.max(0, Number(durationHours) || 0);
+    const captRate = Math.max(0, Number(captainHourlyRate) || 0);
+    const combined = bPrice + dur * captRate;
+    resolvedPreTax = combined > 0 && (Number.isFinite(Number(boatPrice)) && boatPrice !== null && boatPrice !== '') ? combined : 0;
+  }
+
+  if (!(resolvedPreTax > 0)) {
+    return { wholesalePrice: 0, retailPreTax: 0, commission: 0, markupRate };
+  }
+
+  const retailPreTaxCents = Math.round(resolvedPreTax * 100);
+  const wholesaleCents = Math.round(retailPreTaxCents / factor);
+  const commissionCents = Math.max(0, retailPreTaxCents - wholesaleCents);
+
+  return {
+    wholesalePrice: wholesaleCents / 100,
+    retailPreTax: retailPreTaxCents / 100,
+    commission: commissionCents / 100,
+    markupRate
+  };
+}
