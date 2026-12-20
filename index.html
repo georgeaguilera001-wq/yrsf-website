@@ -613,25 +613,35 @@
     <div class="w-20 h-20 bg-green-100 rounded-full flex items-center justify-center mx-auto mb-6">
       <span class="material-symbols-outlined text-green-600 text-5xl">check_circle</span>
     </div>
-    <h3 class="font-headline-lg text-2xl font-bold text-on-surface mb-2">Payment Successful!</h3>
-    <p class="font-body-md text-on-surface-variant mb-8">Thank you for your deposit. Your charter slot has been secured. Our team will contact you shortly with boarding details.</p>
-    <button type="button" id="close-payment-success" class="w-full py-4 bg-secondary text-on-secondary rounded-xl font-label-md text-base font-bold hover:bg-secondary/90 transition-colors shadow-lg">
-      Return to Homepage
-    </button>
+    <h3 class="font-headline-lg text-2xl font-bold text-on-surface mb-2" id="pay-succ-title">Charter Confirmed!</h3>
+    <p class="font-body-md text-on-surface-variant mb-4" id="pay-succ-sub">Thank you for your payment! Your charter reservation is locked in and a confirmation has been sent.</p>
+    <div id="pay-succ-details" class="hidden text-left p-4 rounded-xl bg-surface-container-low border border-outline-variant text-xs space-y-1.5 mb-5"></div>
+    <div class="space-y-2.5">
+      <a id="pay-succ-receipt-btn" href="#" target="_blank" rel="noopener" class="hidden w-full py-3.5 rounded-xl bg-emerald-600 hover:opacity-90 text-white font-bold text-sm flex items-center justify-center gap-2 transition-all shadow-sm">
+        <span class="material-symbols-outlined text-[18px]">receipt_long</span>
+        <span>View / Print Official Receipt</span>
+      </a>
+      <button type="button" id="close-payment-success" class="w-full py-3.5 bg-secondary text-on-secondary rounded-xl font-label-md text-base font-bold hover:bg-secondary/90 transition-colors shadow-lg">
+        Return to Homepage
+      </button>
+    </div>
   </div>
 </div>
 
 <script>
-  document.addEventListener('DOMContentLoaded', () => {
+  document.addEventListener('DOMContentLoaded', async () => {
     const params = new URLSearchParams(window.location.search);
     if (params.get('payment_success') === 'true') {
       const modal = document.getElementById('payment-success-modal');
       const content = document.getElementById('payment-success-content');
       const closeBtn = document.getElementById('close-payment-success');
-      
+      const detailsEl = document.getElementById('pay-succ-details');
+      const receiptBtn = document.getElementById('pay-succ-receipt-btn');
+      const sessionId = params.get('session_id') || '';
+      const holdId = params.get('hold_id') || '';
+
       if (modal) {
         modal.classList.remove('hidden');
-        // Small delay to allow display:block to apply before animating opacity
         setTimeout(() => {
           modal.classList.remove('opacity-0');
           content.classList.remove('scale-95');
@@ -644,10 +654,36 @@
           content.classList.add('scale-95');
           setTimeout(() => {
             modal.classList.add('hidden');
-            // Clean up the URL so it doesn't show again on refresh
             window.history.replaceState({}, document.title, window.location.pathname);
           }, 300);
         });
+      }
+
+      if (sessionId || holdId) {
+        try {
+          const qs = sessionId
+            ? 'session_id=' + encodeURIComponent(sessionId)
+            : 'hold_id=' + encodeURIComponent(holdId);
+          const res = await fetch('/api/create-hold?action=confirm_session&' + qs, { cache: 'no-store' });
+          const data = await res.json();
+          if (res.ok && data && data.booking) {
+            const b = data.booking;
+            const esc = (v) => String(v || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+            const fmt = (n) => '$' + (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+            if (detailsEl) {
+              detailsEl.classList.remove('hidden');
+              detailsEl.innerHTML =
+                '<p><strong class="text-on-surface">Yacht:</strong> ' + esc(b.boat_name || 'Luxury Yacht') + '</p>' +
+                '<p><strong class="text-on-surface">Date &amp; Time:</strong> ' + esc(b.booking_date || '') + ' @ ' + esc(b.start_time || '') + ' (' + esc(b.duration_hours || 4) + ' hrs)</p>' +
+                (b.boat_location ? '<p><strong class="text-on-surface">Departure Marina:</strong> ' + esc(b.boat_location) + '</p>' : '') +
+                '<p class="pt-1.5 border-t border-outline-variant"><strong class="text-emerald-800">Paid:</strong> ' + fmt(b.deposit_amount) + ' &bull; <strong class="text-on-surface">Remaining Balance:</strong> ' + fmt(b.remaining_balance) + '</p>';
+            }
+            if (receiptBtn && b.id) {
+              receiptBtn.href = '/api/receipt?id=' + encodeURIComponent(b.id);
+              receiptBtn.classList.remove('hidden');
+            }
+          }
+        } catch (_) {}
       }
     }
   });

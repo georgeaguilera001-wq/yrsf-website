@@ -9767,6 +9767,11 @@ EXTRACTION RULES:
           await syncAllIcalFeeds(false);
           window.lastIcalSyncTime = new Date();
           
+          // 1B. Auto-reconcile any paid Stripe holds that may have raced or missed a webhook
+          if (typeof window.runPaidHoldsReconciliation === 'function') {
+            await window.runPaidHoldsReconciliation();
+          }
+
           // 2. Check for new notifications
           const { data: notifData } = await supabase.from('site_settings').select('value').eq('key', 'admin_notifications').single();
           if (notifData && notifData.value && Array.isArray(notifData.value)) {
@@ -14102,6 +14107,136 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
   loadCommissions();
   updateZapierStatusPill();
   loadQuoSettings();
+
+  // ─── Live Online Reservation Reconciliation & Realtime Alerts ─────────
+  async function syncAdminNotificationsFromDb() {
+    try {
+      const { data: notifData } = await supabase
+        .from('site_settings')
+        .select('value')
+        .eq('key', 'admin_notifications')
+        .single();
+      if (!notifData || !Array.isArray(notifData.value)) return;
+
+      let localNotifs = [];
+      try {
+        const rawN = localStorage.getItem('yrsf_admin_notifications');
+        if (rawN && rawN !== 'undefined') localNotifs = JSON.parse(rawN);
+      } catch (_) {}
+
+      let addedNew = false;
+      for (let i = notifData.value.length - 1; i >= 0; i--) {
+        const n = notifData.value[i];
+        if (!n || !n.id) continue;
+        if (!localNotifs.find(ln => ln.id === n.id)) {
+          localNotifs.unshift(n);
+          addedNew = true;
+          if ('Notification' in window && Notification.permission === 'granted') {
+            try {
+              new Notification(n.title || 'YRSF Booking Alert', { body: n.message || '' });
+            } catch (_) {}
+          }
+        }
+      }
+
+      const unreadNotifs = localNotifs.filter(n => !n.read);
+      unreadNotifs.forEach(n => {
+        if (!window.activePersistentToasts) window.activePersistentToasts = new Set();
+        if (!window.activePersistentToasts.has(n.id)) {
+          window.activePersistentToasts.add(n.id);
+          if (typeof showToast === 'function') {
+            showToast(`<strong>${n.title}</strong><br/>${n.message}`, 'info', 0, {
+              onDismiss: async () => {
+                window.activePersistentToasts.delete(n.id);
+                n.read = true;
+                localStorage.setItem('yrsf_admin_notifications', JSON.stringify(localNotifs));
+                try {
+                  const { data: currentDb } = await supabase
+                    .from('site_settings')
+                    .select('value')
+                    .eq('key', 'admin_notifications')
+                    .single();
+                  if (currentDb && Array.isArray(currentDb.value)) {
+                    const updatedList = currentDb.value.map(dbN =>
+                      dbN.id === n.id ? { ...dbN, read: true } : dbN
+                    );
+                    await supabase
+                      .from('site_settings')
+                      .update({ value: updatedList })
+                      .eq('key', 'admin_notifications');
+                  }
+                } catch (_) {}
+              }
+            });
+          }
+        }
+      });
+
+      if (addedNew) {
+        if (localNotifs.length > 50) localNotifs = localNotifs.slice(0, 50);
+        localStorage.setItem('yrsf_admin_notifications', JSON.stringify(localNotifs));
+        if (typeof window.updateGlobalNotifications === 'function') {
+          window.updateGlobalNotifications(localNotifs);
+        }
+      }
+    } catch (_) {}
+  }
+
+  let _reconcileInFlight = false;
+  window.runPaidHoldsReconciliation = async function() {
+    if (_reconcileInFlight) return;
+    _reconcileInFlight = true;
+    try {
+      const res = await fetch('/api/create-hold?action=reconcile_paid_holds', { cache: 'no-store' });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data && data.recoveredCount > 0) {
+        await Promise.allSettled([
+          loadDashboard(),
+          typeof loadBookings === 'function' ? loadBookings(true) : Promise.resolve(),
+          syncAdminNotificationsFromDb()
+        ]);
+      }
+    } catch (_) {
+    } finally {
+      _reconcileInFlight = false;
+    }
+  };
+
+  // Run immediate notification check + paid-hold reconciliation on Admin Portal open
+  syncAdminNotificationsFromDb();
+  window.runPaidHoldsReconciliation();
+
+  // Subscribe to Realtime bookings & admin_notifications so new online bookings pop up instantaneously
+  try {
+    if (supabase && typeof supabase.channel === 'function') {
+      let rtRefreshTimer = null;
+      const scheduleLiveBookingsRefresh = () => {
+        if (rtRefreshTimer) clearTimeout(rtRefreshTimer);
+        rtRefreshTimer = setTimeout(() => {
+          loadDashboard().catch(() => {});
+          if (typeof loadBookings === 'function') loadBookings(true).catch(() => {});
+          syncAdminNotificationsFromDb();
+        }, 500);
+      };
+
+      supabase
+        .channel('yrsf-live-bookings-alerts')
+        .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'bookings' }, () => {
+          scheduleLiveBookingsRefresh();
+        })
+        .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'bookings' }, () => {
+          scheduleLiveBookingsRefresh();
+        })
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'site_settings', filter: 'key=eq.admin_notifications' },
+          () => {
+            syncAdminNotificationsFromDb();
+          }
+        )
+        .subscribe();
+    }
+  } catch (_) {}
 
   // Seamless Anti-FOUC Reveal: dismiss loading screen smoothly once styles and fonts have rendered
   if (document.fonts && document.fonts.ready) {

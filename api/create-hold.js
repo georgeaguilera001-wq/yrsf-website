@@ -29,7 +29,12 @@ module.exports = async (req, res) => {
   }
 
   const action = req.query?.action || req.body?.action || '';
-  if (action === 'availability' || action === 'confirm_session' || action === 'instant_book') {
+  if (
+    action === 'availability' ||
+    action === 'confirm_session' ||
+    action === 'instant_book' ||
+    action === 'reconcile_paid_holds'
+  ) {
     return handleInstantBookingHttp(req, res);
   }
 
@@ -123,12 +128,23 @@ module.exports = async (req, res) => {
         return res.status(400).json({ error: 'Combined deposit amount must be greater than 0' });
       }
 
+      const primaryEmail = String(payload.boats[0]?.customer_email || '').trim();
+      const validPrimaryEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(primaryEmail) ? primaryEmail : undefined;
       const origin = req.headers.origin || req.headers.referer?.slice(0, -1) || 'https://www.sfyachtrentals.com';
       const session = await stripe.checkout.sessions.create({
         payment_method_types: ['card'],
         line_items: lineItems,
         mode: 'payment',
-        success_url: `${origin}/?payment_success=true&hold_id=${holdIds[0]}`,
+        ...(validPrimaryEmail
+          ? {
+              customer_email: validPrimaryEmail,
+              payment_intent_data: {
+                receipt_email: validPrimaryEmail,
+                description: `Yacht Rentals of South Florida — Group Charter Deposit (${payload.boats.length} Yachts)`
+              }
+            }
+          : {}),
+        success_url: `${origin}/?payment_success=true&session_id={CHECKOUT_SESSION_ID}&hold_id=${holdIds[0]}`,
         cancel_url: `${origin}/`,
         metadata: {
           hold_id: holdIds[0],
@@ -218,7 +234,7 @@ module.exports = async (req, res) => {
           .select('start_time, duration_hours, expires_at, status')
           .eq('boat_id', payload.boat_id)
           .eq('booking_date', payload.booking_date)
-          .in('status', ['pending_payment', 'paid']);
+          .in('status', ['pending_payment', 'paid', 'finalized']);
 
         if (holdsErr) throw holdsErr;
 
@@ -261,6 +277,8 @@ module.exports = async (req, res) => {
 
     // Hold id generated manually so we can use it in metadata
     const holdId = crypto.randomUUID();
+    const holdCustEmail = String(payload.customer_email || '').trim();
+    const validHoldEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(holdCustEmail) ? holdCustEmail : undefined;
 
     const session = await stripe.checkout.sessions.create({
       payment_method_types: ['card'],
@@ -276,7 +294,16 @@ module.exports = async (req, res) => {
         quantity: 1,
       }],
       mode: 'payment',
-      success_url: `${origin}/?payment_success=true&hold_id=${holdId}`,
+      ...(validHoldEmail
+        ? {
+            customer_email: validHoldEmail,
+            payment_intent_data: {
+              receipt_email: validHoldEmail,
+              description: `Yacht Rentals of South Florida — ${payload.boat_name || 'Yacht Charter'} Deposit (${payload.booking_date} @ ${payload.start_time})`
+            }
+          }
+        : {}),
+      success_url: `${origin}/?payment_success=true&session_id={CHECKOUT_SESSION_ID}&hold_id=${holdId}`,
       cancel_url: `${origin}/`,
       metadata: {
         hold_id: holdId,

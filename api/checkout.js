@@ -279,12 +279,21 @@ module.exports = async (req, res) => {
           return res.status(400).json({ error: 'Combined deposit amount must be greater than 0.' });
         }
 
+        const groupReceiptEmail = orderedBookings[0].customer_email || undefined;
         const origin = req.headers.origin || req.headers.referer?.slice(0, -1) || 'https://www.sfyachtrentals.com';
         const session = await stripe.checkout.sessions.create({
           payment_method_types: ['card'],
           line_items: lineItems,
           mode: 'payment',
-          customer_email: orderedBookings[0].customer_email || undefined,
+          customer_email: groupReceiptEmail,
+          ...(groupReceiptEmail
+            ? {
+                payment_intent_data: {
+                  receipt_email: groupReceiptEmail,
+                  description: `Yacht Rentals of South Florida — Group Charter Deposit (${orderedBookings.length} Yachts)`
+                }
+              }
+            : {}),
           success_url: `${origin}/?payment_success=true&session_id={CHECKOUT_SESSION_ID}`,
           cancel_url: `${origin}/`,
           metadata: {
@@ -451,6 +460,8 @@ module.exports = async (req, res) => {
 
       const amountInCents = Math.round(amountToCharge * 100);
       const origin = req.headers.origin || req.headers.referer?.slice(0, -1) || 'https://www.sfyachtrentals.com';
+      const singleCustEmail = String(booking.customer_email || '').trim();
+      const validSingleEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(singleCustEmail) ? singleCustEmail : undefined;
 
       const session = await stripe.checkout.sessions.create({
         payment_method_types: ['card'],
@@ -463,6 +474,15 @@ module.exports = async (req, res) => {
           quantity: 1,
         }],
         mode: 'payment',
+        ...(validSingleEmail
+          ? {
+              customer_email: validSingleEmail,
+              payment_intent_data: {
+                receipt_email: validSingleEmail,
+                description: `Yacht Rentals of South Florida — ${booking.boat_name || 'Yacht Charter'} (${descriptionText})`
+              }
+            }
+          : {}),
         success_url: `${origin}/?payment_success=true&session_id={CHECKOUT_SESSION_ID}`,
         cancel_url: `${origin}/`,
         metadata: { booking_id: booking.id, payment_type: payment_type || 'full' }
