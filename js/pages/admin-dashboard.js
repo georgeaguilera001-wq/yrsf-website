@@ -11018,6 +11018,12 @@ EXTRACTION RULES:
                   }
                   if (!startMatch[2] && datesToPush.length > 1) {
                     datesToPush.pop();
+                  } else if (startMatch[2] && endMatch && endMatch[2] && datesToPush.length === 2) {
+                    const endHh = parseInt(endMatch[2].substring(0, 2), 10);
+                    const endMm = parseInt(endMatch[2].substring(2, 4), 10) || 0;
+                    if (endHh * 60 + endMm <= 8 * 60) {
+                      datesToPush.pop();
+                    }
                   }
                 }
               }
@@ -11043,10 +11049,10 @@ EXTRACTION RULES:
               }
               let displayTime = endTimeFormatted ? `${startTimeFormatted} - ${endTimeFormatted}` : startTimeFormatted;
 
-              // Smart Reader: Check if event title/summary contains a written time range (e.g. "11am-3pm", "Booked 2-6pm", "11:30 to 3:30 PM")
+              // Smart Reader: Check if event title/summary contains a written time range (e.g. "11am-3pm", "Booked 2-6pm", "9pm 2am500 dp")
               let titleOverride = null;
               if (typeof window.extractTimeRangeFromTitle === 'function') {
-                titleOverride = window.extractTimeRangeFromTitle(summaryText);
+                titleOverride = window.extractTimeRangeFromTitle(summaryText, startDateFormatted);
                 if (titleOverride) {
                   displayTime = titleOverride.displayTime;
                 }
@@ -11429,6 +11435,7 @@ EXTRACTION RULES:
       }
 
       if (!endMins) endMins = startMins + durHrs * 60;
+      if (endMins <= startMins) endMins += 24 * 60;
 
       blocked.push({ startMins, endMins, label: ev.customer_name || ev.boat_name, boat: ev.boat_name });
     });
@@ -11787,93 +11794,185 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
     }
   };
 
-  window.extractTimeRangeFromTitle = (title) => {
+  window.extractTimeRangeFromTitle = (title, bookingDateStr = '') => {
     if (!title || typeof title !== 'string') return null;
 
-    const parseSingleTime = (hStr, mStr, apStr, defaultAp = null) => {
-      let h = parseInt(hStr, 10);
-      if (isNaN(h)) return null;
-      const m = mStr ? parseInt(mStr, 10) : 0;
-      let ap = apStr ? apStr.toUpperCase() : defaultAp;
+    let cleaned = title
+      .replace(/([aApP][mM])(?=\d)/g, '$1 ')
+      .replace(/\$\s*\d+(?:[.,]\d+)?/g, '   ')
+      .replace(/\b\d{2,5}\s*(?:dp|dep|deposit|dlls|usd)(?=[a-zA-Z]|\b)/gi, '   ')
+      .replace(/\b(?:dp|dep|deposit)\s*\$?\s*\d{2,5}\b/gi, '   ')
+      .replace(/\b\d{2,3}\s*(?:ft|feet)\b/gi, '   ');
 
-      if (!ap) {
-        if (h >= 1 && h <= 8) ap = 'PM';
-        else if (h >= 9 && h <= 11) ap = 'AM';
-        else if (h === 12) ap = 'PM';
-      }
+    cleaned = cleaned.replace(
+      /\b(1[0-2]|[1-9])(00|15|30|45)(\s*(?:am|pm))?\s*(-|–|—|\/|\bto\b)\s*(1[0-2]|[1-9])(00|15|30|45)(\s*(?:am|pm))?\b/gi,
+      '$1:$2$3 $4 $5:$6$7'
+    );
 
-      if (ap === 'PM' && h < 12) h += 12;
-      if (ap === 'AM' && h === 12) h = 0;
-
-      const totalMins = h * 60 + m;
-      const normalMins = totalMins % (24 * 60);
+    const fmtMins = (mins) => {
+      const normalMins = ((mins % 1440) + 1440) % 1440;
       const h24 = Math.floor(normalMins / 60);
       const min = normalMins % 60;
       const suffix = h24 >= 12 ? 'PM' : 'AM';
       const h12 = h24 % 12 || 12;
-      const formatted = `${h12}:${String(min).padStart(2, '0')} ${suffix}`;
-
-      return { totalMins, formatted };
+      return `${h12}:${String(min).padStart(2, '0')} ${suffix}`;
     };
 
-    // Range pattern: "11am-3pm", "11:30am - 3:30pm", "Booked 2-6pm", "10am to 2pm", "11:00 AM - 3:00 PM", "11-3pm"
-    const rangeRegex = /(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(?:-|–|—|\bto\b)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/i;
-    const match = title.match(rangeRegex);
+    const to12hMins = (h12, min, ap) => {
+      let h = h12;
+      if (ap === 'PM' && h < 12) h += 12;
+      if (ap === 'AM' && h === 12) h = 0;
+      return h * 60 + min;
+    };
+
+    const resolveBestEndMins = (startMins, eNum, eMin, explicitEndAP) => {
+      if (explicitEndAP) {
+        let endMins = to12hMins(eNum, eMin, explicitEndAP);
+        if (endMins <= startMins) endMins += 1440;
+        return endMins;
+      }
+      let candAM = to12hMins(eNum, eMin, 'AM');
+      if (candAM <= startMins) candAM += 1440;
+      let candPM = to12hMins(eNum, eMin, 'PM');
+      if (candPM <= startMins) candPM += 1440;
+
+      const spanAM = candAM - startMins;
+      const spanPM = candPM - startMins;
+      const validAM = spanAM >= 60 && spanAM <= 12 * 60;
+      const validPM = spanPM >= 60 && spanPM <= 12 * 60;
+
+      if (validAM && validPM) return spanAM <= spanPM ? candAM : candPM;
+      if (validPM) return candPM;
+      if (validAM) return candAM;
+      return Math.min(candAM, candPM);
+    };
+
+    const explicitSepRegex =
+      /\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(-|–|—|\/|\bto\b)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b/i;
+    const spaceSepAmPmRegex =
+      /\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/i;
+
+    let match = cleaned.match(explicitSepRegex);
+    let sep = '';
+    let startH;
+    let startM;
+    let startAP;
+    let endH;
+    let endM;
+    let endAP;
 
     if (match) {
-      const [, startH, startM, startAP, endH, endM, endAP] = match;
-
-      let defaultStartAP = startAP ? startAP.toUpperCase() : null;
-      let defaultEndAP = endAP ? endAP.toUpperCase() : null;
-
-      if (!defaultStartAP && defaultEndAP) {
-        const sH = parseInt(startH, 10);
-        const eH = parseInt(endH, 10);
-        if (sH >= 9 && sH <= 11 && eH >= 1 && eH <= 8 && defaultEndAP === 'PM') {
-          defaultStartAP = 'AM';
-        } else {
-          defaultStartAP = defaultEndAP;
-        }
-      } else if (defaultStartAP && !defaultEndAP) {
-        const sH = parseInt(startH, 10);
-        const eH = parseInt(endH, 10);
-        if (sH >= 9 && sH <= 11 && defaultStartAP === 'AM' && eH >= 1 && eH <= 8) {
-          defaultEndAP = 'PM';
-        } else {
-          defaultEndAP = defaultStartAP;
-        }
-      }
-
-      const startObj = parseSingleTime(startH, startM, startAP, defaultStartAP);
-      const endObj = parseSingleTime(endH, endM, endAP, defaultEndAP);
-
-      if (startObj && endObj) {
-        return {
-          startTimeFormatted: startObj.formatted,
-          endTimeFormatted: endObj.formatted,
-          displayTime: `${startObj.formatted} - ${endObj.formatted}`
-        };
+      [, startH, startM, startAP, sep, endH, endM, endAP] = match;
+    } else {
+      const spaceMatch = cleaned.match(spaceSepAmPmRegex);
+      if (spaceMatch) {
+        [, startH, startM, startAP, endH, endM, endAP] = spaceMatch;
+        sep = ' ';
       }
     }
 
-    // Single pattern: "Charter at 11am", "Booked 2pm", "11:30 AM charter"
-    const singleRegex = /(?:@|\bat\b|\bfrom\b|\bbooked\b)?\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/i;
-    const singleMatch = title.match(singleRegex);
-    if (singleMatch) {
-      const [, hStr, mStr, apStr] = singleMatch;
-      const startObj = parseSingleTime(hStr, mStr, apStr);
-      if (startObj) {
-        const endMins = (startObj.totalMins + 4 * 60) % (24 * 60);
-        const h24 = Math.floor(endMins / 60);
-        const min = endMins % 60;
-        const suffix = h24 >= 12 ? 'PM' : 'AM';
-        const h12 = h24 % 12 || 12;
-        const endFormatted = `${h12}:${String(min).padStart(2, '0')} ${suffix}`;
+    if (startH && endH) {
+      const sNum = parseInt(startH, 10);
+      const eNum = parseInt(endH, 10);
+      const sMin = startM ? parseInt(startM, 10) : 0;
+      const eMin = endM ? parseInt(endM, 10) : 0;
 
+      const validNums =
+        Number.isFinite(sNum) &&
+        Number.isFinite(eNum) &&
+        sNum >= 0 &&
+        sNum <= 23 &&
+        eNum >= 0 &&
+        eNum <= 23 &&
+        sMin >= 0 &&
+        sMin <= 59 &&
+        eMin >= 0 &&
+        eMin <= 59 &&
+        !(sNum === 0 && !startM) &&
+        !(eNum === 0 && !endM);
+
+      let looksLikeDate = false;
+      if (!startAP && !endAP && !startM && !endM) {
+        if (sNum > 12 || eNum > 12) {
+          looksLikeDate = true;
+        } else if (sep === '/' && bookingDateStr) {
+          const dParts = String(bookingDateStr).split('-').map(Number);
+          if (dParts.length === 3 && dParts[1] === sNum && dParts[2] === eNum) {
+            looksLikeDate = true;
+          }
+        }
+      }
+
+      if (validNums && !looksLikeDate) {
+        const sAP = startAP ? startAP.toUpperCase() : null;
+        const eAP = endAP ? endAP.toUpperCase() : null;
+        let startMins = null;
+        let endMins = null;
+
+        if (!sAP && !eAP && (sNum > 12 || eNum > 12 || startH.startsWith('0') || endH.startsWith('0'))) {
+          startMins = sNum * 60 + sMin;
+          endMins = eNum * 60 + eMin;
+          if (endMins <= startMins) endMins += 1440;
+        } else if (sAP && eAP) {
+          startMins = to12hMins(sNum, sMin, sAP);
+          const effectiveEndAP = (sAP === 'PM' && startMins >= 17 * 60 && eNum === 12 && eAP === 'PM') ? 'AM' : eAP;
+          endMins = resolveBestEndMins(startMins, eNum, eMin, effectiveEndAP);
+        } else if (!sAP && eAP) {
+          let inferredStartAP = eAP;
+          if (eAP === 'PM') {
+            inferredStartAP = (sNum >= 8 && sNum <= 11 && eNum >= 1 && eNum <= 9) ? 'AM' : 'PM';
+          } else if (eAP === 'AM') {
+            if (sNum >= 5 && sNum <= 11 && eNum >= 1 && eNum <= 6) inferredStartAP = 'PM';
+            else if (sNum === 12) inferredStartAP = 'AM';
+          }
+          startMins = to12hMins(sNum, sMin, inferredStartAP);
+          const effectiveEndAP =
+            inferredStartAP === 'PM' && startMins >= 18 * 60 && eNum === 12 && eAP === 'PM'
+              ? 'AM'
+              : eAP;
+          endMins = resolveBestEndMins(startMins, eNum, eMin, effectiveEndAP);
+        } else if (sAP && !eAP) {
+          startMins = to12hMins(sNum, sMin, sAP);
+          endMins = resolveBestEndMins(startMins, eNum, eMin, null);
+        } else {
+          const inferredStartAP = sNum >= 9 && sNum <= 11 ? 'AM' : 'PM';
+          startMins = to12hMins(sNum, sMin, inferredStartAP);
+          endMins = resolveBestEndMins(startMins, eNum, eMin, null);
+        }
+
+        if (startMins !== null && endMins !== null) {
+          const spanMins = endMins - startMins;
+          if (spanMins >= 30 && spanMins <= 16 * 60) {
+            const sFmt = fmtMins(startMins);
+            const eFmt = fmtMins(endMins);
+            return {
+              startMins,
+              endMins,
+              startTimeFormatted: sFmt,
+              endTimeFormatted: eFmt,
+              displayTime: `${sFmt} - ${eFmt}`
+            };
+          }
+        }
+      }
+    }
+
+    const singleMatch = cleaned.match(/\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/i);
+    if (singleMatch) {
+      const sNum = parseInt(singleMatch[1], 10);
+      const sMin = singleMatch[2] ? parseInt(singleMatch[2], 10) : 0;
+      const sAP = singleMatch[3].toUpperCase();
+      if (sNum >= 1 && sNum <= 12 && sMin >= 0 && sMin <= 59) {
+        const startMins = to12hMins(sNum, sMin, sAP);
+        const endMins = startMins + 4 * 60;
+        const sFmt = fmtMins(startMins);
+        const eFmt = fmtMins(endMins);
         return {
-          startTimeFormatted: startObj.formatted,
-          endTimeFormatted: endFormatted,
-          displayTime: `${startObj.formatted} - ${endFormatted}`
+          startMins,
+          endMins,
+          startTimeFormatted: sFmt,
+          endTimeFormatted: eFmt,
+          displayTime: `${sFmt} - ${eFmt}`
         };
       }
     }
