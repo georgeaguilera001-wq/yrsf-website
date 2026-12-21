@@ -23,7 +23,11 @@ import {
   getAvailableDurationsForBoat,
   checkAndShowInstantPaymentConfirmation,
   getMiamiNowParts,
-  minsToTimeStr
+  minsToTimeStr,
+  isDec31Date,
+  isNyeFireworksTime,
+  calculateClientInstantPricing,
+  NYE_FIREWORKS_MULTIPLIER
 } from '../components/instant-book-modal.js';
 
 async function initBoatDetailPage() {
@@ -547,29 +551,65 @@ function populateBoatDetail(boat) {
                 `}
               </div>
 
-              ${selectedInstantEval && selectedInstantEval.openSlots.length > 0 ? `
+              ${selectedInstantEval && selectedInstantEval.openSlots.length > 0 ? (() => {
+                const isSelectedDec31 = isDec31Date(selectedDateStr);
+                const isSelectedNye6pm = Boolean(selectedStartTime && isNyeFireworksTime(selectedDateStr, selectedStartTime));
+                const liveSlotPricing = selectedStartTime
+                  ? calculateClientInstantPricing(boat, selectedDateStr, selectedDurationHrs, [], selectedStartTime)
+                  : null;
+                return `
                 <div>
                   <p class="text-xs font-bold text-on-surface mb-2">Choose Available Departure Time (${selectedDurationHrs}-Hour Charter):</p>
                   <div class="flex flex-wrap items-center gap-2">
-                    ${selectedInstantEval.openSlots.map(slot => `
-                      <button type="button" class="cal-instant-slot-btn px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${selectedStartTime === slot.startTime ? 'bg-emerald-600 text-white shadow-sm' : 'bg-surface-container-lowest border border-outline-variant text-on-surface hover:bg-surface-container'}" data-start-time="${escapeHtml(slot.startTime)}">
-                        ${escapeHtml(slot.startTime)}
+                    ${selectedInstantEval.openSlots.map(slot => {
+                      const slotIsNye = isNyeFireworksTime(selectedDateStr, slot.startTime);
+                      const isActive = selectedStartTime === slot.startTime;
+                      const btnClasses = isActive
+                        ? (slotIsNye ? 'bg-amber-600 text-white shadow-sm' : 'bg-emerald-600 text-white shadow-sm')
+                        : (slotIsNye ? 'bg-amber-50 border border-amber-400 text-amber-950 hover:bg-amber-100' : 'bg-surface-container-lowest border border-outline-variant text-on-surface hover:bg-surface-container');
+                      return `
+                      <button type="button" class="cal-instant-slot-btn px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${btnClasses}" data-start-time="${escapeHtml(slot.startTime)}">
+                        ${escapeHtml(slot.startTime)}${slotIsNye ? ' 🎆 5×' : ''}
                       </button>
-                    `).join('')}
+                      `;
+                    }).join('')}
                   </div>
                   <p class="text-[10.5px] text-on-surface-variant mt-2">30-minute turnaround buffer &amp; 6-hour minimum notice automatically applied.</p>
                 </div>
 
+                ${isSelectedDec31 ? `
+                  <div class="p-3 rounded-xl border ${isSelectedNye6pm ? 'bg-amber-50 border-amber-400 text-amber-950' : 'bg-surface-container-lowest border-outline-variant text-on-surface'} text-xs flex items-start gap-2.5">
+                    <span class="text-base leading-none mt-0.5">🎆</span>
+                    <div>
+                      <p class="font-bold">${isSelectedNye6pm ? `New Year's Eve Fireworks Show Rate Active (${NYE_FIREWORKS_MULTIPLIER}× Regular Price)` : `December 31st Pricing Rule`}</p>
+                      <p class="mt-0.5 text-[11px] opacity-90">${isSelectedNye6pm ? `Departures from 6:00 PM onward on Dec 31st are ${NYE_FIREWORKS_MULTIPLIER}× regular charter rates for the NYE Fireworks Show.` : `Daytime departures before 6:00 PM use regular charter rates. Departures from 6:00 PM onward (Fireworks Show) are ${NYE_FIREWORKS_MULTIPLIER}× regular price.`}</p>
+                    </div>
+                  </div>
+                ` : ''}
+
+                ${liveSlotPricing ? `
+                  <div class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-surface-container-lowest border border-outline-variant text-xs">
+                    <div class="flex flex-wrap items-center gap-2">
+                      <span class="font-bold text-on-surface">${selectedDurationHrs}h @ ${escapeHtml(selectedStartTime)}${isSelectedNye6pm ? ' (🎆 5× NYE Rate)' : ''}:</span>
+                      <span class="text-on-surface-variant">Charter + Capt + 7% Tax</span>
+                    </div>
+                    <div class="font-bold text-on-surface">
+                      Total: $${liveSlotPricing.totalPrice.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} &bull; <span class="text-emerald-700">50% Deposit: $${liveSlotPricing.depositAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                    </div>
+                  </div>
+                ` : ''}
+
                 <div class="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2 border-t border-outline-variant">
                   <button type="button" id="cal-instant-book-btn" class="w-full sm:w-auto bg-emerald-600 hover:opacity-90 text-white px-5 py-2.5 rounded-xl font-bold text-sm transition-all flex items-center justify-center gap-2 shadow-sm cursor-pointer">
                     <span class="material-symbols-outlined text-[18px]">bolt</span>
-                    Book ${escapeHtml(selectedStartTime || '')} Online (50% Deposit)
+                    Book ${escapeHtml(selectedStartTime || '')} Online (${liveSlotPricing ? `$${liveSlotPricing.depositAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ` : '50% '}Deposit)
                   </button>
                   <button type="button" id="cal-book-whatsapp-btn" class="w-full sm:w-auto bg-surface-container hover:bg-surface-container-high text-on-surface px-4 py-2 rounded-xl font-bold text-xs transition-all flex items-center justify-center gap-1.5">
                     <span class="material-symbols-outlined text-[16px]">chat</span> Ask a Question First
                   </button>
                 </div>
-              ` : `
+              `;
+              })() : `
                 <div class="p-3 bg-amber-50 border border-amber-300 rounded-xl text-xs text-amber-950 font-medium">
                   ${selectedInstantEval?.isAllDayBlocked
                     ? `${escapeHtml(boat.name)} is fully booked on this date. Pick another date on the calendar or message our concierge for similar available yachts!`
@@ -602,9 +642,22 @@ function populateBoatDetail(boat) {
                 ℹ️ Because this yacht does not have a live self-checkout calendar connected, our concierge will verify open departure times right away upon request.
               </p>
 
+              ${isDec31Date(selectedDateStr) ? `
+                <div class="p-3 rounded-xl border ${selectedSlot.includes('6:00 PM') ? 'bg-amber-50 border-amber-400 text-amber-950' : 'bg-surface-container-lowest border-outline-variant text-on-surface'} text-xs flex items-start gap-2.5">
+                  <span class="text-base leading-none mt-0.5">🎆</span>
+                  <div>
+                    <p class="font-bold">${selectedSlot.includes('6:00 PM') ? `New Year's Eve Fireworks Show Rate (${NYE_FIREWORKS_MULTIPLIER}× Regular Price)` : 'December 31st Pricing Notice'}</p>
+                    <p class="mt-0.5 text-[11px] opacity-90">Departures before 6:00 PM use regular charter rates. Departures from 6:00 PM onward for the Fireworks Show are <strong>${NYE_FIREWORKS_MULTIPLIER}× the regular charter price</strong>.</p>
+                  </div>
+                </div>
+              ` : ''}
+
               <div class="flex flex-col md:flex-row items-center justify-between gap-4">
                 <div class="flex flex-wrap items-center gap-2 w-full md:w-auto">
-                  ${['Morning (10:00 AM)', 'Afternoon (2:00 PM)', 'Sunset Cruise (5:30 PM)'].map(slot => `
+                  ${(isDec31Date(selectedDateStr)
+                    ? ['Morning (10:00 AM)', 'Afternoon (2:00 PM)', 'Sunset (5:00 PM)', '🎆 NYE Fireworks (6:00 PM+)']
+                    : ['Morning (10:00 AM)', 'Afternoon (2:00 PM)', 'Sunset Cruise (5:30 PM)']
+                  ).map(slot => `
                     <button type="button" class="slot-select-btn px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${selectedSlot === slot ? 'bg-secondary text-on-secondary shadow-sm' : 'bg-surface-container-lowest border border-outline-variant text-on-surface hover:bg-surface-container'}" data-slot="${slot}">${slot}</button>
                   `).join('')}
                 </div>
@@ -684,8 +737,21 @@ function populateBoatDetail(boat) {
       const calReqInquiryBtn = availTab.querySelector('#cal-request-inquiry-btn');
       if (calReqInquiryBtn) {
         calReqInquiryBtn.onclick = () => {
-          openInquiryModal({ boatName: boat.name, boatId: boat.id });
+          openInquiryModal({
+            boatName: boat.name,
+            boatId: boat.id,
+            preselectedDate: selectedDateStr,
+            preselectedSlot: selectedSlot
+          });
         };
+      }
+
+      // Keep right-hand Charter Rates card synced with selected calendar date & departure time
+      if (selectedDateStr && typeof window.__syncDetailPricingCard === 'function') {
+        const isNyeActive = isInstantBookable
+          ? Boolean(selectedStartTime && isNyeFireworksTime(selectedDateStr, selectedStartTime))
+          : Boolean(isDec31Date(selectedDateStr) && selectedSlot && selectedSlot.includes('6:00 PM'));
+        window.__syncDetailPricingCard({ dateStr: selectedDateStr, isNyeFireworks: isNyeActive });
       }
 
       const calBookBtn = availTab.querySelector('#cal-book-whatsapp-btn');
@@ -763,21 +829,50 @@ function populateBoatDetail(boat) {
       const todayStr = new Date().toLocaleDateString('sv-SE');
       const todayOverrides = dateOverrides.filter(o => o.override_date === todayStr);
 
-      function renderDayPrices(dayCode) {
-        const dayIndex = days.indexOf(dayCode);
+      function getDayCodeForDateStr(dStr) {
+        if (!dStr || !/^\d{4}-\d{2}-\d{2}$/.test(dStr)) return currentDayName;
+        const [y, m, d] = dStr.split('-').map(Number);
+        const dt = new Date(y, m - 1, d);
+        if (isNaN(dt.getTime())) return currentDayName;
+        return days[(dt.getDay() + 6) % 7] || currentDayName;
+      }
+
+      function renderDayPrices(dayCode, opts = {}) {
+        const isNyeMode = dayCode === 'NYE' || Boolean(opts.isNyeFireworks);
+        const effectiveDateForNye = (opts.dateStr && isDec31Date(opts.dateStr))
+          ? opts.dateStr
+          : `${new Date().getFullYear()}-12-31`;
+        const resolvedDayCode = isNyeMode ? getDayCodeForDateStr(effectiveDateForNye) : dayCode;
+        const dayIndex = days.indexOf(resolvedDayCode);
         const dayKey = dayKeys[dayIndex] || 'price_mon';
 
+        const nyeHeaderHtml = isNyeMode ? `
+          <div class="mb-2 px-2.5 py-2 bg-amber-50 border border-amber-400 rounded-lg flex items-start gap-2">
+            <span class="text-sm leading-none mt-0.5">🎆</span>
+            <div class="text-[11px] leading-snug text-amber-950">
+              <p class="font-extrabold">Dec 31 Fireworks Show (6:00 PM+): ${NYE_FIREWORKS_MULTIPLIER}× Regular Price</p>
+              <p class="opacity-90 mt-0.5">Applies to New Year's Eve departures from 6:00 PM onward. Daytime trips before 6:00 PM use regular ${escapeHtml(resolvedDayCode)} rates.</p>
+            </div>
+          </div>
+        ` : '';
+
+        const nyeFooterHintHtml = !isNyeMode ? `
+          <div class="mt-2 px-2.5 py-1.5 bg-amber-50/80 border border-amber-200 rounded-lg flex items-center justify-between gap-2 text-[10.5px] text-amber-950">
+            <span>🎆 <strong>Dec 31 (6:00 PM+):</strong> ${NYE_FIREWORKS_MULTIPLIER}× regular price</span>
+            <button type="button" class="preview-nye-rates-link font-extrabold underline text-amber-800 cursor-pointer shrink-0">View NYE 6PM+ Rates</button>
+          </div>
+        ` : '';
+
         if (hasNewPricing) {
-          // Check for date overrides first
-          if (todayOverrides.length > 0 && dayCode === currentDayName) {
-            // Group overrides by duration
+          // Check for date overrides first (when not viewing 5x NYE mode)
+          if (!isNyeMode && todayOverrides.length > 0 && dayCode === currentDayName) {
             const overrideLabel = todayOverrides[0]?.label || 'Special Date';
             pricingEl.innerHTML = `
               <div class="mb-2 px-2.5 py-1.5 bg-amber-50 border border-amber-200 rounded-lg flex items-center gap-2">
                 <span class="material-symbols-outlined text-amber-600 text-[15px]">celebration</span>
                 <span class="text-[11px] font-bold text-amber-900">${escapeHtml(overrideLabel)} Pricing — Special rates apply today</span>
               </div>
-            ` + pricingTiers.map((tier, index) => {
+            ` + pricingTiers.map((tier) => {
               const override = todayOverrides.find(o => o.duration_hours === tier.duration_hours);
               const pDay = override ? parseFloat(override.price) : parseFloat(tier[dayKey]);
               const pBase = parseFloat(tier.price);
@@ -797,34 +892,40 @@ function populateBoatDetail(boat) {
                 </div>
               </div>
               `;
-            }).join('');
+            }).join('') + nyeFooterHintHtml;
+            bindNyePreviewLink();
             return;
           }
 
-          // Normal tier pricing for selected day
-          pricingEl.innerHTML = pricingTiers.map((tier, index) => {
+          // Normal or 5x NYE Fireworks tier pricing
+          pricingEl.innerHTML = nyeHeaderHtml + pricingTiers.map((tier) => {
+            const hrs = Number(tier.duration_hours) || 4;
             const pDay = parseFloat(tier[dayKey]);
             const pBase = parseFloat(tier.price);
-            const boatPrice = (!isNaN(pDay) && pDay > 0) ? pDay : ((!isNaN(pBase) && pBase > 0) ? pBase : 0);
+            const regBoatPrice = (!isNaN(pDay) && pDay > 0) ? pDay : ((!isNaN(pBase) && pBase > 0) ? pBase : 0);
+            const captTotal = captainRate * hrs;
+            const displayBoatPrice = isNyeMode
+              ? Math.max(0, (regBoatPrice + captTotal) * NYE_FIREWORKS_MULTIPLIER - captTotal)
+              : regBoatPrice;
             const isPopular = tier.is_popular;
             return `
-            <div class="flex items-center justify-between py-2 px-3 rounded-lg border ${isPopular ? 'border-secondary bg-secondary/5' : 'border-outline-variant'} transition-colors">
+            <div class="flex items-center justify-between py-2 px-3 rounded-lg border ${isNyeMode ? 'border-amber-300 bg-amber-50' : (isPopular ? 'border-secondary bg-secondary/5' : 'border-outline-variant')} transition-colors">
               <div>
                 <div class="flex items-center gap-1.5">
-                  <p class="font-bold text-sm text-on-surface">${tier.duration_hours} Hours</p>
-                  ${isPopular ? '<span class="text-[9.5px] bg-secondary/15 text-secondary font-extrabold px-1.5 py-0.5 rounded">Most Popular</span>' : ''}
+                  <p class="font-bold text-sm text-on-surface">${hrs} Hours</p>
+                  ${isNyeMode ? `<span class="text-[9.5px] bg-amber-200 text-amber-950 font-extrabold px-1.5 py-0.5 rounded">${NYE_FIREWORKS_MULTIPLIER}× NYE 6PM+</span>` : (isPopular ? '<span class="text-[9.5px] bg-secondary/15 text-secondary font-extrabold px-1.5 py-0.5 rounded">Most Popular</span>' : '')}
                 </div>
                 ${captainRate > 0 ? `<p class="text-[11px] font-semibold text-secondary mt-0.5">+ Capt: ${formatPrice(captainRate)}/hr</p>` : ''}
               </div>
               <div class="text-right">
-                <p class="text-base sm:text-lg font-bold text-on-surface">Boat: ${formatPrice(Math.round(boatPrice))}</p>
+                <p class="text-base sm:text-lg font-bold text-on-surface">Boat: ${formatPrice(Math.round(displayBoatPrice))}</p>
               </div>
             </div>
             `;
-          }).join('');
+          }).join('') + nyeFooterHintHtml;
         } else {
           // Fallback: old-style hourly rate calculation
-          const isWeekendDay = dayCode && ['Sat', 'Sun'].includes(dayCode);
+          const isWeekendDay = resolvedDayCode && ['Sat', 'Sun'].includes(resolvedDayCode);
           const multiplier = isWeekendDay ? 1.10 : 1.0;
           const baseHourly = boatRate;
           const adjustedHourly = baseHourly * multiplier;
@@ -834,15 +935,19 @@ function populateBoatDetail(boat) {
             durations.push(i);
           }
 
-          pricingEl.innerHTML = durations.map((d, index) => {
-            const tierBoatPrice = Math.round(adjustedHourly * d);
+          pricingEl.innerHTML = nyeHeaderHtml + durations.map((d, index) => {
+            const regBoatPrice = Math.round(adjustedHourly * d);
+            const captTotal = captainRate * d;
+            const tierBoatPrice = isNyeMode
+              ? Math.round((regBoatPrice + captTotal) * NYE_FIREWORKS_MULTIPLIER - captTotal)
+              : regBoatPrice;
             const isPopular = index === 0;
             return `
-            <div class="flex items-center justify-between py-2 px-3 rounded-lg border ${isPopular ? 'border-secondary bg-secondary/5' : 'border-outline-variant'} transition-colors">
+            <div class="flex items-center justify-between py-2 px-3 rounded-lg border ${isNyeMode ? 'border-amber-300 bg-amber-50' : (isPopular ? 'border-secondary bg-secondary/5' : 'border-outline-variant')} transition-colors">
               <div>
                 <div class="flex items-center gap-1.5">
                   <p class="font-bold text-sm text-on-surface">${d} Hours</p>
-                  ${isPopular ? '<span class="text-[9.5px] bg-secondary/15 text-secondary font-extrabold px-1.5 py-0.5 rounded">Most Popular</span>' : ''}
+                  ${isNyeMode ? `<span class="text-[9.5px] bg-amber-200 text-amber-950 font-extrabold px-1.5 py-0.5 rounded">${NYE_FIREWORKS_MULTIPLIER}× NYE 6PM+</span>` : (isPopular ? '<span class="text-[9.5px] bg-secondary/15 text-secondary font-extrabold px-1.5 py-0.5 rounded">Most Popular</span>' : '')}
                 </div>
                 ${captainRate > 0 ? `<p class="text-[11px] font-semibold text-secondary mt-0.5">+ Capt: ${formatPrice(captainRate)}/hr</p>` : ''}
               </div>
@@ -851,26 +956,65 @@ function populateBoatDetail(boat) {
               </div>
             </div>
             `;
-          }).join('');
+          }).join('') + nyeFooterHintHtml;
+        }
+        bindNyePreviewLink();
+      }
+
+      function setActiveSelectorButton(targetCode) {
+        if (!daySelectorEl) return;
+        daySelectorEl.querySelectorAll('.detail-day-btn').forEach(b => {
+          const isNyeBtn = b.dataset.day === 'NYE';
+          const isActive = b.dataset.day === targetCode;
+          if (isActive) {
+            b.className = isNyeBtn
+              ? 'detail-day-btn px-2 py-1.5 rounded text-xs font-extrabold transition-all text-center bg-amber-500 text-amber-950 shadow-sm active-day cursor-pointer'
+              : 'detail-day-btn flex-1 py-1.5 rounded text-xs font-bold transition-all text-center bg-secondary text-on-secondary shadow-sm active-day cursor-pointer';
+          } else {
+            b.className = isNyeBtn
+              ? 'detail-day-btn px-2 py-1.5 rounded text-xs font-extrabold transition-all text-center text-amber-900 bg-amber-100 hover:bg-amber-200 cursor-pointer'
+              : 'detail-day-btn flex-1 py-1.5 rounded text-xs font-bold transition-all text-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container cursor-pointer';
+          }
+        });
+      }
+
+      function bindNyePreviewLink() {
+        const linkBtn = pricingEl.querySelector('.preview-nye-rates-link');
+        if (linkBtn) {
+          linkBtn.onclick = () => {
+            setActiveSelectorButton('NYE');
+            renderDayPrices('NYE', { isNyeFireworks: true });
+          };
         }
       }
 
       if (daySelectorEl) {
         daySelectorEl.classList.remove('hidden');
         daySelectorEl.innerHTML = days.map(d => `
-          <button type="button" class="detail-day-btn flex-1 py-1.5 rounded text-xs font-bold transition-all text-center ${d === currentDayName ? 'bg-secondary text-on-secondary shadow-sm active-day' : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container'}" data-day="${d}">${d}</button>
-        `).join('');
+          <button type="button" class="detail-day-btn flex-1 py-1.5 rounded text-xs font-bold transition-all text-center cursor-pointer ${d === currentDayName ? 'bg-secondary text-on-secondary shadow-sm active-day' : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container'}" data-day="${d}">${d}</button>
+        `).join('') + `
+          <button type="button" class="detail-day-btn px-2 py-1.5 rounded text-xs font-extrabold transition-all text-center text-amber-900 bg-amber-100 cursor-pointer" data-day="NYE" title="December 31st Fireworks Show Rates (6:00 PM onward)">🎆 NYE</button>
+        `;
 
         daySelectorEl.querySelectorAll('.detail-day-btn').forEach(btn => {
           btn.addEventListener('click', () => {
-            daySelectorEl.querySelectorAll('.detail-day-btn').forEach(b => {
-              b.className = 'detail-day-btn flex-1 py-1.5 rounded text-xs font-bold transition-all text-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container';
-            });
-            btn.className = 'detail-day-btn flex-1 py-1.5 rounded text-xs font-bold transition-all text-center bg-secondary text-on-secondary shadow-sm active-day';
-            renderDayPrices(btn.dataset.day);
+            const code = btn.dataset.day;
+            setActiveSelectorButton(code);
+            renderDayPrices(code, { isNyeFireworks: code === 'NYE' });
           });
         });
       }
+
+      window.__syncDetailPricingCard = ({ dateStr = '', isNyeFireworks = false } = {}) => {
+        if (isNyeFireworks) {
+          setActiveSelectorButton('NYE');
+          renderDayPrices('NYE', { dateStr, isNyeFireworks: true });
+        } else {
+          const code = getDayCodeForDateStr(dateStr);
+          setActiveSelectorButton(code);
+          renderDayPrices(code, { dateStr, isNyeFireworks: false });
+        }
+      };
 
       renderDayPrices(currentDayName);
     } else {

@@ -16,13 +16,15 @@ import { supabase } from '../config/supabase.js';
 
 export const TURNAROUND_BUFFER_MINS = 30;
 export const MIN_ADVANCE_NOTICE_HOURS = 6;
+export const NYE_FIREWORKS_MULTIPLIER = 5;
+export const NYE_FIREWORKS_START_MINS = 18 * 60; // 6:00 PM onward on Dec 31st
 const SALES_TAX_RATE = 0.07;
 const DEPOSIT_RATE = 0.50;
 const MIAMI_TZ = 'America/New_York';
 
-// Candidate departure times offered online (9:00 AM – 7:30 PM in 30-min increments)
+// Candidate departure times offered online (9:00 AM – 9:00 PM in 30-min increments)
 const CANDIDATE_START_MINS = [];
-for (let m = 9 * 60; m <= 19 * 60 + 30; m += 30) {
+for (let m = 9 * 60; m <= 21 * 60; m += 30) {
   CANDIDATE_START_MINS.push(m);
 }
 
@@ -146,10 +148,31 @@ export function getAvailableDurationsForBoat(boat) {
   return list;
 }
 
+export function isDec31Date(dateStr) {
+  return /^\d{4}-12-31$/.test(String(dateStr || '').trim());
+}
+
+export function isNyeFireworksTime(dateStr, startTimeOrMins) {
+  if (!isDec31Date(dateStr)) return false;
+  if (typeof startTimeOrMins === 'number' && Number.isFinite(startTimeOrMins)) {
+    return startTimeOrMins >= NYE_FIREWORKS_START_MINS;
+  }
+  const s = String(startTimeOrMins || '').trim();
+  if (!s) return false;
+  if (/fireworks|6\s*pm\+|evening/i.test(s) && !/morning|afternoon/i.test(s)) {
+    const explicitMins = timeStrToMinsSimple(s);
+    if (explicitMins !== null) return explicitMins >= NYE_FIREWORKS_START_MINS;
+    return true;
+  }
+  const mins = timeStrToMinsSimple(s);
+  return mins !== null && mins >= NYE_FIREWORKS_START_MINS;
+}
+
 /**
  * Client-side mirror of server deterministic charter & 50% deposit pricing.
+ * Applies 5x New Year's Eve Fireworks pricing on December 31st for departures at 6:00 PM onward.
  */
-export function calculateClientInstantPricing(boat, dateStr, durationHours, selectedAddons = []) {
+export function calculateClientInstantPricing(boat, dateStr, durationHours, selectedAddons = [], startTimeStr = '') {
   const dur = parseInt(durationHours, 10) || 4;
   const dateParts = String(dateStr || '').split('-').map(Number);
   const dow = dateParts.length === 3
@@ -178,7 +201,15 @@ export function calculateClientInstantPricing(boat, dateStr, durationHours, sele
     baseBoatPrice = roundCent(Math.round(boatHourly * mult * dur));
   }
 
-  const captainPrice = roundCent(captainHourlyRate * dur);
+  let captainPrice = roundCent(captainHourlyRate * dur);
+  const isNyeFireworks = isNyeFireworksTime(dateStr, startTimeStr);
+  const rateMultiplier = isNyeFireworks ? NYE_FIREWORKS_MULTIPLIER : 1;
+  if (isNyeFireworks) {
+    const regularPreTaxCharter = roundCent(baseBoatPrice + captainPrice);
+    const nyePreTaxCharter = roundCent(regularPreTaxCharter * NYE_FIREWORKS_MULTIPLIER);
+    baseBoatPrice = roundCent(Math.max(0, nyePreTaxCharter - captainPrice));
+  }
+
   let addonsTotal = 0;
   for (const a of selectedAddons) {
     const price = roundCent(parseFloat(a.price_value) || 0);
@@ -194,6 +225,8 @@ export function calculateClientInstantPricing(boat, dateStr, durationHours, sele
 
   return {
     dayName,
+    isNyeFireworks,
+    rateMultiplier,
     durationHours: dur,
     baseBoatPrice,
     captainHourlyRate,
@@ -336,7 +369,7 @@ export function computeAvailableStartTimes({ snapshot, dateStr, durationHours })
 
   for (const startMins of CANDIDATE_START_MINS) {
     const endMins = startMins + dur * 60;
-    if (endMins > 25 * 60) continue; // Keep online bookings finishing by 1:00 AM
+    if (endMins > 26 * 60) continue; // Keep online bookings finishing by 2:00 AM
 
     // 1. Check 30-minute turnaround buffer against existing blocks
     let conflicts = 0;
@@ -513,6 +546,11 @@ export async function openInstantBookModal({
           <input type="text" id="ib-special-notes" maxlength="220" placeholder="e.g. Birthday celebration, arriving 15 mins early" class="w-full bg-surface-container-low border border-outline-variant rounded-xl px-3 py-2 text-xs text-on-surface focus:border-secondary focus:outline-none" />
         </div>
 
+        <!-- New Year's Eve Fireworks 5x Pricing Banner (Shown when Dec 31 is selected) -->
+        <div id="ib-nye-banner" class="hidden p-3 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-950">
+          <p id="ib-nye-banner-text" class="font-bold"></p>
+        </div>
+
         <!-- Live Itemized Breakdown & 50% Deposit Box -->
         <div class="p-3.5 rounded-xl bg-surface-container-low border border-outline-variant space-y-1.5 text-xs">
           <div class="flex justify-between text-on-surface-variant">
@@ -621,10 +659,27 @@ export async function openInstantBookModal({
   function refreshPricingUI() {
     const dateVal = dateInput.value;
     const durVal = parseInt(durSelect.value, 10) || 4;
+    const startVal = timeSelect.value || desiredPreselectedTime || '';
     const selectedAddons = getSelectedAddons();
-    const p = calculateClientInstantPricing(boat, dateVal, durVal, selectedAddons);
+    const p = calculateClientInstantPricing(boat, dateVal, durVal, selectedAddons, startVal);
 
-    container.querySelector('#ib-line-boat-label').textContent = `Vessel Charter (${p.durationHours} hrs • ${p.dayName})`;
+    const nyeBanner = container.querySelector('#ib-nye-banner');
+    const nyeBannerText = container.querySelector('#ib-nye-banner-text');
+    if (nyeBanner && nyeBannerText) {
+      if (p.isNyeFireworks) {
+        nyeBanner.classList.remove('hidden');
+        nyeBannerText.textContent = '🎆 New Year’s Eve Fireworks Charter (Dec 31 • 6:00 PM+): 5× holiday fireworks pricing is applied below.';
+      } else if (isDec31Date(dateVal)) {
+        nyeBanner.classList.remove('hidden');
+        nyeBannerText.textContent = '🎆 Note: Daytime Dec 31 departures before 6:00 PM use regular rates. Departures from 6:00 PM onward for the fireworks show are 5× the regular price.';
+      } else {
+        nyeBanner.classList.add('hidden');
+      }
+    }
+
+    container.querySelector('#ib-line-boat-label').textContent = p.isNyeFireworks
+      ? `Vessel Charter (${p.durationHours} hrs • NYE 5× Fireworks Rate)`
+      : `Vessel Charter (${p.durationHours} hrs • ${p.dayName})`;
     container.querySelector('#ib-line-boat-val').textContent = formatMoney(p.baseBoatPrice);
 
     const captRow = container.querySelector('#ib-line-capt-row');
@@ -711,8 +766,14 @@ export async function openInstantBookModal({
       openSlots[0];
 
     timeSelect.innerHTML = openSlots
-      .map(s => `<option value="${escapeHtml(s.startTime)}" ${s.startTime === preferredMatch.startTime ? 'selected' : ''}>${escapeHtml(s.rangeLabel)} (${durVal} hrs)</option>`)
+      .map(s => {
+        const isNyeSlot = isNyeFireworksTime(dateVal, s.startMins);
+        const slotTag = isNyeSlot ? ' • 🎆 5× NYE Fireworks Rate' : '';
+        return `<option value="${escapeHtml(s.startTime)}" ${s.startTime === preferredMatch.startTime ? 'selected' : ''}>${escapeHtml(s.rangeLabel)} (${durVal} hrs${slotTag})</option>`;
+      })
       .join('');
+
+    refreshPricingUI();
   }
 
   shortNoticeWaBtn.onclick = () => {
@@ -723,12 +784,15 @@ export async function openInstantBookModal({
   };
 
   dateInput.addEventListener('change', () => {
-    refreshPricingUI();
     refreshTimeSlotsUI();
+    refreshPricingUI();
   });
   durSelect.addEventListener('change', () => {
-    refreshPricingUI();
     refreshTimeSlotsUI();
+    refreshPricingUI();
+  });
+  timeSelect.addEventListener('change', () => {
+    refreshPricingUI();
   });
 
   refreshPricingUI();

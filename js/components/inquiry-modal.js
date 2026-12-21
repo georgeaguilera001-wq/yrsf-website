@@ -21,10 +21,25 @@ function ensureModalContainer() {
   return modalContainer;
 }
 
-export function openInquiryModal({ boatName = 'General Charter Inquiry', boatId = null, isGeneral = false }) {
+export function openInquiryModal({
+  boatName = 'General Charter Inquiry',
+  boatId = null,
+  isGeneral = false,
+  preselectedDate = '',
+  preselectedSlot = ''
+} = {}) {
   const container = ensureModalContainer();
   const todayStr = new Date().toLocaleDateString('sv-SE');
   const isGen = isGeneral || !boatId || boatName === 'General Inquiry' || boatName === 'General Charter Inquiry';
+
+  let defaultDepWindow = 'Afternoon (12:00 PM - 5:30 PM)';
+  if (preselectedSlot) {
+    if (/6:00\s*PM|fireworks|evening/i.test(preselectedSlot)) {
+      defaultDepWindow = 'Evening / Fireworks (6:00 PM onward)';
+    } else if (/morning|10:00\s*AM/i.test(preselectedSlot)) {
+      defaultDepWindow = 'Morning (9:00 AM - 12:00 PM)';
+    }
+  }
 
   container.innerHTML = `
     <div class="bg-surface-container-lowest border border-outline-variant rounded-2xl max-w-md w-full p-4 md:p-6 shadow-2xl relative transform transition-all scale-95 duration-300 max-h-[90vh] overflow-y-auto">
@@ -54,8 +69,24 @@ export function openInquiryModal({ boatName = 'General Charter Inquiry', boatId 
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label class="block text-xs font-bold text-on-surface mb-1.5">Desired Charter Date *</label>
-              <input type="date" name="charterDate" required min="${todayStr}" class="w-full bg-surface-container-low border border-outline-variant rounded-xl px-3.5 py-2.5 text-sm text-on-surface focus:border-secondary focus:outline-none transition-colors">
+              <input type="date" name="charterDate" required min="${todayStr}" value="${escapeHtml(preselectedDate)}" class="w-full bg-surface-container-low border border-outline-variant rounded-xl px-3.5 py-2.5 text-sm text-on-surface focus:border-secondary focus:outline-none transition-colors">
             </div>
+            <div>
+              <label class="block text-xs font-bold text-on-surface mb-1.5">Preferred Departure Time *</label>
+              <select name="departureWindow" required class="w-full bg-surface-container-low border border-outline-variant rounded-xl px-3.5 py-2.5 text-sm text-on-surface focus:border-secondary focus:outline-none transition-colors">
+                <option value="Morning (9:00 AM - 12:00 PM)" ${defaultDepWindow === 'Morning (9:00 AM - 12:00 PM)' ? 'selected' : ''}>Morning (9:00 AM - 12:00 PM)</option>
+                <option value="Afternoon (12:00 PM - 5:30 PM)" ${defaultDepWindow === 'Afternoon (12:00 PM - 5:30 PM)' ? 'selected' : ''}>Afternoon (12:00 PM - 5:30 PM)</option>
+                <option value="Evening / Fireworks (6:00 PM onward)" ${defaultDepWindow === 'Evening / Fireworks (6:00 PM onward)' ? 'selected' : ''}>Evening / Fireworks (6:00 PM onward)</option>
+              </select>
+            </div>
+          </div>
+
+          <div id="inquiry-nye-notice" class="hidden p-3 rounded-xl bg-amber-50 border border-amber-400 text-amber-950 text-xs flex items-start gap-2.5">
+            <span class="text-base leading-none mt-0.5">🎆</span>
+            <div id="inquiry-nye-notice-body"></div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label class="block text-xs font-bold text-on-surface mb-1.5">How Many Hours? *</label>
               <select name="duration" required class="w-full bg-surface-container-low border border-outline-variant rounded-xl px-3.5 py-2.5 text-sm text-on-surface focus:border-secondary focus:outline-none transition-colors">
@@ -65,22 +96,20 @@ export function openInquiryModal({ boatName = 'General Charter Inquiry', boatId 
                 <option value="Multi-Day">Multi-Day Charter</option>
               </select>
             </div>
-          </div>
-
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label class="block text-xs font-bold text-on-surface mb-1.5">Number of Guests *</label>
               <input type="number" name="guests" min="1" max="50" placeholder="e.g. 10" required class="w-full bg-surface-container-low border border-outline-variant rounded-xl px-3.5 py-2.5 text-sm text-on-surface focus:border-secondary focus:outline-none transition-colors">
             </div>
-            <div>
-              <label class="block text-xs font-bold text-on-surface mb-1.5">Best Time to Call *</label>
-              <select name="callTime" required class="w-full bg-surface-container-low border border-outline-variant rounded-xl px-3.5 py-2.5 text-sm text-on-surface focus:border-secondary focus:outline-none transition-colors">
-                <option value="Morning (9 AM - 12 PM)">Morning (9 AM - 12 PM)</option>
-                <option value="Afternoon (12 PM - 5 PM)">Afternoon (12 PM - 5 PM)</option>
-                <option value="Evening (5 PM - 8 PM)">Evening (5 PM - 8 PM)</option>
-                <option value="Anytime">Anytime</option>
-              </select>
-            </div>
+          </div>
+
+          <div>
+            <label class="block text-xs font-bold text-on-surface mb-1.5">Best Time to Call *</label>
+            <select name="callTime" required class="w-full bg-surface-container-low border border-outline-variant rounded-xl px-3.5 py-2.5 text-sm text-on-surface focus:border-secondary focus:outline-none transition-colors">
+              <option value="Morning (9 AM - 12 PM)">Morning (9 AM - 12 PM)</option>
+              <option value="Afternoon (12 PM - 5 PM)">Afternoon (12 PM - 5 PM)</option>
+              <option value="Evening (5 PM - 8 PM)">Evening (5 PM - 8 PM)</option>
+              <option value="Anytime">Anytime</option>
+            </select>
           </div>
 
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -145,16 +174,43 @@ export function openInquiryModal({ boatName = 'General Charter Inquiry', boatId 
   };
 
   const form = container.querySelector('#boat-inquiry-form');
+  const dateField = form.querySelector('input[name="charterDate"]');
+  const depField = form.querySelector('select[name="departureWindow"]');
+  const nyeNotice = form.querySelector('#inquiry-nye-notice');
+  const nyeNoticeBody = form.querySelector('#inquiry-nye-notice-body');
+
+  function syncInquiryNyeNotice() {
+    if (!nyeNotice || !nyeNoticeBody) return;
+    const dVal = String(dateField?.value || '').trim();
+    const isDec31 = /^\d{4}-12-31$/.test(dVal);
+    if (!isDec31) {
+      nyeNotice.classList.add('hidden');
+      return;
+    }
+    const is6pmPlus = /6:00\s*PM/i.test(depField?.value || '');
+    nyeNotice.classList.remove('hidden');
+    nyeNoticeBody.innerHTML = is6pmPlus
+      ? `<p class="font-bold">New Year's Eve Fireworks Show Rate (5× Regular Price)</p><p class="mt-0.5 text-[11px] opacity-90">All December 31st charters departing from 6:00 PM onward are <strong>5× the regular charter price</strong>.</p>`
+      : `<p class="font-bold">December 31st Pricing Notice</p><p class="mt-0.5 text-[11px] opacity-90">Daytime charters before 6:00 PM use regular rates. Departures from 6:00 PM onward (Fireworks Show) are <strong>5× the regular charter price</strong>.</p>`;
+  }
+
+  dateField?.addEventListener('change', syncInquiryNyeNotice);
+  depField?.addEventListener('change', syncInquiryNyeNotice);
+  syncInquiryNyeNotice();
+
   form.onsubmit = async (e) => {
     e.preventDefault();
     const formData = new FormData(form);
     const date = formData.get('charterDate');
+    const departureWindow = formData.get('departureWindow') || '';
     const duration = formData.get('duration');
     const guests = formData.get('guests');
     const name = formData.get('name');
     const phone = formData.get('phone');
     const callTime = formData.get('callTime');
     const finalBoatName = formData.get('boatPreference') || boatName || 'General Inquiry';
+    const isNyeFireworksReq = /^\d{4}-12-31$/.test(String(date || '')) && /6:00\s*PM/i.test(String(departureWindow));
+    const specialNotes = `Preferred departure: ${departureWindow}${isNyeFireworksReq ? ' [NYE Fireworks 5x Rate Window]' : ''} | Best time to call: ${callTime}`;
 
     // Save to Supabase & Dispatch Notification (non-blocking)
     try {
@@ -167,7 +223,7 @@ export function openInquiryModal({ boatName = 'General Charter Inquiry', boatId 
         booking_date: date,
         duration_hours: parseInt(duration, 10) || 4,
         guest_count: parseInt(guests, 10) || 1,
-        special_requests: `Best time to call: ${callTime}`,
+        special_requests: specialNotes,
         status: 'inquiry',
         created_at: new Date().toISOString()
       };
@@ -194,7 +250,7 @@ export function openInquiryModal({ boatName = 'General Charter Inquiry', boatId 
         booking_date: date,
         duration_hours: parseInt(duration, 10) || 4,
         guest_count: parseInt(guests, 10) || 1,
-        special_requests: `Best time to call: ${callTime}`,
+        special_requests: specialNotes,
         status: 'inquiry',
         lead_status: 'new',
         lead_source: 'web'
@@ -216,11 +272,12 @@ export function openInquiryModal({ boatName = 'General Charter Inquiry', boatId 
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
         body: JSON.stringify({
-          _subject: `🚨 NEW CHARTER INQUIRY: ${finalBoatName} (${date})`,
+          _subject: `🚨 NEW CHARTER INQUIRY: ${finalBoatName} (${date}${isNyeFireworksReq ? ' • NYE 5x' : ''})`,
           Yacht: finalBoatName,
           Customer_Name: name,
           Phone: phone,
           Charter_Date: date,
+          Preferred_Departure: departureWindow,
           Duration: duration,
           Guests: guests,
           Best_Time_To_Call: callTime
@@ -240,7 +297,7 @@ export function openInquiryModal({ boatName = 'General Charter Inquiry', boatId 
     const waBtn = container.querySelector('#succ-whatsapp-btn');
     if (waBtn) {
       waBtn.onclick = () => {
-        contactOnWhatsApp(boatName, `Hi! I just inquired about the ${boatName}.\n• Date: ${date}\n• Hours: ${duration}\n• Guests: ${guests}\n• Name: ${name}\n• Phone: ${phone}\n• Best time to call: ${callTime}`);
+        contactOnWhatsApp(boatName, `Hi! I just inquired about the ${boatName}.\n• Date: ${date}\n• Departure: ${departureWindow}${isNyeFireworksReq ? ' (NYE Fireworks 5x Rate)' : ''}\n• Hours: ${duration}\n• Guests: ${guests}\n• Name: ${name}\n• Phone: ${phone}\n• Best time to call: ${callTime}`);
       };
     }
 

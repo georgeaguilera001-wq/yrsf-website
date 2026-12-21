@@ -64,7 +64,14 @@ export function renderNavbar(activePage = '') {
   }).join('\n');
 
   return `
+    <div id="nye-nav-spacer" class="nye-nav-spacer" aria-hidden="true"></div>
     <header class="fixed top-0 left-0 w-full z-50 glass-nav border-b border-outline-variant transition-shadow" id="main-nav">
+      <div class="nye-site-banner" id="nye-site-banner" role="region" aria-label="New Year's Holiday Pricing Notice">
+        <div class="nye-site-banner-inner">
+          <span class="nye-site-banner-pill">🎆 New Year&rsquo;s Pricing</span>
+          <span>New Year&rsquo;s prices are not the same as regular days &mdash; <span class="nye-site-banner-highlight">Dec 31st Fireworks Charters (6:00 PM onward) are 5&times; regular rates.</span></span>
+        </div>
+      </div>
       <nav class="flex justify-between items-center w-full px-lg py-3 md:py-4 max-w-container-max mx-auto">
         <a href="/" id="nav-logo" class="flex items-center" data-desktop-logo="${escapeHtml(desktopLogo)}" data-mobile-logo="${escapeHtml(mobileLogo)}">
           ${buildLogoHtml(desktopLogo, mobileLogo)}
@@ -121,6 +128,22 @@ export function initNavbar(activePage = '') {
     container.innerHTML = renderNavbar(activePage);
   } else {
     document.body.insertAdjacentHTML('afterbegin', renderNavbar(activePage));
+  }
+
+  // Keep in-flow spacer synced to the exact height of the New Year's announcement bar so fixed nav never overlaps content
+  const bannerEl = $('#nye-site-banner');
+  const spacerEl = $('#nye-nav-spacer');
+  if (bannerEl && spacerEl) {
+    const syncBannerHeight = () => {
+      const h = bannerEl.offsetHeight;
+      if (h > 0) spacerEl.style.height = `${h}px`;
+    };
+    syncBannerHeight();
+    if ('ResizeObserver' in window) {
+      new ResizeObserver(syncBannerHeight).observe(bannerEl);
+    } else {
+      window.addEventListener('resize', syncBannerHeight, { passive: true });
+    }
   }
 
   // Mobile menu toggle

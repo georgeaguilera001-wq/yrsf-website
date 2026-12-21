@@ -6574,7 +6574,38 @@ EXTRACTION RULES:
       return roundCent(sum);
     }
 
-    function computeBoatCatalogPreTaxForBooking(boat, bookingDateStr, durationHours) {
+    const ADMIN_NYE_FIREWORKS_MULTIPLIER = 5;
+    const ADMIN_NYE_FIREWORKS_START_MINS = 18 * 60; // 6:00 PM onward
+
+    function parseAdminTimeMins(timeStr) {
+      if (!timeStr) return null;
+      const clean = String(timeStr).trim();
+      const m12 = clean.match(/^(\d{1,2})(?::(\d{2}))?\s*(AM|PM)$/i);
+      if (m12) {
+        let h = parseInt(m12[1], 10);
+        const mins = parseInt(m12[2] || '0', 10);
+        const mer = m12[3].toUpperCase();
+        if (mer === 'PM' && h < 12) h += 12;
+        if (mer === 'AM' && h === 12) h = 0;
+        return h * 60 + mins;
+      }
+      const m24 = clean.match(/^(\d{1,2}):(\d{2})$/);
+      if (m24) {
+        const h = parseInt(m24[1], 10);
+        const mins = parseInt(m24[2], 10);
+        if (h >= 0 && h < 24 && mins >= 0 && mins < 60) return h * 60 + mins;
+      }
+      return null;
+    }
+
+    function isAdminNyeFireworksCharter(bookingDateStr, startTimeStr) {
+      const dateClean = String(bookingDateStr || '').split('T')[0].trim();
+      if (!/^\d{4}-12-31$/.test(dateClean)) return false;
+      const mins = parseAdminTimeMins(startTimeStr);
+      return mins !== null && mins >= ADMIN_NYE_FIREWORKS_START_MINS;
+    }
+
+    function computeBoatCatalogPreTaxForBooking(boat, bookingDateStr, durationHours, startTimeStr = '') {
       if (!boat) return 0;
       const dur = parseFloat(durationHours) || parseFloat(boat.minimum_charter_duration) || 4;
       if (!(dur > 0)) return 0;
@@ -6609,7 +6640,9 @@ EXTRACTION RULES:
       }
 
       if (!(baseBoatPrice > 0)) return 0;
-      return roundCent(baseBoatPrice + captainRate * dur);
+      const regularPreTax = baseBoatPrice + captainRate * dur;
+      const multiplier = isAdminNyeFireworksCharter(dateClean, startTimeStr) ? ADMIN_NYE_FIREWORKS_MULTIPLIER : 1;
+      return roundCent(regularPreTax * multiplier);
     }
 
     /**
@@ -6623,7 +6656,7 @@ EXTRACTION RULES:
       const bookingCharterPreTax = roundCent(Math.max(0, preTaxSale - addonDollars));
 
       const bookingReverse = reverseCalculateWholesalePricing({ retailPreTax: bookingCharterPreTax });
-      const catalogRetailPreTax = computeBoatCatalogPreTaxForBooking(matchedBoat, b?.booking_date, b?.duration_hours);
+      const catalogRetailPreTax = computeBoatCatalogPreTaxForBooking(matchedBoat, b?.booking_date, b?.duration_hours, b?.start_time);
       const catalogReverse = reverseCalculateWholesalePricing({ retailPreTax: catalogRetailPreTax });
 
       let autoWholesaleRate = 0;
@@ -8517,12 +8550,26 @@ EXTRACTION RULES:
             captainPrice = captainRate * dur;
             boatMatch = true;
           }
+
+          // New Year's Eve Fireworks Show (Dec 31 from 6:00 PM onward): 5x regular charter price
+          const bookTimeStr = document.getElementById('book-time')?.value;
+          if (boatMatch && isAdminNyeFireworksCharter(bookDateStr, bookTimeStr)) {
+            const regularCharterPreTax = baseBoatPrice + captainPrice;
+            baseBoatPrice = roundCent(regularCharterPreTax * ADMIN_NYE_FIREWORKS_MULTIPLIER - captainPrice);
+          }
         }
       }
 
+      const isNyeFireworksBooking = isAdminNyeFireworksCharter(
+        document.getElementById('book-date')?.value,
+        document.getElementById('book-time')?.value
+      );
+
       // 2. Sum Dynamic Add-ons
       let addonsTotal = 0;
-      let addonsHtml = '';
+      let addonsHtml = isNyeFireworksBooking
+        ? `<div class="flex justify-between items-center text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-1 text-[11px] font-bold"><span>🎆 NYE Fireworks Rate (Dec 31 • 6:00 PM+)</span><span>${ADMIN_NYE_FIREWORKS_MULTIPLIER}× Charter Rate</span></div>`
+        : '';
       document.querySelectorAll('.dynamic-addon-row').forEach(row => {
         const cb = row.querySelector('.addon-cb');
         const qtyInput = row.querySelector('.addon-qty');
@@ -8708,10 +8755,12 @@ EXTRACTION RULES:
     }
     if (bookTimeEl) {
       bookTimeEl.addEventListener('change', () => {
+        updateDynamicPrice();
         window.updateEndTime();
         if (typeof invalidateHold === 'function') invalidateHold();
       });
       bookTimeEl.addEventListener('input', () => {
+        updateDynamicPrice();
         window.updateEndTime();
       });
     }

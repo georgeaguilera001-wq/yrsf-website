@@ -57,6 +57,63 @@ html {
   background-color: rgba(249, 249, 249, 0.8);
 }
 
+/* --- Sitewide New Year's Pricing Banner --- */
+.nye-site-banner {
+  background: linear-gradient(90deg, #0b1528 0%, #162a4a 50%, #0b1528 100%);
+  color: #f8fafc;
+  border-bottom: 1px solid rgba(251, 191, 36, 0.35);
+  padding: 7px 14px;
+  font-size: 12px;
+  line-height: 1.35;
+  text-align: center;
+}
+
+.nye-site-banner-inner {
+  max-width: 1280px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.nye-site-banner-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background-color: rgba(251, 191, 36, 0.18);
+  color: #fde68a;
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  border-radius: 9999px;
+  padding: 1px 9px;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.nye-site-banner-highlight {
+  color: #fde68a;
+  font-weight: 700;
+}
+
+.nye-nav-spacer {
+  width: 100%;
+  height: 34px;
+}
+
+@media (max-width: 640px) {
+  .nye-site-banner {
+    font-size: 11px;
+    padding: 6px 10px;
+  }
+  .nye-nav-spacer {
+    height: 46px;
+  }
+}
+
 /* --- Hero Dot Pattern --- */
 .hero-pattern {
   background-image: radial-gradient(circle at 2px 2px, #455f88 1px, transparent 0);

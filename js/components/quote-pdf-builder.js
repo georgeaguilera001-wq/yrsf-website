@@ -59,7 +59,52 @@ export function sanitizePdfText(raw) {
     .trim();
 }
 
-export function resolveDayKeyFromConfig(charterDate = '', rateTier = 'auto') {
+const NYE_QUOTE_MULTIPLIER = 5;
+
+function parseQuoteStartTimeMins(timeStr = '') {
+  if (!timeStr) return null;
+  const clean = String(timeStr).trim();
+  const m12 = clean.match(/(\d{1,2})(?::(\d{2}))?\s*(AM|PM)/i);
+  if (m12) {
+    let h = parseInt(m12[1], 10);
+    const mins = parseInt(m12[2] || '0', 10);
+    const mer = m12[3].toUpperCase();
+    if (mer === 'PM' && h < 12) h += 12;
+    if (mer === 'AM' && h === 12) h = 0;
+    return h * 60 + mins;
+  }
+  const m24 = clean.match(/^(\d{1,2}):(\d{2})$/);
+  if (m24) {
+    const h = parseInt(m24[1], 10);
+    const mins = parseInt(m24[2], 10);
+    if (h >= 0 && h < 24 && mins >= 0 && mins < 60) return h * 60 + mins;
+  }
+  return null;
+}
+
+export function isQuoteNyeFireworks(charterDate = '', rateTier = 'auto', startTime = '') {
+  if (rateTier === 'nye_fireworks') return true;
+  if (rateTier === 'auto' && /^\d{4}-12-31$/.test(String(charterDate || '').trim())) {
+    const mins = parseQuoteStartTimeMins(startTime);
+    if (mins !== null && mins >= 18 * 60) return true;
+  }
+  return false;
+}
+
+export function resolveDayKeyFromConfig(charterDate = '', rateTier = 'auto', startTime = '') {
+  if (rateTier === 'nye_fireworks') {
+    const effectiveDate = (charterDate && /^\d{4}-\d{2}-\d{2}$/.test(charterDate))
+      ? charterDate
+      : `${new Date().getFullYear()}-12-31`;
+    const [y, m, d] = effectiveDate.split('-').map(Number);
+    const dt = new Date(y, m - 1, d);
+    const dow = !isNaN(dt.getTime()) ? dt.getDay() : 4;
+    return {
+      dayKey: DAY_KEYS[dow] || 'price_thu',
+      label: 'NYE Fireworks Show Rates (Dec 31 • 6:00 PM+ • 5x)'
+    };
+  }
+
   if (rateTier && rateTier !== 'auto' && rateTier !== 'both') {
     if (rateTier === 'weekday') return { dayKey: 'price_wed', label: 'Weekday (Mon-Thu) Rates' };
     if (rateTier === 'friday') return { dayKey: 'price_fri', label: 'Friday Rates' };
@@ -73,9 +118,12 @@ export function resolveDayKeyFromConfig(charterDate = '', rateTier = 'auto') {
     const dt = new Date(y, m - 1, d);
     if (!isNaN(dt.getTime())) {
       const dow = dt.getDay();
+      const autoNye = isQuoteNyeFireworks(charterDate, rateTier, startTime);
       return {
         dayKey: DAY_KEYS[dow] || 'price',
-        label: `${DAY_LABELS[dow]} Rates (${formatDisplayDate(charterDate)})`
+        label: autoNye
+          ? `NYE Fireworks Show 5x Rates (${formatDisplayDate(charterDate)} • 6:00 PM+)`
+          : `${DAY_LABELS[dow]} Rates (${formatDisplayDate(charterDate)})`
       };
     }
   }
@@ -131,13 +179,15 @@ export function getBoatPrimaryPhotoUrl(boat) {
 export function extractBoatDurationOptions(boat, {
   charterDate = '',
   rateTier = 'auto',
+  startTime = '',
   includeTax = true
 } = {}) {
   if (!boat) return [];
   const captainRate = parseFloat(boat.captain_hourly_rate) || 0;
   const boatHourlyRate = parseFloat(boat.boat_hourly_rate || boat.hourly_rate || boat.price_per_hour) || 0;
   const minDur = Math.max(2, parseInt(boat.minimum_charter_duration, 10) || 4);
-  const { dayKey } = resolveDayKeyFromConfig(charterDate, rateTier);
+  const { dayKey } = resolveDayKeyFromConfig(charterDate, rateTier, startTime);
+  const mult = isQuoteNyeFireworks(charterDate, rateTier, startTime) ? NYE_QUOTE_MULTIPLIER : 1;
 
   const rowsByHours = new Map();
 
@@ -156,14 +206,14 @@ export function extractBoatDurationOptions(boat, {
       if (baseBoat <= 0 && weekdayBase <= 0 && weekendBase <= 0) continue;
 
       const captFee = roundMoney(captainRate * hrs);
-      const charterSubtotal = roundMoney((baseBoat || weekdayBase || weekendBase) + captFee);
-      const weekdaySubtotal = roundMoney(weekdayBase + captFee);
-      const weekendSubtotal = roundMoney(weekendBase + captFee);
+      const charterSubtotal = roundMoney(((baseBoat || weekdayBase || weekendBase) + captFee) * mult);
+      const weekdaySubtotal = roundMoney((weekdayBase + captFee) * mult);
+      const weekendSubtotal = roundMoney((weekendBase + captFee) * mult);
 
       rowsByHours.set(hrs, buildDurationRowObject({
         durationHours: hrs,
         durationLabel: p.duration_label || `${hrs} Hours`,
-        vesselPrice: roundMoney(baseBoat || weekdayBase || weekendBase),
+        vesselPrice: roundMoney(charterSubtotal - captFee),
         captainRate,
         captainFee: captFee,
         charterSubtotal,
@@ -188,11 +238,11 @@ export function extractBoatDurationOptions(boat, {
       const baseBoat = parseFloat(val) || 0;
       if (baseBoat > 0) {
         const captFee = roundMoney(captainRate * hrs);
-        const subtotal = roundMoney(baseBoat + captFee);
+        const subtotal = roundMoney((baseBoat + captFee) * mult);
         rowsByHours.set(hrs, buildDurationRowObject({
           durationHours: hrs,
           durationLabel: `${hrs} Hours`,
-          vesselPrice: roundMoney(baseBoat),
+          vesselPrice: roundMoney(subtotal - captFee),
           captainRate,
           captainFee: captFee,
           charterSubtotal: subtotal,
@@ -215,11 +265,11 @@ export function extractBoatDurationOptions(boat, {
         : roundMoney(parseFloat(boat.price) || 0);
       if (baseBoat <= 0) continue;
       const captFee = roundMoney(captainRate * hrs);
-      const subtotal = roundMoney(baseBoat + captFee);
+      const subtotal = roundMoney((baseBoat + captFee) * mult);
       rowsByHours.set(hrs, buildDurationRowObject({
         durationHours: hrs,
         durationLabel: `${hrs} Hours`,
-        vesselPrice: baseBoat,
+        vesselPrice: roundMoney(subtotal - captFee),
         captainRate,
         captainFee: captFee,
         charterSubtotal: subtotal,
@@ -1997,6 +2047,7 @@ export function initQuotePdfBuilder({
       const freshDurations = extractBoatDurationOptions(freshBoat, {
         charterDate: state.charterDate,
         rateTier: state.rateTier,
+        startTime: state.startTime,
         includeTax: state.includeTax
       });
 
@@ -2035,6 +2086,7 @@ export function initQuotePdfBuilder({
     const durations = extractBoatDurationOptions(boat, {
       charterDate: state.charterDate,
       rateTier: state.rateTier,
+      startTime: state.startTime,
       includeTax: state.includeTax
     });
     state.selectedBoats.push({
@@ -2327,6 +2379,7 @@ export function initQuotePdfBuilder({
                 <option value="friday" ${state.rateTier === 'friday' ? 'selected' : ''}>Friday Rates</option>
                 <option value="saturday" ${state.rateTier === 'saturday' ? 'selected' : ''}>Saturday Rates</option>
                 <option value="sunday" ${state.rateTier === 'sunday' ? 'selected' : ''}>Sunday Rates</option>
+                <option value="nye_fireworks" ${state.rateTier === 'nye_fireworks' ? 'selected' : ''}>🎆 NYE Fireworks (Dec 31 • 6PM+ • 5×)</option>
               </select>
             </div>
             <div>
@@ -2447,6 +2500,12 @@ export function initQuotePdfBuilder({
     syncField('.qb-input-cust-phone', 'customerPhone');
     syncField('.qb-input-cust-email', 'customerEmail');
     syncField('.qb-input-time', 'startTime');
+    containerEl.querySelector('.qb-input-time')?.addEventListener('change', () => {
+      if (/^\d{4}-12-31$/.test(String(state.charterDate || '').trim()) && state.rateTier === 'auto') {
+        refreshAllSelectedBoatDurations(false);
+        rerenderAllBuilderContainers();
+      }
+    });
     syncField('.qb-input-guests', 'guestCount');
     syncField('.qb-input-note', 'customNote');
 

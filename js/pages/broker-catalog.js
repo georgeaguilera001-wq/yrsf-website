@@ -327,7 +327,17 @@ function isBoatAvailableForFilter(boat, availabilityByBoat, dateStr, startMinsSt
   return false;
 }
 
-function getBoatRatePairForFilter(boat, dateStr, lengthHrsStr) {
+const BC_NYE_MULTIPLIER = 5;
+const BC_NYE_START_MINS = 18 * 60; // 6:00 PM onward
+
+function isBrokerNyeFireworksSlot(dateStr, startMinsStr) {
+  if (!dateStr || !/^\d{4}-12-31$/.test(String(dateStr).trim())) return false;
+  if (startMinsStr === '' || startMinsStr === null || startMinsStr === undefined) return false;
+  const sMins = parseInt(startMinsStr, 10);
+  return !isNaN(sMins) && sMins >= BC_NYE_START_MINS;
+}
+
+function getBoatRatePairForFilter(boat, dateStr, lengthHrsStr, startMinsStr = '') {
   const tiers = boat.pricing?.durations || [];
   if (tiers.length === 0) return null;
 
@@ -345,12 +355,15 @@ function getBoatRatePairForFilter(boat, dateStr, lengthHrsStr) {
   const pair = chosenTier.days[dayKey] || chosenTier.days.mon || Object.values(chosenTier.days)[0] || null;
   if (!pair) return null;
 
+  const mult = isBrokerNyeFireworksSlot(dateStr, startMinsStr) ? BC_NYE_MULTIPLIER : 1;
+
   return {
     hours: chosenTier.hours,
     dayKey,
-    partner: pair.partner,
-    retail: pair.retail,
-    deposit50: pair.deposit50
+    isNye5x: mult > 1,
+    partner: Math.round(pair.partner * mult),
+    retail: Math.round(pair.retail * mult),
+    deposit50: Math.round(pair.deposit50 * mult * 100) / 100
   };
 }
 
@@ -407,7 +420,7 @@ function renderCatalogView() {
   const availableLengths = [...lengthSet].sort((a, b) => a - b);
 
   const timeOptions = [];
-  for (let m = 8 * 60; m <= 20 * 60; m += 30) {
+  for (let m = 8 * 60; m <= 21 * 60; m += 30) {
     timeOptions.push({ mins: m, label: minsToLabel(m) });
   }
 
@@ -437,7 +450,7 @@ function renderCatalogView() {
     }
 
     // 3. Check duration & max partner cost
-    const ratePair = getBoatRatePairForFilter(boat, f.date, f.lengthHrs);
+    const ratePair = getBoatRatePairForFilter(boat, f.date, f.lengthHrs, f.startMins);
     if (f.lengthHrs && !ratePair) {
       continue;
     }
@@ -461,8 +474,15 @@ function renderCatalogView() {
 
   const costLabelSuffix = f.lengthHrs ? `(${f.lengthHrs}H)` : '(4H BASE)';
 
+  const isNyeFilterActive = isBrokerNyeFireworksSlot(f.date, f.startMins);
+  const effectiveMaxSliderCap = isNyeFilterActive ? state.maxSliderCap * BC_NYE_MULTIPLIER : state.maxSliderCap;
+
   appEl.innerHTML = `
     <div class="bc-container">
+      <div style="margin-bottom: 14px; padding: 10px 14px; border-radius: 10px; background: linear-gradient(90deg, #0b192c 0%, #162a47 100%); border: 1px solid rgba(251, 191, 36, 0.45); color: #f8fafc; font-size: 12.5px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;">
+        <span>🎆 <strong style="color: #fde68a;">New Year's Pricing Notice:</strong> Holiday &amp; New Year's rates differ from regular days — <strong>Dec 31st Fireworks Show charters (6:00 PM onward) are 5&times; regular rates</strong>.</span>
+        ${isNyeFilterActive ? `<span style="background:#f59e0b; color:#0f172a; font-weight:800; font-size:11px; padding:3px 8px; border-radius:999px;">5&times; NYE FIREWORKS RATES SHOWN</span>` : ''}
+      </div>
       <header class="bc-header">
         <div>
           <div class="bc-title-row">
@@ -536,15 +556,15 @@ function renderCatalogView() {
               <span class="bc-filter-label-left">${ICONS.dollar} MAX PARTNER COST ${escapeHtml(costLabelSuffix)}</span>
               <span id="bc-f-cost-readout" class="bc-filter-val-readout tabular">${f.maxCost > 0 ? fmtDollars(f.maxCost) : 'Any'}</span>
             </div>
-            <input
-              type="range"
-              id="bc-f-cost"
-              class="bc-slider"
-              min="0"
-              max="${state.maxSliderCap}"
-              step="100"
-              value="${f.maxCost}"
-            />
+              <input
+                type="range"
+                id="bc-f-cost"
+                class="bc-slider"
+                min="0"
+                max="${effectiveMaxSliderCap}"
+                step="100"
+                value="${f.maxCost}"
+              />
           </div>
         </div>
 
@@ -752,8 +772,18 @@ async function renderBoatDetailView(slug) {
     function getCurrentSelectedPair() {
       const tier = durations.find(d => d.hours === selectedDurationHrs) || durations[0];
       if (!tier) return null;
-      const dayKey = selectedDate ? getDayKeyForDateStr(selectedDate) : selectedColSampleDay;
-      return tier.days[dayKey] || tier.days.mon || Object.values(tier.days)[0] || null;
+      const isNye = selectedColSampleDay === 'nye' || isBrokerNyeFireworksSlot(selectedDate, state.filters.startMins);
+      const dayKey = isNye
+        ? getDayKeyForDateStr(selectedDate && /^\d{4}-12-31$/.test(selectedDate) ? selectedDate : `${new Date().getFullYear()}-12-31`)
+        : (selectedDate ? getDayKeyForDateStr(selectedDate) : selectedColSampleDay);
+      const basePair = tier.days[dayKey] || tier.days.mon || Object.values(tier.days)[0] || null;
+      if (!basePair) return null;
+      if (!isNye) return basePair;
+      return {
+        partner: Math.round(basePair.partner * BC_NYE_MULTIPLIER),
+        retail: Math.round(basePair.retail * BC_NYE_MULTIPLIER),
+        deposit50: Math.round(basePair.deposit50 * BC_NYE_MULTIPLIER * 100) / 100
+      };
     }
 
     function buildWhatsAppTemplateText() {
@@ -794,6 +824,10 @@ async function renderBoatDetailView(slug) {
         </div>
 
         <div class="bc-top-navy-pill">BROKER &amp; PARTNER VIEW &middot; ALL-IN W/ 7% TAX</div>
+
+        <div style="margin: 10px 0 16px; padding: 10px 14px; border-radius: 10px; background: linear-gradient(90deg, #0b192c 0%, #162a47 100%); border: 1px solid rgba(251, 191, 36, 0.45); color: #f8fafc; font-size: 12.5px;">
+          🎆 <strong style="color: #fde68a;">New Year's Pricing Notice:</strong> New Year's rates are not the same as regular days — <strong>Dec 31st Fireworks Show charters (6:00 PM onward) are 5&times; regular rates</strong>.
+        </div>
 
         <!-- Hero Section -->
         <section class="bc-hero-grid">
