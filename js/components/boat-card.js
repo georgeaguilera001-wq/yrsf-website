@@ -4,7 +4,7 @@
  */
 
 import { isFavorite, toggleFavorite } from '../utils/favorites.js';
-import { contactOnWhatsApp } from '../utils/share.js';
+import { contactOnWhatsApp, openShareBoatModal } from '../utils/share.js?v=20261222v1335';
 import { formatPrice, escapeHtml, placeholderSrc, optimizeImageUrl } from '../utils/dom.js';
 import { openInquiryModal } from './inquiry-modal.js';
 import { showBoatLocationMap } from './location-map-modal.js';
@@ -217,11 +217,28 @@ export function renderBoatCard(boat, options = {}) {
         ` : ''}
       </div>
       <div class="p-2.5 flex-grow flex flex-col">
-        <div class="flex justify-between items-center mb-1 gap-2">
-          <h3 class="font-headline font-bold text-[17px] text-on-surface leading-tight truncate" title="${name}">${name}</h3>
-          <button class="favorite-btn p-1 ${favorited ? 'active' : ''} shrink-0" data-boat-id="${boat.id}" aria-label="Toggle favorite">
-            <span class="material-symbols-outlined text-[16px]">favorite</span>
-          </button>
+        <div class="flex justify-between items-center mb-1 gap-1.5">
+          <h3 class="font-headline font-bold text-[17px] text-on-surface leading-tight truncate min-w-0" title="${name}">${name}</h3>
+          <div class="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              class="card-share-btn shrink-0"
+              data-boat-slug="${escapeHtml(slug)}"
+              data-boat-name="${name}"
+              data-boat-length="${escapeHtml(String(boat.length_ft || ''))}"
+              data-boat-capacity="${escapeHtml(String(boat.capacity || ''))}"
+              data-boat-price="${escapeHtml(info.minPrice ? formatPrice(info.minPrice) : (boat.min_price ? formatPrice(boat.min_price) : ''))}"
+              data-boat-image="${escapeHtml(isVideo ? imgUrl : optimizeImageUrl((images[0] && images[0].url) || imgUrl, 640))}"
+              aria-label="Share ${name} with friends and family"
+              title="Share with friends &amp; family"
+            >
+              <span class="material-symbols-outlined">ios_share</span>
+              <span>Share</span>
+            </button>
+            <button type="button" class="favorite-btn p-1 ${favorited ? 'active' : ''} shrink-0" data-boat-id="${boat.id}" aria-label="Toggle favorite" title="Save to favorites">
+              <span class="material-symbols-outlined text-[16px]">favorite</span>
+            </button>
+          </div>
         </div>
         <div class="flex flex-wrap items-center gap-2 text-[10px] text-on-surface-variant mb-2">
           ${boat.length_ft ? `<span class="flex items-center gap-0.5 shrink-0"><span class="material-symbols-outlined text-[12px] shrink-0">straighten</span><span>${boat.length_ft}ft</span></span>` : ''}
@@ -317,6 +334,23 @@ export function initBoatCards(container) {
       e.preventDefault();
       e.stopPropagation();
       showBoatLocationMap(btn.dataset.boatName || 'Yacht', btn.dataset.boatLocation || '');
+    });
+  });
+
+  // Share boat with family & friends buttons
+  container.querySelectorAll('.card-share-btn:not([data-bound])').forEach(btn => {
+    btn.setAttribute('data-bound', 'true');
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      openShareBoatModal({
+        name: btn.dataset.boatName || 'Luxury Yacht',
+        slug: btn.dataset.boatSlug || '',
+        imageUrl: btn.dataset.boatImage || '',
+        lengthFt: btn.dataset.boatLength || '',
+        capacity: btn.dataset.boatCapacity || '',
+        startingPrice: btn.dataset.boatPrice || ''
+      });
     });
   });
 

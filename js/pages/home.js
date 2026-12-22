@@ -8,7 +8,7 @@ import { initToastContainer } from '../components/toast.js';
 import { getFeaturedBoats, getBoatCount } from '../services/boats.js';
 import { getPublicSettings } from '../services/settings.js';
 import { peekCachedFleetBundle } from '../services/fleet-bootstrap.js';
-import { renderBoatCard, initBoatCards } from '../components/boat-card.js';
+import { renderBoatCard, initBoatCards } from '../components/boat-card.js?v=20261222v1335';
 import { initLazyLoading } from '../utils/lazy-load.js';
 import { renderSkeletons, debounce } from '../utils/dom.js';
 import { initMarinaMap } from '../components/map.js';

@@ -7,12 +7,12 @@ import { initFooter } from '../components/footer.js';
 import { initToastContainer, showToast } from '../components/toast.js';
 import { getBoatBySlug, getBoats } from '../services/boats.js';
 import { renderImageGallery, openLightbox } from '../components/image-gallery.js';
-import { renderBoatCard, initBoatCards } from '../components/boat-card.js';
+import { renderBoatCard, initBoatCards } from '../components/boat-card.js?v=20261222v1335';
 import { showBoatLocationMap } from '../components/location-map-modal.js';
 import { initLazyLoading } from '../utils/lazy-load.js';
 import { formatPrice, escapeHtml, getUrlParam, $ } from '../utils/dom.js';
 import { isFavorite, toggleFavorite } from '../utils/favorites.js';
-import { contactOnWhatsApp, shareNative } from '../utils/share.js';
+import { contactOnWhatsApp, openShareBoatModal } from '../utils/share.js?v=20261222v1335';
 import { updateMetaTags, generateBoatSchema, injectSchema } from '../utils/seo.js';
 import { supabase } from '../config/supabase.js';
 import { openInquiryModal } from '../components/inquiry-modal.js';
@@ -1085,13 +1085,26 @@ function populateBoatDetail(boat) {
   // --- Share Button ---
   const shareBtn = $('#share-btn');
   if (shareBtn) {
-    shareBtn.addEventListener('click', async () => {
-      const shared = await shareNative(
-        boat.name,
-        `Check out ${boat.name} on YRSF!`,
-        `${window.location.origin}/boats/${boat.slug}`
-      );
-      if (shared) showToast('Link copied!', 'success');
+    shareBtn.addEventListener('click', () => {
+      const sortedImgs = Array.isArray(boat.boat_images) ? [...boat.boat_images] : [];
+      sortedImgs.sort((a, b) => (b.is_primary ? 1 : 0) - (a.is_primary ? 1 : 0) || (a.sort_order || 0) - (b.sort_order || 0));
+      const coverUrl = boat.primary_image_url || sortedImgs[0]?.url || '';
+      const pricingRows = boat.boat_prices || boat.boat_pricing_tiers || [];
+      let minRateStr = '';
+      if (pricingRows.length > 0) {
+        const vals = pricingRows
+          .map(r => parseFloat(r.price_mon || r.price) || 0)
+          .filter(v => v > 0);
+        if (vals.length > 0) minRateStr = formatPrice(Math.round(Math.min(...vals)));
+      }
+      openShareBoatModal({
+        name: boat.name,
+        slug: boat.slug,
+        imageUrl: coverUrl,
+        lengthFt: boat.length_ft || '',
+        capacity: boat.capacity || '',
+        startingPrice: minRateStr
+      });
     });
   }
 

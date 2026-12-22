@@ -6,7 +6,7 @@ import { initNavbar } from '../components/navbar.js';
 import { initFooter } from '../components/footer.js';
 import { initToastContainer } from '../components/toast.js';
 import { getBoats, getFeaturedBoats } from '../services/boats.js';
-import { renderBoatCard, initBoatCards } from '../components/boat-card.js';
+import { renderBoatCard, initBoatCards } from '../components/boat-card.js?v=20261222v1335';
 import { initLazyLoading } from '../utils/lazy-load.js';
 import { renderSkeletons } from '../utils/dom.js';
 
