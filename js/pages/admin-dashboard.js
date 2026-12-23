@@ -6564,7 +6564,7 @@ EXTRACTION RULES:
     function extractBookingAddonsPreTax(specialRequests) {
       if (!specialRequests) return 0;
       const str = String(specialRequests);
-      const tagRegex = /\[Addon:[^\]]*?\(\$([0-9]+(?:\.[0-9]+)?)\)\]/gi;
+      const tagRegex = /\[(?:Custom\s+)?Addon:[^\]]*?\(\$([0-9]+(?:\.[0-9]+)?)\)\]/gi;
       let sum = 0;
       let match;
       while ((match = tagRegex.exec(str)) !== null) {
@@ -6572,6 +6572,144 @@ EXTRACTION RULES:
         if (val > 0) sum += val;
       }
       return roundCent(sum);
+    }
+
+    /**
+     * Parses all standard [Addon: ...] and [Custom Addon: ...] items from a booking,
+     * plus clean human-written notes (excluding bracketed system/pricing tags).
+     */
+    function extractBookingAddonsDetails(b) {
+      const addons = [];
+      const seenKeys = new Set();
+      const rawNotes = String(b?.special_requests || '');
+
+      const pushAddon = ({ qty = 1, name = '', price = 0, isCustom = false }) => {
+        const cleanName = String(name || '').trim();
+        if (!cleanName) return;
+        const q = Math.max(1, parseInt(qty, 10) || 1);
+        const p = Math.max(0, parseFloat(price) || 0);
+        const dedupeKey = `${isCustom ? 'c' : 's'}:${q}:${cleanName.toLowerCase()}:${p.toFixed(2)}`;
+        if (seenKeys.has(dedupeKey)) return;
+        seenKeys.add(dedupeKey);
+        addons.push({ qty: q, name: cleanName, price: p, isCustom });
+      };
+
+      if (rawNotes) {
+        const stdRegex = /\[Addon:\s*(?:(\d+)x\s+)?([^\]]+?)\]/gi;
+        let m;
+        while ((m = stdRegex.exec(rawNotes)) !== null) {
+          const qty = m[1] ? (parseInt(m[1], 10) || 1) : 1;
+          let body = String(m[2] || '').trim();
+          let price = 0;
+          const priceTail = body.match(/\s*\(\$([0-9]+(?:\.[0-9]+)?)\)\s*$/);
+          if (priceTail) {
+            price = parseFloat(priceTail[1]) || 0;
+            body = body.slice(0, priceTail.index).trim();
+          }
+          pushAddon({ qty, name: body, price, isCustom: false });
+        }
+
+        const custRegex = /\[Custom Addon:\s*([^\]]+?)\]/gi;
+        while ((m = custRegex.exec(rawNotes)) !== null) {
+          let body = String(m[1] || '').trim();
+          let price = 0;
+          const priceTail = body.match(/\s*\(\$([0-9]+(?:\.[0-9]+)?)\)\s*$/);
+          if (priceTail) {
+            price = parseFloat(priceTail[1]) || 0;
+            body = body.slice(0, priceTail.index).trim();
+          }
+          pushAddon({ qty: 1, name: body, price, isCustom: true });
+        }
+      }
+
+      if (Array.isArray(b?.addons)) {
+        b.addons.forEach(item => {
+          if (typeof item === 'string') {
+            pushAddon({ qty: 1, name: item, price: 0, isCustom: false });
+          } else if (item && typeof item === 'object') {
+            const q = Math.max(1, parseInt(item.qty || item.quantity, 10) || 1);
+            const linePrice = parseFloat(item.lineTotal ?? item.total ?? ((parseFloat(item.price || item.price_value) || 0) * q)) || 0;
+            pushAddon({ qty: q, name: item.name || item.title || '', price: linePrice, isCustom: Boolean(item.isCustom) });
+          }
+        });
+      } else if (typeof b?.addons === 'string' && b.addons.trim() && b.addons.trim().toLowerCase() !== 'none') {
+        b.addons.split(',').forEach(part => {
+          const trimmed = part.trim();
+          if (trimmed) pushAddon({ qty: 1, name: trimmed, price: 0, isCustom: false });
+        });
+      }
+
+      const humanNotes = rawNotes
+        ? rawNotes
+            .replace(/\[(?:Custom\s+)?Addon:[^\]]*\]/gi, '')
+            .split('\n')
+            .map(l => l.trim())
+            .filter(t =>
+              t &&
+              !t.startsWith('[OwnerPayout:') &&
+              !t.startsWith('[AssignedRep:') &&
+              !t.startsWith('[Booked By Staff:') &&
+              !t.startsWith('[GroupCharter:') &&
+              !t.startsWith('[CustomBoat:') &&
+              !t.startsWith('[CustomCaptain:') &&
+              !t.startsWith('[Discount:') &&
+              !t.startsWith('[Online Instant Booking')
+            )
+            .join('\n')
+            .trim()
+        : '';
+
+      const addonsSubtotal = roundCent(addons.reduce((sum, a) => sum + (a.price || 0), 0));
+      const summaryText = addons.length > 0
+        ? addons.map(a => `${a.qty > 1 ? `${a.qty}x ` : ''}${a.name}${a.price > 0 ? ` ($${a.price.toFixed(2)})` : ''}`).join(', ')
+        : '';
+
+      return { addons, addonsSubtotal, humanNotes, summaryText };
+    }
+    window.extractBookingAddonsDetails = extractBookingAddonsDetails;
+
+    function renderBookingAddonsHtml(addonsDetails, { variant = 'card' } = {}) {
+      const list = addonsDetails?.addons || [];
+      const subtotal = addonsDetails?.addonsSubtotal || 0;
+      if (list.length === 0) return '';
+
+      if (variant === 'compact') {
+        return `
+          <div class="flex flex-wrap items-center gap-1 mt-1">
+            ${list.map(a => {
+              const priceTag = a.price > 0
+                ? ` ($${a.price.toLocaleString('en-US', { minimumFractionDigits: a.price % 1 === 0 ? 0 : 2, maximumFractionDigits: 2 })})`
+                : '';
+              return `<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-900 text-[10px] font-bold"><span class="material-symbols-outlined text-[11px] text-amber-600">add_box</span>${a.qty > 1 ? `${a.qty}× ` : ''}${escapeHtml(a.name)}${escapeHtml(priceTag)}</span>`;
+            }).join('')}
+          </div>
+        `;
+      }
+
+      return `
+        <div class="mb-3 p-2.5 rounded-xl bg-amber-50/80 border border-amber-200">
+          <div class="flex items-center justify-between gap-2 mb-1.5">
+            <span class="text-[10px] font-extrabold uppercase tracking-wider text-amber-900 flex items-center gap-1">
+              <span class="material-symbols-outlined text-[13px] text-amber-600">add_box</span>
+              Add-Ons (${list.length})
+            </span>
+            ${subtotal > 0 ? `<span class="text-[10.5px] font-extrabold font-mono tabular-nums text-amber-900">$${subtotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>` : ''}
+          </div>
+          <div class="flex flex-wrap gap-1.5">
+            ${list.map(a => {
+              const priceStr = a.price > 0
+                ? `$${a.price.toLocaleString('en-US', { minimumFractionDigits: a.price % 1 === 0 ? 0 : 2, maximumFractionDigits: 2 })}`
+                : '';
+              return `
+                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white border border-amber-300 text-amber-950 text-[11px] font-bold shadow-2xs">
+                  <span>${a.qty > 1 ? `${a.qty}× ` : ''}${escapeHtml(a.name)}</span>
+                  ${priceStr ? `<span class="text-[10px] font-mono text-amber-800">(${escapeHtml(priceStr)})</span>` : ''}
+                </span>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      `;
     }
 
     const ADMIN_NYE_FIREWORKS_MULTIPLIER = 5;
@@ -10275,6 +10413,8 @@ EXTRACTION RULES:
       const ownerPayout = getOwnerPayoutForBooking(b);
       const settledBubble = ownerPayout.isSettled ? renderSettledBubbleHtml(b.id) : '';
       const groupBubble = renderGroupCharterBadgeHtml(b, bookingsCache, { compact: true });
+      const dashAddonsInfo = extractBookingAddonsDetails(b);
+      const dashAddonsHtml = renderBookingAddonsHtml(dashAddonsInfo, { variant: 'compact' });
 
       return `
         <div class="flex items-center justify-between p-3 rounded-xl border border-slate-200/80 hover:border-secondary/50 hover:shadow-xs transition-all bg-white group cursor-pointer" onclick="document.querySelector('[data-section=bookings]').click(); setTimeout(() => window.editBooking('${b.id}'), 200)">
@@ -10292,6 +10432,7 @@ EXTRACTION RULES:
                 <span class="flex items-center gap-1"><span class="material-symbols-outlined text-[14px] text-secondary">directions_boat</span> ${escapeHtml(b.boat_name || 'Custom Charter')}</span>
                 <span class="flex items-center gap-1 font-mono tabular-nums text-[11px]"><span class="material-symbols-outlined text-[14px]">schedule</span> ${escapeHtml(b.start_time)} (${b.duration_hours}h)</span>
               </p>
+              ${dashAddonsHtml}
             </div>
           </div>
           <div class="flex items-center gap-2">
@@ -10435,9 +10576,10 @@ EXTRACTION RULES:
         const matchName = (b.customer_name || '').toLowerCase().includes(query);
         const matchPhone = (b.customer_phone || '').toLowerCase().includes(query);
         const matchBoat = (b.boat_name || '').toLowerCase().includes(query);
+        const matchAddons = extractBookingAddonsDetails(b).summaryText.toLowerCase().includes(query);
         const grp = parseGroupCharterTag(b.special_requests);
         const matchGroup = grp ? grp.groupId.toLowerCase().includes(query) || 'group'.includes(query) : false;
-        if (!matchName && !matchPhone && !matchBoat && !matchGroup) return false;
+        if (!matchName && !matchPhone && !matchBoat && !matchAddons && !matchGroup) return false;
       }
       return true;
     });
@@ -10476,7 +10618,9 @@ EXTRACTION RULES:
       const netPaid = Math.max(0, dep - ref);
       const rem = Math.max(0, tot - netPaid);
       const ownerPayout = getOwnerPayoutForBooking(b);
-      const cleanNotes = stripVisibleBookingSystemTags(b.special_requests);
+      const tableAddonsInfo = extractBookingAddonsDetails(b);
+      const cleanNotes = tableAddonsInfo.humanNotes;
+      const tableAddonsHtml = renderBookingAddonsHtml(tableAddonsInfo, { variant: 'compact' });
       const repName = getBookingRepName(b);
       const groupInfo = getBookingGroupInfo(b, bookingsCache);
       const groupBadgeHtml = renderGroupCharterBadgeHtml(b, bookingsCache);
@@ -10540,8 +10684,9 @@ EXTRACTION RULES:
               </div>
             </div>
           </td>
-          <td class="p-3 text-[11px] text-slate-500 max-w-[150px]">
-            <p class="line-clamp-2 italic leading-tight">${cleanNotes ? escapeHtml(cleanNotes) : '<span class="text-slate-400 not-italic">No special notes</span>'}</p>
+          <td class="p-3 text-[11px] text-slate-500 max-w-[180px]">
+            ${tableAddonsHtml ? `<div class="mb-1">${tableAddonsHtml}</div>` : ''}
+            <p class="line-clamp-2 italic leading-tight">${cleanNotes ? escapeHtml(cleanNotes) : (tableAddonsHtml ? '' : '<span class="text-slate-400 not-italic">No special notes</span>')}</p>
             ${repName ? `<p class="text-[10px] text-slate-400 not-italic mt-1 flex items-center gap-1"><span class="material-symbols-outlined text-[11px] text-secondary">person</span> Booked by <span class="font-semibold text-slate-600">${escapeHtml(repName)}</span></p>` : ''}
           </td>
           <td class="p-3 text-right whitespace-nowrap">
@@ -10602,7 +10747,9 @@ EXTRACTION RULES:
         const rem = Math.max(0, total - netPaid);
         const canRefund = dep > 0 && ref < dep;
         const ownerPayout = getOwnerPayoutForBooking(b);
-        const cleanCardNotes = stripVisibleBookingSystemTags(b.special_requests);
+        const cardAddonsInfo = extractBookingAddonsDetails(b);
+        const cleanCardNotes = cardAddonsInfo.humanNotes;
+        const cardAddonsBoxHtml = renderBookingAddonsHtml(cardAddonsInfo, { variant: 'card' });
         const cardRepName = getBookingRepName(b);
         const cardGroupInfo = getBookingGroupInfo(b, bookingsCache);
         const cardGroupBadgeHtml = renderGroupCharterBadgeHtml(b, bookingsCache);
@@ -10649,7 +10796,15 @@ EXTRACTION RULES:
                   <span>Passengers:</span>
                   <span class="font-mono tabular-nums font-semibold text-slate-800">${b.guest_count || b.guests || b.passengers || 1} Guests (${b.duration_hours || 4} hrs)</span>
                 </div>
+                ${cardAddonsInfo.addons.length === 0 ? `
+                <div class="flex justify-between text-slate-500">
+                  <span>Add-ons:</span>
+                  <span class="text-slate-400 font-medium">None</span>
+                </div>
+                ` : ''}
               </div>
+
+              ${cardAddonsBoxHtml}
 
               <details class="bg-slate-50/90 border border-slate-200/80 rounded-xl mb-3 text-xs font-mono tabular-nums group">
                 <summary class="flex justify-between items-center text-slate-900 font-bold p-2.5 cursor-pointer outline-none select-none list-none [&::-webkit-details-marker]:hidden">
@@ -12135,6 +12290,7 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
           `;
         } else {
           const evPayout = getOwnerPayoutForBooking(ev);
+          const evAddonsHtml = renderBookingAddonsHtml(extractBookingAddonsDetails(ev), { variant: 'compact' });
           return `
             <div class="p-4 bg-surface-container-lowest border border-outline-variant rounded-2xl shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:border-secondary transition-all">
               <div class="space-y-1">
@@ -12148,6 +12304,7 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
                 <p class="text-xs text-on-surface-variant flex items-center gap-1.5 font-semibold">
                   <span class="material-symbols-outlined text-sm">schedule</span> <span class="font-extrabold text-on-surface">${escapeHtml(timeRangeStr)}</span> (${ev.duration_hours || 4} hrs) • Guests: ${ev.guest_count || 1}
                 </p>
+                ${evAddonsHtml}
               </div>
               <div class="flex items-center gap-2 shrink-0">
                 <button onclick="window.closeDayEventsModal(); window.editBooking('${ev.id}')" class="px-3 py-1.5 rounded-xl bg-surface-container hover:bg-surface-container-high text-xs font-bold text-on-surface transition-colors flex items-center gap-1">
@@ -13355,8 +13512,8 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
     const depositFormatted = paid > 0 ? '$' + paid.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2}) : '$0.00';
     const balanceFormatted = '$' + bal.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
     const totalFormatted = price > 0 ? '$' + price.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2}) : '$0.00';
-    const cleanedActivities = stripVisibleBookingSystemTags(b.special_requests || '');
-    const addOnActivities = cleanedActivities || b.addons || 'None';
+    const parsedAddonsForMsg = extractBookingAddonsDetails(b);
+    const addOnActivities = parsedAddonsForMsg.summaryText || parsedAddonsForMsg.humanNotes || 'None';
 
     const applyReplacements = (tpl, isCustomer = false) => {
       return tpl
@@ -13910,6 +14067,7 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
           <p class="text-[11px] font-medium text-slate-600 flex items-center gap-1">
             <span class="material-symbols-outlined text-[13px] text-secondary">directions_boat</span> ${escapeHtml(b.boat_name || 'TBD')}${b.duration_hours ? ` (${b.duration_hours}h)` : ''}
           </p>
+          ${renderBookingAddonsHtml(extractBookingAddonsDetails(b), { variant: 'compact' })}
           <div class="flex items-center justify-between mt-1 pt-2 border-t border-slate-100 gap-2">
             <span class="text-[10px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1">
                ${b.lead_source === 'web' ? '<span class="material-symbols-outlined text-[12px] text-sky-500">language</span> Web' : '<span class="material-symbols-outlined text-[12px] text-slate-400">edit_document</span> Manual'}
