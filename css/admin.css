@@ -720,6 +720,7 @@ a.bg-secondary:hover {
   .sm\:flex-nowrap { flex-wrap: nowrap; }
   .sm\:-mx-5 { margin-left: -1.25rem; margin-right: -1.25rem; }
   .sm\:-mt-5 { margin-top: -1.25rem; }
+  .sm\:max-w-sm { max-width: 24rem; }
 }
 
 /* --- Multi-Boat Group Charter Utilities --- */
@@ -788,6 +789,152 @@ a.bg-secondary:hover {
 .item-name { font-weight: 700; }
 .item-desc { font-size: 12px; }
 .summary-row { display: flex; justify-content: space-between; }
+
+/* --- Organized Settings Hub & Categorized Sidebar Navigation --- */
+.settings-hub-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background-color: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  padding: 12px 14px;
+  margin-bottom: 20px;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+}
+@media (min-width: 1024px) {
+  .settings-hub-toolbar {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+}
+
+.settings-tabs-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: none;
+}
+.settings-tabs-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.settings-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 13px;
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #475569;
+  background-color: transparent;
+  border: 1px solid transparent;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+.settings-tab-btn:hover {
+  background-color: #f1f5f9;
+  color: #0f172a;
+}
+.settings-tab-btn.active {
+  background-color: #0b1528;
+  color: #ffffff;
+  border-color: #0b1528;
+  box-shadow: 0 2px 8px rgba(11, 21, 40, 0.16);
+}
+.settings-tab-btn.active .material-symbols-outlined {
+  color: #38bdf8;
+}
+
+.settings-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 220px;
+}
+.settings-search-input {
+  width: 100%;
+  padding: 8px 30px 8px 32px;
+  border-radius: 10px;
+  border: 1px solid #cbd5e1;
+  background-color: #f8fafc;
+  font-size: 12px;
+  color: #0f172a;
+  transition: all 0.15s ease;
+}
+.settings-search-input:focus {
+  outline: none;
+  background-color: #ffffff;
+  border-color: #0284c7;
+  box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.12);
+}
+
+.settings-card-subtitle {
+  font-size: 12px;
+  color: #64748b;
+  margin-top: 2px;
+}
+
+.settings-var-chip {
+  display: inline-block;
+  padding: 2px 6px;
+  margin: 2px 2px 0 0;
+  border-radius: 6px;
+  background-color: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10.5px;
+  color: #0f172a;
+}
+
+.settings-logo-preview {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 48px;
+  margin-top: 8px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  border: 1px dashed #cbd5e1;
+  background-color: #0b1528;
+  overflow: hidden;
+}
+.settings-logo-preview img {
+  max-height: 34px;
+  max-width: 180px;
+  object-fit: contain;
+}
+
+.nav-group-heading {
+  padding: 10px 12px 4px 12px;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #94a3b8;
+  user-select: none;
+}
+.nav-group-heading-first {
+  padding-top: 4px;
+}
+.mobile-nav-group-label {
+  grid-column: 1 / -1;
+  padding: 8px 4px 2px 4px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #64748b;
+}
+.publish-live-trigger {
+  cursor: pointer;
+}
+
 
 
 

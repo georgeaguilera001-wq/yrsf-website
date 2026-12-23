@@ -304,35 +304,66 @@ window.dayEventsAddBooking = function() {
 const MODULE_SUBPERMS = {
   dashboard: ['view', 'shortcuts'],
   bookings: ['view', 'create_edit', 'delete'],
-  staff: ['view', 'create_edit', 'view_payroll', 'delete'],
-  social: ['view', 'create_edit', 'delete'],
-  content: ['view', 'create_edit', 'delete'],
+  quotes: ['view', 'create_edit', 'delete'],
   fleet: ['view', 'create_edit', 'delete'],
-  seo: ['view', 'create_edit'],
-  settings: ['view', 'create_edit'],
-  revenue: ['view', 'manage'],
   crm: ['view', 'create_edit', 'export'],
   partners: ['view', 'manage'],
-  promos: ['view', 'create_edit', 'delete']
+  revenue: ['view', 'manage'],
+  promos: ['view', 'create_edit', 'delete'],
+  content: ['view', 'create_edit', 'delete'],
+  social: ['view', 'create_edit', 'delete'],
+  seo: ['view', 'create_edit'],
+  staff: ['view', 'create_edit', 'view_payroll', 'delete'],
+  settings: ['view', 'create_edit']
 };
 
 // --- Sync Nav Config with Supabase ---
 const NAV_CONFIG_KEY = 'yrsf_admin_nav_config';
+const NAV_LAYOUT_VERSION_KEY = 'yrsf_admin_nav_layout_v';
+const CURRENT_NAV_LAYOUT_VERSION = '2026-12-23-v2';
 
 const DEFAULT_ADMIN_NAV_CONFIG = [
-  { id: 'dashboard', icon: 'dashboard', label: 'Dashboard', level: 0 },
-  { id: 'bookings', icon: 'calendar_month', label: 'Bookings & Manifest', level: 0 },
-  { id: 'staff', icon: 'badge', label: 'Staff & Timeclock', level: 0 },
-  { id: 'social', icon: 'cell_tower', label: 'Social & Content Hub', level: 0, bold: true },
-  { id: 'content', icon: 'description', label: 'CMS Pages & Content', level: 0 },
-  { id: 'fleet', icon: 'directions_boat', label: 'Fleet & Services', level: 0 },
-  { id: 'seo', icon: 'travel_explore', label: 'SEO Settings', level: 0 },
-  { id: 'settings', icon: 'settings', label: 'Site Config & Concierge', level: 0 },
-  { id: 'revenue', icon: 'insights', label: 'Revenue & Analytics', level: 0 },
-  { id: 'crm', icon: 'groups', label: 'Customer Directory', level: 0 },
-  { id: 'partners', icon: 'handshake', label: 'Partner Portal', level: 0 },
-  { id: 'promos', icon: 'local_offer', label: 'Promos & Discounts', level: 0 }
+  { id: 'dashboard', icon: 'dashboard', label: 'Dashboard', level: 0, group: 'Operations' },
+  { id: 'bookings', icon: 'calendar_month', label: 'Bookings & Manifest', level: 0, group: 'Operations' },
+  { id: 'quotes', icon: 'request_quote', label: 'Customer Quotes (PDF)', level: 0, bold: true, group: 'Operations' },
+  { id: 'fleet', icon: 'directions_boat', label: 'Fleet & Services', level: 0, group: 'Operations' },
+  { id: 'crm', icon: 'groups', label: 'Customer Directory', level: 0, group: 'Sales & Finance' },
+  { id: 'partners', icon: 'handshake', label: 'Partner Portal', level: 0, group: 'Sales & Finance' },
+  { id: 'revenue', icon: 'insights', label: 'Revenue & Analytics', level: 0, group: 'Sales & Finance' },
+  { id: 'promos', icon: 'local_offer', label: 'Promos & Discounts', level: 0, group: 'Sales & Finance' },
+  { id: 'content', icon: 'description', label: 'CMS Pages & Content', level: 0, group: 'Website & Marketing' },
+  { id: 'social', icon: 'cell_tower', label: 'Social & Content Hub', level: 0, bold: true, group: 'Website & Marketing' },
+  { id: 'seo', icon: 'travel_explore', label: 'SEO Settings', level: 0, group: 'Website & Marketing' },
+  { id: 'staff', icon: 'badge', label: 'Staff & Timeclock', level: 0, group: 'Team & System' },
+  { id: 'settings', icon: 'settings', label: 'Settings & Integrations', level: 0, group: 'Team & System' }
 ];
+
+function normalizeNavLabel(id, savedLabel, defaultLabel) {
+  const clean = (savedLabel || '').trim();
+  if (!clean) return defaultLabel;
+  if (id === 'settings' && clean === 'Site Config & Concierge') return defaultLabel;
+  return clean;
+}
+
+function organizeNavToCanonicalOrder(savedList, defaults) {
+  const savedMap = new Map(
+    (Array.isArray(savedList) ? savedList : [])
+      .filter(item => item && item.id)
+      .map(item => [item.id, item])
+  );
+  return defaults.map(def => {
+    const prev = savedMap.get(def.id);
+    return {
+      id: def.id,
+      icon: (prev && prev.icon) ? prev.icon : def.icon,
+      label: prev ? normalizeNavLabel(def.id, prev.label, def.label) : def.label,
+      level: 0,
+      bold: Boolean(prev && prev.bold !== undefined ? prev.bold : def.bold),
+      collapsed: false,
+      group: def.group
+    };
+  });
+}
 
 function mergeNavWithDefaults(savedList, defaults) {
   if (!Array.isArray(savedList) || savedList.length === 0) {
@@ -348,10 +379,11 @@ function mergeNavWithDefaults(savedList, defaults) {
       merged.push({
         id: item.id,
         icon: item.icon || def.icon,
-        label: (item.label && item.label.trim()) ? item.label.trim() : def.label,
+        label: normalizeNavLabel(item.id, item.label, def.label),
         level: typeof item.level === 'number' ? item.level : 0,
         bold: Boolean(item.bold !== undefined ? item.bold : def.bold),
-        collapsed: Boolean(item.collapsed)
+        collapsed: Boolean(item.collapsed),
+        group: def.group
       });
       seenIds.add(item.id);
     }
@@ -372,17 +404,27 @@ window.addEventListener('navConfigSaved', async (e) => {
   if (!window.isSuperAdminUser) return;
   try {
     const fullMerged = mergeNavWithDefaults(e.detail, DEFAULT_ADMIN_NAV_CONFIG);
-    await supabase.from('site_settings').upsert({ key: NAV_CONFIG_KEY, value: fullMerged });
+    await supabase.from('site_settings').upsert([
+      { key: NAV_CONFIG_KEY, value: fullMerged },
+      { key: NAV_LAYOUT_VERSION_KEY, value: CURRENT_NAV_LAYOUT_VERSION }
+    ]);
   } catch (err) {
     console.error('Failed to sync nav config to DB', err);
   }
 });
 
 // Immediately load from DB and merge with defaults so it's ready when DOMContentLoaded fires
-supabase.from('site_settings').select('value').eq('key', NAV_CONFIG_KEY).single().then(({data}) => {
-  if (data && data.value) {
-    const fullMerged = mergeNavWithDefaults(data.value, DEFAULT_ADMIN_NAV_CONFIG);
+supabase.from('site_settings').select('key, value').in('key', [NAV_CONFIG_KEY, NAV_LAYOUT_VERSION_KEY]).then(({data}) => {
+  if (!Array.isArray(data)) return;
+  const navRow = data.find(r => r.key === NAV_CONFIG_KEY);
+  const verRow = data.find(r => r.key === NAV_LAYOUT_VERSION_KEY);
+  if (navRow && navRow.value) {
+    const isCurrentVer = verRow && verRow.value === CURRENT_NAV_LAYOUT_VERSION;
+    const fullMerged = isCurrentVer
+      ? mergeNavWithDefaults(navRow.value, DEFAULT_ADMIN_NAV_CONFIG)
+      : organizeNavToCanonicalOrder(navRow.value, DEFAULT_ADMIN_NAV_CONFIG);
     localStorage.setItem(NAV_CONFIG_KEY, JSON.stringify(fullMerged));
+    localStorage.setItem(NAV_LAYOUT_VERSION_KEY, CURRENT_NAV_LAYOUT_VERSION);
     if (typeof window.refreshNavMenu === 'function') window.refreshNavMenu();
   }
 }).catch(console.error);
@@ -481,17 +523,25 @@ return; // Redirect in progress
         window.isSuperAdminUser = true;
         window.currentStaffPermissions = null;
 
-        // Auto-heal Supabase site_settings if any standard modules are missing
+        // Auto-heal & organize Supabase site_settings navigation layout
         (async () => {
           try {
-            const { data: dbNav } = await supabase.from('site_settings').select('value').eq('key', NAV_CONFIG_KEY).single();
-            const dbItems = (dbNav && Array.isArray(dbNav.value)) ? dbNav.value : [];
+            const { data: rows } = await supabase.from('site_settings').select('key, value').in('key', [NAV_CONFIG_KEY, NAV_LAYOUT_VERSION_KEY]);
+            const dbNavRow = (rows || []).find(r => r.key === NAV_CONFIG_KEY);
+            const dbVerRow = (rows || []).find(r => r.key === NAV_LAYOUT_VERSION_KEY);
+            const dbItems = (dbNavRow && Array.isArray(dbNavRow.value)) ? dbNavRow.value : [];
             const missing = DEFAULT_ADMIN_NAV_CONFIG.filter(def => !dbItems.some(item => item.id === def.id));
-            if (missing.length > 0) {
-              console.log(`[NavAutoHeal] Restoring ${missing.length} missing modules in Supabase site_settings...`);
-              const healed = mergeNavWithDefaults(dbItems, DEFAULT_ADMIN_NAV_CONFIG);
-              await supabase.from('site_settings').upsert({ key: NAV_CONFIG_KEY, value: healed });
+            const needsOrganize = !dbVerRow || dbVerRow.value !== CURRENT_NAV_LAYOUT_VERSION;
+            if (missing.length > 0 || needsOrganize) {
+              const healed = needsOrganize
+                ? organizeNavToCanonicalOrder(dbItems, DEFAULT_ADMIN_NAV_CONFIG)
+                : mergeNavWithDefaults(dbItems, DEFAULT_ADMIN_NAV_CONFIG);
+              await supabase.from('site_settings').upsert([
+                { key: NAV_CONFIG_KEY, value: healed },
+                { key: NAV_LAYOUT_VERSION_KEY, value: CURRENT_NAV_LAYOUT_VERSION }
+              ]);
               localStorage.setItem(NAV_CONFIG_KEY, JSON.stringify(healed));
+              localStorage.setItem(NAV_LAYOUT_VERSION_KEY, CURRENT_NAV_LAYOUT_VERSION);
               if (typeof window.refreshNavMenu === 'function') window.refreshNavMenu();
             }
           } catch (repairErr) {
@@ -4574,7 +4624,101 @@ EXTRACTION RULES:
     }
   });
 
-  // ─── General Settings ───────────────────────────────
+  // ─── Settings Hub Tabs, Search & General Settings ───────────────────
+  const ACTIVE_SETTINGS_TAB_KEY = 'yrsf_active_settings_tab';
+  let currentSettingsTab = sessionStorage.getItem(ACTIVE_SETTINGS_TAB_KEY) || 'business';
+
+  function refreshSettingsLogoPreviews() {
+    const deskUrl = (document.getElementById('setting-logo-desktop')?.value || '').trim();
+    const mobUrl = (document.getElementById('setting-logo-mobile')?.value || '').trim();
+    const deskImg = document.getElementById('preview-logo-desktop');
+    const mobImg = document.getElementById('preview-logo-mobile');
+    if (deskImg) deskImg.src = deskUrl || '/img/logo-wide.png';
+    if (mobImg) mobImg.src = mobUrl || deskUrl || '/img/logo-wide.png';
+  }
+
+  function updateQuoStatusPill() {
+    const pill = document.getElementById('quo-status-pill');
+    if (!pill) return;
+    const keyVal = (document.getElementById('setting-quo-api-key')?.value || '').trim();
+    const phoneVal = (document.getElementById('setting-quo-phone')?.value || '').trim();
+    if (keyVal && phoneVal) {
+      pill.textContent = `Connected (${phoneVal})`;
+      pill.className = 'px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold self-start sm:self-auto';
+    } else {
+      pill.textContent = 'Awaiting Quo Key & Phone';
+      pill.className = 'px-3 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold self-start sm:self-auto';
+    }
+  }
+
+  window.switchSettingsTab = function(tabId) {
+    const validTabs = ['business', 'messaging', 'website', 'integrations', 'all'];
+    const targetTab = validTabs.includes(tabId) ? tabId : 'business';
+    currentSettingsTab = targetTab;
+    sessionStorage.setItem(ACTIVE_SETTINGS_TAB_KEY, targetTab);
+
+    const searchInput = document.getElementById('settings-search-input');
+    const searchClear = document.getElementById('settings-search-clear');
+    const noResults = document.getElementById('settings-no-results');
+    if (searchInput && searchInput.value) {
+      searchInput.value = '';
+    }
+    if (searchClear) searchClear.classList.add('hidden');
+    if (noResults) noResults.classList.add('hidden');
+
+    document.querySelectorAll('[data-settings-tab]').forEach(btn => {
+      const isMatch = btn.getAttribute('data-settings-tab') === targetTab;
+      btn.classList.toggle('active', isMatch);
+    });
+
+    document.querySelectorAll('[data-settings-card]').forEach(card => {
+      const grp = card.getAttribute('data-settings-group');
+      const visible = targetTab === 'all' || grp === targetTab;
+      card.classList.toggle('hidden', !visible);
+    });
+  };
+
+  window.filterSettingsCards = function(rawQuery) {
+    const q = String(rawQuery || '').trim().toLowerCase();
+    const searchInput = document.getElementById('settings-search-input');
+    const searchClear = document.getElementById('settings-search-clear');
+    const noResults = document.getElementById('settings-no-results');
+
+    if (searchInput && searchInput.value !== String(rawQuery || '')) {
+      searchInput.value = String(rawQuery || '');
+    }
+    if (searchClear) {
+      searchClear.classList.toggle('hidden', !q);
+    }
+
+    if (!q) {
+      window.switchSettingsTab(currentSettingsTab);
+      return;
+    }
+
+    let matchCount = 0;
+    document.querySelectorAll('[data-settings-card]').forEach(card => {
+      const keywords = (card.getAttribute('data-settings-keywords') || '').toLowerCase();
+      const text = (card.textContent || '').toLowerCase();
+      const fieldValues = Array.from(card.querySelectorAll('input:not([type="password"]), textarea'))
+        .map(el => `${el.placeholder || ''} ${el.value || ''}`.toLowerCase())
+        .join(' ');
+      const hit = keywords.includes(q) || text.includes(q) || fieldValues.includes(q);
+      card.classList.toggle('hidden', !hit);
+      if (hit) matchCount++;
+    });
+
+    if (noResults) {
+      noResults.classList.toggle('hidden', matchCount > 0);
+    }
+  };
+
+  window.switchSettingsTab(currentSettingsTab);
+  document.getElementById('setting-logo-desktop')?.addEventListener('input', refreshSettingsLogoPreviews);
+  document.getElementById('setting-logo-mobile')?.addEventListener('input', refreshSettingsLogoPreviews);
+  document.getElementById('setting-quo-api-key')?.addEventListener('input', updateQuoStatusPill);
+  document.getElementById('setting-quo-phone')?.addEventListener('input', updateQuoStatusPill);
+
   async function loadSettings() {
     try {
       const settings = await getAllSettings();
@@ -4582,6 +4726,8 @@ EXTRACTION RULES:
       document.getElementById('setting-logo-mobile').value = settings.logo_mobile?.value || '';
       document.getElementById('setting-business-name').value = settings.business_name?.value || '';
       document.getElementById('setting-business-phone').value = settings.business_phone?.value || '';
+      const addrInput = document.getElementById('setting-business-address');
+      if (addrInput) addrInput.value = settings.business_address?.value || '';
       const emailInput = document.getElementById('setting-admin-notification-email');
       if (emailInput) emailInput.value = settings.admin_notification_email?.value || 'georgeaguilera001@gmail.com';
       document.getElementById('setting-whatsapp-number').value = settings.whatsapp_number?.value || '';
@@ -4627,6 +4773,8 @@ EXTRACTION RULES:
       const quoPhoneEl = document.getElementById('setting-quo-phone');
       if (quoPhoneEl) quoPhoneEl.value = settings.quo_phone?.value || '';
 
+      refreshSettingsLogoPreviews();
+      updateQuoStatusPill();
       loadAdminAiCloudSecretsUI();
     } catch (error) {
       console.error('Error loading settings:', error);
@@ -4709,11 +4857,12 @@ EXTRACTION RULES:
   document.getElementById('settings-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
-      await updateSettings({
+      const settingsPayload = {
         logo_desktop: { value: document.getElementById('setting-logo-desktop').value.trim() },
         logo_mobile: { value: document.getElementById('setting-logo-mobile').value.trim() },
         business_name: { value: document.getElementById('setting-business-name').value.trim() },
         business_phone: { value: document.getElementById('setting-business-phone').value.trim() },
+        business_address: { value: (document.getElementById('setting-business-address')?.value || '').trim() },
         admin_notification_email: { value: (document.getElementById('setting-admin-notification-email')?.value || '').trim() || 'georgeaguilera001@gmail.com' },
         whatsapp_number: { value: document.getElementById('setting-whatsapp-number').value.trim() },
         whatsapp_auto_response: { value: document.getElementById('setting-whatsapp-message').value.trim() },
@@ -4733,7 +4882,29 @@ EXTRACTION RULES:
         instagram_embed_code: { value: document.getElementById('setting-instagram-embed').value.trim() },
         adsense_enabled: { value: document.getElementById('setting-adsense-enabled').checked },
         adsense_publisher_id: { value: document.getElementById('setting-adsense-pub-id').value.trim() }
-      });
+      };
+
+      const quoKeyEl = document.getElementById('setting-quo-api-key');
+      const quoPhoneEl = document.getElementById('setting-quo-phone');
+      if (quoKeyEl) settingsPayload.quo_api_key = { value: quoKeyEl.value.trim() };
+      if (quoPhoneEl) settingsPayload.quo_phone = { value: quoPhoneEl.value.trim() };
+
+      await updateSettings(settingsPayload);
+      refreshSettingsLogoPreviews();
+      updateQuoStatusPill();
+
+      const hasPendingVaultSecrets = [
+        'setting-vault-gemini-key',
+        'setting-vault-drive-key',
+        'setting-vault-dropbox-key',
+        'setting-vault-dropbox-secret',
+        'setting-vault-dropbox-refresh'
+      ].some(id => Boolean((document.getElementById(id)?.value || '').trim()));
+
+      if (hasPendingVaultSecrets && typeof window.saveAdminAiCloudSecrets === 'function') {
+        await window.saveAdminAiCloudSecrets();
+      }
+
       showToast('Settings saved!', 'success');
     } catch (err) {
       showToast('Error: ' + err.message, 'error');
@@ -4779,6 +4950,7 @@ EXTRACTION RULES:
         } else {
           target.value = uploadedUrls.join(', ');
         }
+        refreshSettingsLogoPreviews();
         showToast('Upload successful!', 'success');
       }
       
@@ -15761,6 +15933,7 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
       quo_api_key: { value: apiKey },
       quo_phone: { value: phone }
     });
+    updateQuoStatusPill();
     
     showToast('Quo Settings saved successfully!', 'success');
   };
