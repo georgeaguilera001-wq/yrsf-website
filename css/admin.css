@@ -772,6 +772,20 @@ a.bg-secondary:hover {
   box-shadow: 0 0 0 2px rgba(220, 38, 38, 0.22) !important;
 }
 
+.hover\:bg-emerald-200:hover { background-color: #a7f3d0; }
+.hover\:bg-amber-300:hover { background-color: #fcd34d; }
+.hover\:border-sky-300:hover { border-color: #7dd3fc; }
+
+.dynamic-addon-row,
+.quick-addon-row { position: relative; }
+.addon-cb { cursor: pointer; }
+.addon-price-input,
+.addon-qty,
+.quick-addon-assignee-input { font-variant-numeric: tabular-nums; }
+.addon-qty-wrap { display: inline-flex; align-items: center; }
+.quick-addon-not-sure-btn,
+.quick-addon-chip { user-select: none; }
+
 
 
 

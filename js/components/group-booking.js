@@ -297,12 +297,14 @@ export function initGroupBookingController({
       const assigneeInput = row.querySelector('.addon-assignee-input');
       const notSureBtn = row.querySelector('.addon-not-sure-btn');
       if (cb && cb.checked) {
+        const typedAssignee = (assigneeInput?.value || '').trim();
         arr.push({
           name: cb.dataset.name,
           qty: parseInt(qty?.value, 10) || 1,
           price: priceInput ? (parseFloat(priceInput.value) || 0) : (parseFloat(cb.dataset.price) || 0),
-          assignee: (assigneeInput?.value || '').trim(),
-          notSure: notSureBtn?.dataset.notSure === 'true'
+          assignee: typedAssignee,
+          notSure: typedAssignee ? false : (notSureBtn?.dataset.notSure === 'true'),
+          isCustom: row.dataset.isCustom === 'true'
         });
       }
     });
@@ -317,7 +319,9 @@ export function initGroupBookingController({
       const assigneeBox = row.querySelector('.addon-assignee-box');
       const assigneeInput = row.querySelector('.addon-assignee-input');
       const notSureBtn = row.querySelector('.addon-not-sure-btn');
-      const found = cb ? (addons || []).find(a => a.name === cb.dataset.name) : null;
+      const found = cb
+        ? (addons || []).find(a => String(a.name || '').trim().toLowerCase() === String(cb.dataset.name || '').trim().toLowerCase())
+        : null;
       if (cb) cb.checked = Boolean(found);
       if (qty) qty.value = found ? String(found.qty || 1) : '1';
       if (wrapper) {
@@ -328,9 +332,10 @@ export function initGroupBookingController({
         assigneeBox.classList.toggle('hidden', !found);
         assigneeBox.classList.remove('addon-assignee-invalid');
       }
-      const isNotSure = Boolean(found && found.notSure);
+      const hasTypedAssignee = Boolean(found && String(found.assignee || '').trim());
+      const isNotSure = Boolean(found && !hasTypedAssignee && found.notSure);
       if (assigneeInput) {
-        assigneeInput.value = (found && !isNotSure) ? (found.assignee || '') : '';
+        assigneeInput.value = hasTypedAssignee ? String(found.assignee).trim() : '';
         assigneeInput.placeholder = isNotSure
           ? 'Not sure yet (Push reminders active)'
           : 'Who is in charge? (e.g. Carlos)';
@@ -352,7 +357,8 @@ export function initGroupBookingController({
     const depEl = document.getElementById('book-deposit');
 
     s.id = document.getElementById('booking-id')?.value || s.id || '';
-    s.boatId = boatSelect?.value || '';
+    const rawBoatId = boatSelect?.value || '';
+    s.boatId = rawBoatId === '__custom_boat__' ? '' : rawBoatId;
     s.boatName = boatSelect?.options[boatSelect.selectedIndex]?.getAttribute('data-name') || searchInput?.value.trim() || '';
     if (s.boatName === '-- Select Yacht --' || s.boatName === '-- Select Boat --') s.boatName = '';
 
@@ -370,8 +376,11 @@ export function initGroupBookingController({
     s.addons = readAddonsFromDom();
     s.customAddonName = document.querySelector('#booking-details-tab #custom-addon-name')?.value || '';
     s.customAddonPrice = document.querySelector('#booking-details-tab #custom-addon-price')?.value || '';
-    s.customAddonAssignee = (document.querySelector('#booking-details-tab #custom-addon-assignee')?.value || '').trim();
-    s.customAddonNotSure = document.querySelector('#booking-details-tab #custom-addon-not-sure-btn')?.dataset.notSure === 'true';
+    const typedCustomAssignee = (document.querySelector('#booking-details-tab #custom-addon-assignee')?.value || '').trim();
+    s.customAddonAssignee = typedCustomAssignee;
+    s.customAddonNotSure = typedCustomAssignee
+      ? false
+      : (document.querySelector('#booking-details-tab #custom-addon-not-sure-btn')?.dataset.notSure === 'true');
     s.notes = document.getElementById('book-notes')?.value || '';
 
     const dVal = document.getElementById('book-date')?.value;
@@ -590,14 +599,15 @@ export function initGroupBookingController({
       cAssignBox.classList.toggle('hidden', !hasCustomName);
       cAssignBox.classList.remove('addon-assignee-invalid');
     }
+    const hasTypedCustom = Boolean(hasCustomName && String(s.customAddonAssignee || '').trim());
+    const isNs = Boolean(hasCustomName && !hasTypedCustom && s.customAddonNotSure);
     if (cAssignEl) {
-      cAssignEl.value = (hasCustomName && !s.customAddonNotSure) ? (s.customAddonAssignee || '') : '';
-      cAssignEl.placeholder = s.customAddonNotSure
+      cAssignEl.value = hasTypedCustom ? String(s.customAddonAssignee).trim() : '';
+      cAssignEl.placeholder = isNs
         ? 'Not sure yet (Push reminders active)'
         : 'Who is in charge? (e.g. Carlos / DJ Mike)';
     }
     if (cNotSureBtn) {
-      const isNs = Boolean(hasCustomName && s.customAddonNotSure);
       cNotSureBtn.dataset.notSure = isNs ? 'true' : 'false';
       cNotSureBtn.classList.toggle('active', isNs);
       cNotSureBtn.innerHTML = isNs ? '<span>⏳ Not sure yet ✓</span>' : '<span>⏳ Not sure yet</span>';
@@ -754,10 +764,15 @@ export function initGroupBookingController({
       const qtyVal = parseInt(a.qty, 10) || 1;
       const lineTotal = (parseFloat(a.price) || 0) * qtyVal;
       const priceStr = lineTotal > 0 ? ` ($${lineTotal.toFixed(2)})` : '';
-      tags.push(`[Addon: ${qtyVal}x ${a.name}${priceStr}]`);
-      const cleanWho = a.notSure ? 'NOT_SURE_YET' : (String(a.assignee || '').replace(/[\[\]|]/g, '').trim() || 'NOT_SURE_YET');
+      if (a.isCustom && qtyVal === 1) {
+        tags.push(`[Custom Addon: ${a.name}${priceStr}]`);
+      } else {
+        tags.push(`[Addon: ${qtyVal}x ${a.name}${priceStr}]`);
+      }
+      const typedWho = String(a.assignee || '').replace(/[\[\]|]/g, '').trim();
+      const cleanWho = typedWho ? typedWho : 'NOT_SURE_YET';
       assigneeTags.push(`[AddonAssignee: ${a.name} | ${cleanWho}]`);
-      if (!a.notSure && cleanWho !== 'NOT_SURE_YET' && typeof window.rememberAddonProviderName === 'function') {
+      if (cleanWho !== 'NOT_SURE_YET' && typeof window.rememberAddonProviderName === 'function') {
         window.rememberAddonProviderName(cleanWho);
       }
     });
@@ -765,11 +780,10 @@ export function initGroupBookingController({
       const cName = String(slot.customAddonName).trim();
       const cp = parseFloat(slot.customAddonPrice) || 0;
       tags.push(`[Custom Addon: ${cName}${cp > 0 ? ` ($${cp.toFixed(2)})` : ''}]`);
-      const cleanCustomWho = slot.customAddonNotSure
-        ? 'NOT_SURE_YET'
-        : (String(slot.customAddonAssignee || '').replace(/[\[\]|]/g, '').trim() || 'NOT_SURE_YET');
+      const typedCustomWho = String(slot.customAddonAssignee || '').replace(/[\[\]|]/g, '').trim();
+      const cleanCustomWho = typedCustomWho ? typedCustomWho : 'NOT_SURE_YET';
       assigneeTags.push(`[AddonAssignee: ${cName} | ${cleanCustomWho}]`);
-      if (!slot.customAddonNotSure && cleanCustomWho !== 'NOT_SURE_YET' && typeof window.rememberAddonProviderName === 'function') {
+      if (cleanCustomWho !== 'NOT_SURE_YET' && typeof window.rememberAddonProviderName === 'function') {
         window.rememberAddonProviderName(cleanCustomWho);
       }
     }
