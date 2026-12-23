@@ -1019,6 +1019,62 @@ a.bg-secondary:hover {
   color: #ffffff;
 }
 
+/* --- Admin Fleet Tier Selector & Category Summary Pills --- */
+.admin-tier-select {
+  appearance: auto;
+  padding: 5px 10px;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.admin-tier-select:focus {
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(2, 132, 199, 0.25);
+}
+.admin-tier-select-budget {
+  background-color: #ecfdf5;
+  color: #065f46;
+  border: 1.5px solid #6ee7b7;
+}
+.admin-tier-select-premium {
+  background-color: #f0f9ff;
+  color: #075985;
+  border: 1.5px solid #7dd3fc;
+}
+.admin-tier-select-luxury {
+  background-color: #0b1528;
+  color: #fde68a;
+  border: 1.5px solid #d97706;
+}
+
+.admin-tier-chip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 13px;
+  border-radius: 9999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  border: 1px solid #cbd5e1;
+  background-color: #ffffff;
+  color: #334155;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.admin-tier-chip-btn:hover {
+  background-color: #f8fafc;
+  border-color: #94a3b8;
+}
+.admin-tier-chip-btn.active {
+  background-color: #0b1528;
+  border-color: #0b1528;
+  color: #ffffff;
+}
+
+
 
 
 

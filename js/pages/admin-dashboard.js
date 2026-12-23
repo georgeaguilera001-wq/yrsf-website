@@ -4,7 +4,8 @@
  */
 
 import { requireAuth, logout, getUser } from '../services/auth.js';
-import { getAllBoats, createBoat, updateBoat, deleteBoat, getBoatById, updateBoatImages, updateBoatAmenities, updateBoatSpecs, updateBoatPrices, updateBoatPricingTiers, updateBoatDateOverrides } from '../services/boats.js?v=20260811v4';
+import { getAllBoats, createBoat, updateBoat, deleteBoat, getBoatById, updateBoatImages, updateBoatAmenities, updateBoatSpecs, updateBoatPrices, updateBoatPricingTiers, updateBoatDateOverrides, invalidateAllBoatCaches } from '../services/boats.js?v=20261223v1730';
+import { BOAT_TIER_SETTINGS_KEY, BOAT_TIER_META, extractTierMapFromSetting, inferBoatTierFromPricing, normalizeBoatTier, resolveBoatTier } from '../utils/boat-tiers.js';
 import { getAddons, getAllAddons, createAddon, updateAddon, deleteAddon } from '../services/addons.js';
 import { getAllBlogs, createBlog, updateBlog, deleteBlog } from '../services/blogs.js';
 import { getAllSettings, updateSettings } from '../services/settings.js';
@@ -1530,14 +1531,126 @@ return; // Redirect in progress
   // ─── Fleet Management ───────────────────────────────
   let allAdminBoatsCache = null;
   let fleetCache = [];
+  let boatTierOverridesCache = {};
+  let hasLoadedBoatTierOverrides = false;
 
   const fleetSearchInput = document.getElementById('admin-fleet-search');
+  const fleetTierFilter = document.getElementById('admin-fleet-filter-tier');
   const fleetStatusFilter = document.getElementById('admin-fleet-filter-status');
   const fleetSortFilter = document.getElementById('admin-fleet-sort');
 
-  [fleetSearchInput, fleetStatusFilter, fleetSortFilter].forEach(el => {
-    el?.addEventListener('input', () => renderFleetTable());
+  [fleetSearchInput, fleetTierFilter, fleetStatusFilter, fleetSortFilter].forEach(el => {
+    el?.addEventListener('input', () => {
+      syncAdminTierSummaryPillsUI();
+      renderFleetTable();
+    });
   });
+
+  function syncAdminTierSummaryPillsUI() {
+    const activeTier = fleetTierFilter?.value || 'all';
+    document.querySelectorAll('[data-admin-tier-pill]').forEach(btn => {
+      btn.classList.toggle('active', btn.getAttribute('data-admin-tier-pill') === activeTier);
+    });
+  }
+
+  function updateAdminFleetTierSummaryCounts() {
+    const boats = allAdminBoatsCache || [];
+    const counts = { all: boats.length, budget: 0, premium: 0, luxury: 0 };
+    boats.forEach(b => {
+      const t = resolveBoatTier(b, boatTierOverridesCache);
+      if (counts[t] !== undefined) counts[t]++;
+    });
+    ['all', 'budget', 'premium', 'luxury'].forEach(k => {
+      const el = document.getElementById(`admin-tier-count-${k}`);
+      if (el) el.textContent = String(counts[k]);
+    });
+  }
+
+  window.quickSetAdminFleetTierFilter = function(tierVal) {
+    if (fleetTierFilter) {
+      fleetTierFilter.value = ['all', 'budget', 'premium', 'luxury'].includes(tierVal) ? tierVal : 'all';
+    }
+    syncAdminTierSummaryPillsUI();
+    renderFleetTable();
+  };
+
+  async function ensureBoatTierOverridesLoadedAndSeeded(boatsList = []) {
+    if (!hasLoadedBoatTierOverrides) {
+      try {
+        const { data } = await supabase
+          .from('site_settings')
+          .select('value')
+          .eq('key', BOAT_TIER_SETTINGS_KEY)
+          .maybeSingle();
+        boatTierOverridesCache = extractTierMapFromSetting(data?.value || null);
+        hasLoadedBoatTierOverrides = true;
+      } catch (err) {
+        console.warn('Could not load boat_tier_categories:', err);
+      }
+    }
+
+    if (Array.isArray(boatsList) && boatsList.length > 0) {
+      let needsSeedSave = false;
+      const nextMap = { ...boatTierOverridesCache };
+      boatsList.forEach(b => {
+        if (!b || !b.id) return;
+        const resolved = resolveBoatTier(b, nextMap);
+        b.tier_category = resolved;
+        if (!nextMap[b.id]) {
+          nextMap[b.id] = resolved;
+          needsSeedSave = true;
+        }
+      });
+      boatTierOverridesCache = nextMap;
+      if (needsSeedSave && window.hasPermission && window.hasPermission('fleet', 'create_edit')) {
+        supabase
+          .from('site_settings')
+          .upsert({ key: BOAT_TIER_SETTINGS_KEY, value: { value: nextMap } })
+          .then(() => invalidateAllBoatCaches())
+          .catch(e => console.warn('Could not seed initial boat tier categories:', e));
+      }
+    }
+    updateAdminFleetTierSummaryCounts();
+  }
+
+  window.quickChangeBoatTier = async function(boatId, rawTier, selectEl = null) {
+    const newTier = normalizeBoatTier(rawTier);
+    if (!boatId || !newTier) return;
+    const targetBoat = (allAdminBoatsCache || []).find(b => String(b.id) === String(boatId));
+    const prevTier = targetBoat ? resolveBoatTier(targetBoat, boatTierOverridesCache) : 'premium';
+
+    boatTierOverridesCache[boatId] = newTier;
+    if (targetBoat) targetBoat.tier_category = newTier;
+    if (selectEl) {
+      selectEl.className = `admin-tier-select admin-tier-select-${newTier}`;
+    }
+    updateAdminFleetTierSummaryCounts();
+    try {
+      localStorage.setItem('yrsf_admin_fleet_cache', JSON.stringify(allAdminBoatsCache || []));
+    } catch (_) {}
+
+    try {
+      const { error } = await supabase
+        .from('site_settings')
+        .upsert({ key: BOAT_TIER_SETTINGS_KEY, value: { value: boatTierOverridesCache } });
+      if (error) throw error;
+      invalidateAllBoatCaches();
+      const tierLabel = BOAT_TIER_META[newTier]?.label || newTier;
+      showToast(`✓ ${targetBoat?.name || 'Yacht'} set to ${tierLabel}`, 'success');
+      if (fleetTierFilter && fleetTierFilter.value !== 'all' && fleetTierFilter.value !== newTier) {
+        renderFleetTable();
+      }
+    } catch (err) {
+      boatTierOverridesCache[boatId] = prevTier;
+      if (targetBoat) targetBoat.tier_category = prevTier;
+      if (selectEl) {
+        selectEl.value = prevTier;
+        selectEl.className = `admin-tier-select admin-tier-select-${prevTier}`;
+      }
+      updateAdminFleetTierSummaryCounts();
+      showToast('Failed to save category: ' + (err.message || err), 'error');
+    }
+  };
 
   async function loadFleet(forceRefresh = false) {
     // 1. Instant local storage cache check
@@ -1561,6 +1674,7 @@ return; // Redirect in progress
       try {
         const fetched = await getAllBoats();
         if (fetched && fetched.length > 0) {
+          await ensureBoatTierOverridesLoadedAndSeeded(fetched);
           allAdminBoatsCache = fetched;
           fleetCache = fetched;
           window.fleetCache = fetched;
@@ -1570,17 +1684,19 @@ return; // Redirect in progress
         console.error('Error loading fleet:', error);
         const tbody = document.getElementById('fleet-table-body');
         if (tbody && !allAdminBoatsCache) {
-          tbody.innerHTML = '<tr><td colspan="6" class="text-center py-xl text-error">Error loading fleet data.</td></tr>';
+          tbody.innerHTML = '<tr><td colspan="7" class="text-center py-xl text-error">Error loading fleet data.</td></tr>';
         }
         return;
       }
     } else {
       fleetCache = allAdminBoatsCache || [];
       window.fleetCache = fleetCache;
+      ensureBoatTierOverridesLoadedAndSeeded(fleetCache).catch(() => {});
       // Quietly refresh in background without clearing screen
       if (!forceRefresh) {
-        getAllBoats().then(fetched => {
+        getAllBoats().then(async fetched => {
           if (fetched && fetched.length > 0) {
+            await ensureBoatTierOverridesLoadedAndSeeded(fetched);
             allAdminBoatsCache = fetched;
             fleetCache = fetched;
             window.fleetCache = fetched;
@@ -1609,21 +1725,26 @@ return; // Redirect in progress
     if (!tbody || !allAdminBoatsCache) return;
 
     const searchVal = (fleetSearchInput?.value || '').toLowerCase();
+    const tierVal = fleetTierFilter?.value || 'all';
     const statusVal = fleetStatusFilter?.value || 'all';
     const sortVal = fleetSortFilter?.value || 'length_asc';
+    updateAdminFleetTierSummaryCounts();
 
     const searchWords = searchVal.trim().split(/\s+/).filter(Boolean);
     let filtered = allAdminBoatsCache.filter(b => {
+      const resolvedTier = resolveBoatTier(b, boatTierOverridesCache);
+      b.tier_category = resolvedTier;
       const haystack = [
         b.name, b.manufacturer, b.vessel_id, b.model,
-        b.location, b.slug, b.status,
+        b.location, b.slug, b.status, resolvedTier,
         b.length_ft ? `${b.length_ft}ft` : '',
         b.capacity ? `${b.capacity} guests` : '',
         b.year ? `${b.year}` : ''
       ].join(' ').toLowerCase();
       const matchSearch = searchWords.length === 0 || searchWords.every(word => haystack.includes(word));
       const matchStatus = statusVal === 'all' || b.status === statusVal;
-      return matchSearch && matchStatus;
+      const matchTier = tierVal === 'all' || resolvedTier === tierVal;
+      return matchSearch && matchStatus && matchTier;
     });
 
     filtered.sort((a, b) => {
@@ -1650,7 +1771,9 @@ return; // Redirect in progress
       const batch = filtered.slice(i, i + batchSize);
       if (batch.length === 0) return;
 
-      const html = batch.map(boat => `
+      const html = batch.map(boat => {
+        const currentTier = resolveBoatTier(boat, boatTierOverridesCache);
+        return `
         <tr class="admin-table-row border-b border-slate-100 hover:bg-slate-50/80 transition-colors animate-in fade-in duration-200">
           <td class="px-6 py-3.5">
             <div class="flex items-center gap-3.5 cursor-pointer group" onclick="document.querySelector('.edit-boat-btn[data-id=\\'${boat.id}\\']')?.click()" title="Edit ${escapeHtml(boat.name)}">
@@ -1660,9 +1783,20 @@ return; // Redirect in progress
                   ${escapeHtml(boat.name)}
                   ${boat.ical_feed_url ? `<span class="material-symbols-outlined text-[15px] text-emerald-600 shrink-0" title="iCal Connected" style="font-variation-settings:'FILL' 1">check_circle</span>` : ''}
                 </p>
-                <p class="font-caption text-[11px] text-slate-500 truncate max-w-[140px]">${escapeHtml(boat.manufacturer || '')}</p>
+                <p class="font-caption text-[11px] text-slate-500 truncate max-w-[140px]">${escapeHtml(boat.manufacturer || (boat.length_ft ? `${boat.length_ft} ft` : ''))}</p>
               </div>
             </div>
+          </td>
+          <td class="px-6 py-3.5 whitespace-nowrap">
+            <select
+              class="admin-tier-select admin-tier-select-${currentTier}"
+              aria-label="Category for ${escapeHtml(boat.name)}"
+              onchange="window.quickChangeBoatTier('${boat.id}', this.value, this)"
+            >
+              <option value="budget" ${currentTier === 'budget' ? 'selected' : ''}>Budget</option>
+              <option value="premium" ${currentTier === 'premium' ? 'selected' : ''}>Premium</option>
+              <option value="luxury" ${currentTier === 'luxury' ? 'selected' : ''}>Luxury</option>
+            </select>
           </td>
           <td class="px-6 py-3.5 font-mono tabular-nums text-xs font-semibold text-slate-700 whitespace-nowrap">${boat.capacity || '-'} guests</td>
           <td class="px-6 py-3.5 whitespace-nowrap">
@@ -1705,7 +1839,8 @@ return; // Redirect in progress
             </div>
           </td>
         </tr>
-      `).join('');
+      `;
+      }).join('');
 
       tbody.insertAdjacentHTML('beforeend', html);
 
@@ -2057,7 +2192,21 @@ return; // Redirect in progress
                 </div>
               </details>
             </div>
-            <div class="grid grid-cols-1 md:grid-cols-3 gap-md">
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-md">
+              <div>
+                <label class="block font-label text-label-md text-on-surface-variant mb-2">Website Category</label>
+                ${(() => {
+                  const editorTier = boat ? resolveBoatTier(boat, boatTierOverridesCache) : 'auto';
+                  return `
+                    <select id="edit-boat-tier-category" class="admin-field w-full px-4 py-3 border border-outline-variant rounded-lg font-bold">
+                      ${isNew ? '<option value="auto" selected>Auto (by Price vs. Size)</option>' : ''}
+                      <option value="budget" ${!isNew && editorTier === 'budget' ? 'selected' : ''}>🟢 Budget</option>
+                      <option value="premium" ${!isNew && editorTier === 'premium' ? 'selected' : ''}>🔵 Premium</option>
+                      <option value="luxury" ${!isNew && editorTier === 'luxury' ? 'selected' : ''}>✨ Luxury</option>
+                    </select>
+                  `;
+                })()}
+              </div>
               <div>
                 <label class="block font-label text-label-md text-on-surface-variant mb-2">Vessel ID</label>
                 <input type="text" id="edit-boat-vessel-id" value="${escapeHtml(boat?.vessel_id || '')}" class="admin-field w-full px-4 py-3 border border-outline-variant rounded-lg"/>
@@ -3986,6 +4135,23 @@ EXTRACTION RULES:
           await updateBoatDateOverrides(savedBoat.id, overridesToSave);
         } catch(e) {
           console.warn('Failed to save date overrides:', e);
+        }
+
+        // Save Website Tier Category (Budget / Premium / Luxury)
+        try {
+          const rawTierChoice = document.getElementById('edit-boat-tier-category')?.value || 'auto';
+          const chosenTier = normalizeBoatTier(rawTierChoice) || inferBoatTierFromPricing({
+            ...boatData,
+            id: savedBoat.id,
+            boat_prices: window.__pricingTiers || []
+          });
+          boatTierOverridesCache[savedBoat.id] = chosenTier;
+          await supabase
+            .from('site_settings')
+            .upsert({ key: BOAT_TIER_SETTINGS_KEY, value: { value: boatTierOverridesCache } });
+          invalidateAllBoatCaches();
+        } catch (tierErr) {
+          console.warn('Failed to save boat tier category:', tierErr);
         }
 
         // Save Boat Owner / Partner Rule

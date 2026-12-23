@@ -8,6 +8,7 @@ import { contactOnWhatsApp, openShareBoatModal } from '../utils/share.js?v=20261
 import { formatPrice, escapeHtml, placeholderSrc, optimizeImageUrl } from '../utils/dom.js';
 import { openInquiryModal } from './inquiry-modal.js';
 import { showBoatLocationMap } from './location-map-modal.js';
+import { BOAT_TIER_META, resolveBoatTier } from '../utils/boat-tiers.js';
 
 function getDayPricingInfo(boat, dayCode) {
   const captainRate = parseFloat(boat.captain_hourly_rate) || 0;
@@ -187,6 +188,9 @@ export function renderBoatCard(boat, options = {}) {
         </div>
       ` : '';
 
+      const tierId = resolveBoatTier(boat);
+      const tierMeta = BOAT_TIER_META[tierId] || BOAT_TIER_META.premium;
+
       const pricingPayload = {
         id: boat.id,
         boat_hourly_rate: boat.boat_hourly_rate,
@@ -196,7 +200,7 @@ export function renderBoatCard(boat, options = {}) {
       };
 
       return `
-    <div class="group @container boat-card bg-surface-container-lowest border border-outline-variant rounded-xl overflow-hidden card-hover flex flex-col flex-grow w-full relative" data-boat-id="${boat.id}" data-boat-name="${name}" data-boat="${escapeHtml(JSON.stringify(pricingPayload))}">
+    <div class="group @container boat-card bg-surface-container-lowest border border-outline-variant rounded-xl overflow-hidden card-hover flex flex-col flex-grow w-full relative" data-boat-id="${boat.id}" data-boat-name="${name}" data-boat-tier="${tierId}" data-boat="${escapeHtml(JSON.stringify(pricingPayload))}">
       <div class="relative w-full aspect-[16/8.5] overflow-hidden group/carousel">
         <div class="flex w-full h-full overflow-x-auto snap-x snap-mandatory [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden" id="carousel-${boat.id}">
           ${imagesHtml}
@@ -205,6 +209,12 @@ export function renderBoatCard(boat, options = {}) {
           ${hasLiveIcal ? `<div class="bg-emerald-600 text-white px-2 py-0.5 rounded-full text-[9px] font-bold shadow-sm flex items-center gap-0.5"><span class="material-symbols-outlined text-[10px]">bolt</span>INSTANT BOOK</div>` : ''}
           ${boat.is_featured ? '<div class="bg-secondary text-on-secondary px-2 py-0.5 rounded-full text-[9px] font-bold shadow-sm">FEATURED</div>' : ''}
           ${boat.is_best_seller ? `<div class="bg-[#FFD700] text-black px-2 py-0.5 rounded-full text-[9px] font-bold shadow-sm flex items-center gap-1"><span class="material-symbols-outlined text-[10px]" style="font-variation-settings: 'FILL' 1;">star</span>BEST SELLER</div>` : ''}
+        </div>
+        <div class="absolute top-2 right-2 z-10 pointer-events-none">
+          <div class="boat-tier-badge boat-tier-${tierId}" title="${escapeHtml(tierMeta.label)} Category — ${escapeHtml(tierMeta.description)}">
+            <span class="material-symbols-outlined">${tierMeta.icon}</span>
+            <span>${tierMeta.badgeLabel}</span>
+          </div>
         </div>
         ${dotsHtml}
         ${dotsCount > 0 ? `

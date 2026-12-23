@@ -7,7 +7,7 @@ import { initFooter } from '../components/footer.js';
 import { initToastContainer } from '../components/toast.js';
 import { getBoats } from '../services/boats.js';
 import { peekCachedFleetBundle } from '../services/fleet-bootstrap.js';
-import { renderBoatCard, initBoatCards } from '../components/boat-card.js?v=20261222v1335';
+import { renderBoatCard, initBoatCards } from '../components/boat-card.js?v=20261223v1730';
 import { renderFilterBar, initFilterBar } from '../components/filter-bar.js';
 import { initLazyLoading } from '../utils/lazy-load.js';
 import { getUrlParam, setUrlParams, renderSkeletons } from '../utils/dom.js';
@@ -48,7 +48,7 @@ async function initCatalogPage() {
     }
   }
 
-  // Restore search & sort from URL
+  // Restore search, sort & tier from URL
   const urlSearch = getUrlParam('search');
   if (urlSearch) {
     const searchInput = document.getElementById('search-input');
@@ -61,6 +61,7 @@ async function initCatalogPage() {
       sortSelect.value = urlSort;
     }
   }
+  const urlTier = (getUrlParam('tier') || getUrlParam('category') || '').toLowerCase();
 
   let renderGeneration = 0;
 
@@ -98,7 +99,7 @@ async function initCatalogPage() {
     if (!grid) return;
 
     // Check instant cache if no filters applied yet (populated even if visitor only opened homepage first!)
-    const isDefaultFilter = !filters.search && (!filters.sortBy || filters.sortBy === 'length_asc') && !filters.minCapacity && !filters.maxCapacity && !filters.minLength && !filters.maxLength;
+    const isDefaultFilter = !filters.search && !filters.tierCategory && (!filters.sortBy || filters.sortBy === 'length_asc') && !filters.minCapacity && !filters.maxCapacity && !filters.minLength && !filters.maxLength;
     if (isDefaultFilter && !showFavorites) {
       try {
         const instantBundle = peekCachedFleetBundle();
@@ -126,11 +127,12 @@ async function initCatalogPage() {
       const { data: boats, count } = await getBoats({
         search: filters.search || '',
         sortBy: filters.sortBy || 'length_asc',
+        tierCategory: filters.tierCategory || '',
         minCapacity: filters.minCapacity,
         maxCapacity: filters.maxCapacity,
         minLength: filters.minLength,
         maxLength: filters.maxLength,
-        limit: 50
+        limit: 60
       });
 
       if (isDefaultFilter && !showFavorites && boats && boats.length > 0) {
@@ -229,6 +231,7 @@ async function initCatalogPage() {
       // Update URL params
       setUrlParams({
         search: filters.search || null,
+        tier: filters.tierCategory || null,
         sort: filters.sortBy !== 'length_asc' ? filters.sortBy : null
       });
 
@@ -249,7 +252,7 @@ async function initCatalogPage() {
   // Initialize filter bar with callback
   initFilterBar((filters) => {
     loadBoats(filters);
-  });
+  }, urlTier);
 
   // Grid size slider logic
   const gridSlider = document.getElementById('grid-size-slider');

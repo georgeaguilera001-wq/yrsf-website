@@ -6,7 +6,7 @@ import { initNavbar } from '../components/navbar.js';
 import { initFooter } from '../components/footer.js';
 import { initToastContainer } from '../components/toast.js';
 import { getBoats, getFeaturedBoats } from '../services/boats.js';
-import { renderBoatCard, initBoatCards } from '../components/boat-card.js?v=20261222v1335';
+import { renderBoatCard, initBoatCards } from '../components/boat-card.js?v=20261223v1730';
 import { initLazyLoading } from '../utils/lazy-load.js';
 import { renderSkeletons } from '../utils/dom.js';
 
@@ -28,8 +28,8 @@ async function initLandingPage() {
       let boats = [];
       // Define filtering logic based on experience type
       if (experienceType === 'luxury') {
-        // Luxury: Only show boats >= 70ft
-        const result = await getBoats({ minLength: 70, limit: 6, sortBy: 'length_desc', sortOrder: 'desc' });
+        // Luxury: Show yachts categorized in the Luxury tier
+        const result = await getBoats({ tierCategory: 'luxury', limit: 8, sortBy: 'length_desc', sortOrder: 'desc' });
         boats = result.data || [];
       } else if (experienceType === 'corporate' || experienceType === 'bachelor') {
         // Corporate / Bachelor: Need high capacity boats

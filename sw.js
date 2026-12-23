@@ -4,7 +4,7 @@
  * while falling back cleanly to cached versions when offline.
  */
 
-const CACHE_NAME = 'yrsf-main-v40';
+const CACHE_NAME = 'yrsf-main-v41';
 const ASSETS_TO_CACHE = [
   '/',
   '/index.html',

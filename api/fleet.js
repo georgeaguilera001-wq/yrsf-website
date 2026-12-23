@@ -1,5 +1,6 @@
 const { createClient } = require('@supabase/supabase-js');
 const boatImageHandler = require('../lib/boat-image-handler.js');
+const { BOAT_TIER_SETTINGS_KEY, extractTierMapFromSetting, resolveBoatTier } = require('../lib/boat-tiers.js');
 
 const PUBLIC_SETTING_KEYS = [
   'logo_desktop',
@@ -19,7 +20,8 @@ const PUBLIC_SETTING_KEYS = [
   'expert_image_2',
   'adsense_enabled',
   'adsense_publisher_id',
-  'boat_location_coords'
+  'boat_location_coords',
+  BOAT_TIER_SETTINGS_KEY
 ];
 
 const IMAGE_SETTING_KEYS = new Set([
@@ -134,6 +136,9 @@ module.exports = async (req, res) => {
       }
     }
 
+    const tierSettingRow = (settingsRes.data || []).find(row => row.key === BOAT_TIER_SETTINGS_KEY);
+    const tierOverrides = extractTierMapFromSetting(tierSettingRow ? tierSettingRow.value : null);
+
     const boats = (rawBoats || []).map(boat => {
       const sortedImages = [...(boat.boat_images || [])].sort((a, b) => {
         if (a.is_primary && !b.is_primary) return -1;
@@ -153,10 +158,12 @@ module.exports = async (req, res) => {
       const primaryImg = slimImages[0];
       const { min_price, min_price_label } = computeMinPrice(boat);
       const has_live_ical = Boolean(boat.ical_feed_url && String(boat.ical_feed_url).trim());
+      const tier_category = resolveBoatTier(boat, tierOverrides);
       const { ical_feed_url: _omitFeedUrl, ...publicBoatFields } = boat;
 
       return {
         ...publicBoatFields,
+        tier_category,
         has_live_ical,
         boat_images: slimImages,
         primary_image_url: primaryImg?.url || '',

@@ -39,14 +39,14 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin/>
   <link rel="preconnect" href="https://udacadmmeyvykiiptsvb.supabase.co"/>
-  <link rel="modulepreload" href="/js/pages/admin-dashboard.js?v=20261223v1705"/>
+  <link rel="modulepreload" href="/js/pages/admin-dashboard.js?v=20261223v1730"/>
   <link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.1/+esm"/>
   <link rel="preload" href="/css/tailwind.css" as="style"/>
   <link rel="stylesheet" href="/css/tailwind.css"/>
   <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&display=swap" rel="stylesheet"/>
   <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400..600,0..1,0&display=block" rel="stylesheet"/>
-  <link rel="stylesheet" href="/css/shared.css?v=20261223v1705"/>
-  <link rel="stylesheet" href="/css/admin.css?v=20261223v1705"/>
+  <link rel="stylesheet" href="/css/shared.css?v=20261223v1730"/>
+  <link rel="stylesheet" href="/css/admin.css?v=20261223v1730"/>
 
   <!-- Critical Anti-FOUC & Premium Splash Screen Styles (Inlined for instant paint before external CSS) -->
   <style id="yrsf-preloader-styles">
@@ -1030,12 +1030,41 @@
           </div>
         </div>
 
+        <!-- Quick Category Summary Strip -->
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+          <div class="flex flex-wrap items-center gap-2" id="admin-fleet-tier-summary">
+            <button type="button" class="admin-tier-chip-btn active" data-admin-tier-pill="all" onclick="window.quickSetAdminFleetTierFilter('all')">
+              <span>All Yachts</span>
+              <span id="admin-tier-count-all" class="font-mono text-[11px] opacity-80">0</span>
+            </button>
+            <button type="button" class="admin-tier-chip-btn" data-admin-tier-pill="budget" onclick="window.quickSetAdminFleetTierFilter('budget')">
+              <span>🟢 Budget</span>
+              <span id="admin-tier-count-budget" class="font-mono text-[11px] opacity-80">0</span>
+            </button>
+            <button type="button" class="admin-tier-chip-btn" data-admin-tier-pill="premium" onclick="window.quickSetAdminFleetTierFilter('premium')">
+              <span>🔵 Premium</span>
+              <span id="admin-tier-count-premium" class="font-mono text-[11px] opacity-80">0</span>
+            </button>
+            <button type="button" class="admin-tier-chip-btn" data-admin-tier-pill="luxury" onclick="window.quickSetAdminFleetTierFilter('luxury')">
+              <span>✨ Luxury</span>
+              <span id="admin-tier-count-luxury" class="font-mono text-[11px] opacity-80">0</span>
+            </button>
+          </div>
+          <span class="text-xs text-slate-500">Tip: Change any yacht's category dropdown directly in the table below to update the website immediately.</span>
+        </div>
+
         <!-- Filter / Sort Bar -->
         <div class="bg-white border border-slate-200/80 rounded-2xl p-3.5 mb-6 shadow-2xs flex flex-col md:flex-row gap-3">
           <div class="relative flex-1">
             <span class="absolute left-3.5 top-1/2 -translate-y-1/2 material-symbols-outlined text-slate-400 text-[19px]">search</span>
             <input type="text" id="admin-fleet-search" class="admin-field w-full pl-10 pr-4 py-2 border border-slate-200 rounded-xl font-body text-xs sm:text-sm focus:ring-secondary focus:border-secondary transition-all" placeholder="Search by name, manufacturer, or ID..."/>
           </div>
+          <select id="admin-fleet-filter-tier" class="admin-field border border-slate-200 rounded-xl px-4 py-2 font-body text-xs sm:text-sm font-semibold text-slate-700 focus:ring-secondary focus:border-secondary transition-all cursor-pointer">
+            <option value="all">All Categories</option>
+            <option value="budget">Budget</option>
+            <option value="premium">Premium</option>
+            <option value="luxury">Luxury</option>
+          </select>
           <select id="admin-fleet-filter-status" class="admin-field border border-slate-200 rounded-xl px-4 py-2 font-body text-xs sm:text-sm font-semibold text-slate-700 focus:ring-secondary focus:border-secondary transition-all cursor-pointer">
             <option value="all">All Statuses</option>
             <option value="active">Active</option>
@@ -1058,6 +1087,7 @@
               <thead class="bg-slate-50/90 border-b border-slate-200/80">
                 <tr>
                   <th class="text-left px-6 py-3.5 font-label text-[11px] font-bold uppercase tracking-wider text-slate-500">Yacht</th>
+                  <th class="text-left px-6 py-3.5 font-label text-[11px] font-bold uppercase tracking-wider text-slate-500">Category</th>
                   <th class="text-left px-6 py-3.5 font-label text-[11px] font-bold uppercase tracking-wider text-slate-500">Capacity</th>
                   <th class="text-left px-6 py-3.5 font-label text-[11px] font-bold uppercase tracking-wider text-slate-500">Status</th>
                   <th class="text-left px-6 py-3.5 font-label text-[11px] font-bold uppercase tracking-wider text-slate-500">Featured</th>
@@ -1066,7 +1096,7 @@
                 </tr>
               </thead>
               <tbody id="fleet-table-body" class="divide-y divide-slate-100">
-                <tr><td colspan="6" class="text-center py-xl"><span class="admin-spinner"></span></td></tr>
+                <tr><td colspan="7" class="text-center py-xl"><span class="admin-spinner"></span></td></tr>
               </tbody>
             </table>
           </div>
@@ -4453,7 +4483,7 @@
   <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
   <script src="https://unpkg.com/html2pdf.js@0.10.1/dist/html2pdf.bundle.min.js"></script>
   <!-- Admin Module Setup -->
-  <script type="module" src="/js/pages/admin-dashboard.js?v=20261223v1705"></script>
+  <script type="module" src="/js/pages/admin-dashboard.js?v=20261223v1730"></script>
   <script>
     // -- Sidebar Drag-and-Drop Reordering -------------------------------------
     // -- Dynamic Sidebar Menu Editor ------------------------------------------

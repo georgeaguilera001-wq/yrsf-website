@@ -24,6 +24,26 @@ export function renderFilterBar(showFavorites = false) {
   }
 
   return `
+    <div class="mb-4">
+      <div class="fleet-tier-pills" id="tier-category-pills" role="tablist" aria-label="Filter by Boat Category">
+        <button type="button" class="fleet-tier-pill active" data-tier-filter="">
+          <span class="material-symbols-outlined">directions_boat</span>
+          <span>All Yachts</span>
+        </button>
+        <button type="button" class="fleet-tier-pill fleet-tier-pill-budget" data-tier-filter="budget">
+          <span class="material-symbols-outlined">savings</span>
+          <span>Budget</span>
+        </button>
+        <button type="button" class="fleet-tier-pill fleet-tier-pill-premium" data-tier-filter="premium">
+          <span class="material-symbols-outlined">workspace_premium</span>
+          <span>Premium</span>
+        </button>
+        <button type="button" class="fleet-tier-pill fleet-tier-pill-luxury" data-tier-filter="luxury">
+          <span class="material-symbols-outlined">diamond</span>
+          <span>Luxury</span>
+        </button>
+      </div>
+    </div>
     <div class="flex flex-wrap items-center gap-4 mb-md">
       <div class="relative flex-1 min-w-[200px]">
         <span class="absolute left-3 top-1/2 -translate-y-1/2 material-symbols-outlined text-on-surface-variant">search</span>
@@ -71,11 +91,22 @@ export function renderFilterBar(showFavorites = false) {
  * Initialize filter bar event listeners.
  * @param {Function} onFilterChange - Callback called with filters object
  */
-export function initFilterBar(onFilterChange) {
+export function initFilterBar(onFilterChange, initialTier = '') {
   const searchInput = document.getElementById('search-input');
   const sortSelect = document.getElementById('sort-select');
   const capacityFilter = document.getElementById('capacity-filter');
   const lengthFilter = document.getElementById('length-filter');
+  const tierPills = Array.from(document.querySelectorAll('[data-tier-filter]'));
+
+  let activeTier = String(initialTier || '').trim().toLowerCase();
+  if (!['budget', 'premium', 'luxury'].includes(activeTier)) activeTier = '';
+
+  function syncTierPillUI() {
+    tierPills.forEach(btn => {
+      btn.classList.toggle('active', (btn.getAttribute('data-tier-filter') || '') === activeTier);
+    });
+  }
+  syncTierPillUI();
 
   function getFilters() {
     const search = searchInput?.value?.trim() || '';
@@ -103,8 +134,16 @@ export function initFilterBar(onFilterChange) {
       maxLength = max;
     }
 
-    return { search, sortBy, minCapacity, maxCapacity, minLength, maxLength };
+    return { search, sortBy, tierCategory: activeTier, minCapacity, maxCapacity, minLength, maxLength };
   }
+
+  tierPills.forEach(btn => {
+    btn.addEventListener('click', () => {
+      activeTier = btn.getAttribute('data-tier-filter') || '';
+      syncTierPillUI();
+      onFilterChange(getFilters());
+    });
+  });
 
   // Debounced search
   const debouncedSearch = debounce(() => {

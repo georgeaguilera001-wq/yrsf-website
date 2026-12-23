@@ -5,7 +5,8 @@
 
 import { supabase } from '../config/supabase.js';
 import { withCache, clearCache } from '../utils/cache.js';
-import { getPublicFleetBundle, invalidatePublicFleetBundle } from './fleet-bootstrap.js';
+import { getPublicFleetBundle, invalidatePublicFleetBundle, peekCachedFleetBundle } from './fleet-bootstrap.js';
+import { BOAT_TIER_SETTINGS_KEY, extractTierMapFromSetting, normalizeBoatTier, resolveBoatTier } from '../utils/boat-tiers.js';
 
 function normalizeImgUrl(url, id) {
   if (!url || typeof url !== 'string') return '';
@@ -16,16 +17,40 @@ function normalizeImgUrl(url, id) {
   return trimmed;
 }
 
-function invalidateAllBoatCaches() {
+export function invalidateAllBoatCaches() {
   clearCache('boats_');
   clearCache('boat_');
   clearCache('map_boats');
+  clearCache('boat_tier_overrides');
   invalidatePublicFleetBundle();
+}
+
+async function getSavedBoatTierOverrides() {
+  try {
+    const cachedBundle = peekCachedFleetBundle();
+    if (cachedBundle?.settings?.[BOAT_TIER_SETTINGS_KEY]) {
+      return extractTierMapFromSetting(cachedBundle.settings[BOAT_TIER_SETTINGS_KEY]);
+    }
+  } catch (_) {}
+
+  return withCache('boat_tier_overrides', async () => {
+    try {
+      const { data } = await supabase
+        .from('site_settings')
+        .select('value')
+        .eq('key', BOAT_TIER_SETTINGS_KEY)
+        .maybeSingle();
+      return extractTierMapFromSetting(data?.value || null);
+    } catch (_) {
+      return {};
+    }
+  });
 }
 
 function applyClientFiltersAndSort(allBoats, {
   search = '',
   sortBy = 'length_asc',
+  tierCategory = '',
   minCapacity = null,
   maxCapacity = null,
   minLength = null,
@@ -34,9 +59,14 @@ function applyClientFiltersAndSort(allBoats, {
   offset = 0
 } = {}) {
   const q = String(search || '').trim().toLowerCase();
-  let list = (allBoats || []).filter(b => {
+  const normTier = normalizeBoatTier(tierCategory);
+  let list = (allBoats || []).map(b => ({
+    ...b,
+    tier_category: resolveBoatTier(b)
+  })).filter(b => {
+    if (normTier && b.tier_category !== normTier) return false;
     if (q) {
-      const hay = `${b.name || ''} ${b.manufacturer || ''} ${b.model || ''} ${b.short_description || ''}`.toLowerCase();
+      const hay = `${b.name || ''} ${b.manufacturer || ''} ${b.model || ''} ${b.short_description || ''} ${b.tier_category || ''}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     if (minCapacity && (b.capacity || 0) < Number(minCapacity)) return false;
@@ -79,6 +109,7 @@ export async function getBoats({
   search = '',
   sortBy = 'length_asc',
   sortOrder = 'asc',
+  tierCategory = '',
   minCapacity = null,
   maxCapacity = null,
   minLength = null,
@@ -89,16 +120,23 @@ export async function getBoats({
   try {
     const bundle = await getPublicFleetBundle();
     if (bundle && Array.isArray(bundle.boats)) {
-      return applyClientFiltersAndSort(bundle.boats, {
-        search, sortBy, minCapacity, maxCapacity, minLength, maxLength, limit, offset
+      const bundleOverrides = extractTierMapFromSetting(bundle.settings?.[BOAT_TIER_SETTINGS_KEY]);
+      const enriched = bundle.boats.map(b => ({
+        ...b,
+        tier_category: resolveBoatTier(b, bundleOverrides)
+      }));
+      return applyClientFiltersAndSort(enriched, {
+        search, sortBy, tierCategory, minCapacity, maxCapacity, minLength, maxLength, limit, offset
       });
     }
   } catch (_) {
     // Fallback to direct Supabase query below
   }
 
-  const cacheKey = 'boats_' + JSON.stringify({ search, sortBy, sortOrder, minCapacity, maxCapacity, minLength, maxLength, limit, offset });
+  const normTier = normalizeBoatTier(tierCategory);
+  const cacheKey = 'boats_' + JSON.stringify({ search, sortBy, sortOrder, normTier, minCapacity, maxCapacity, minLength, maxLength, limit, offset });
   return withCache(cacheKey, async () => {
+    const tierOverrides = await getSavedBoatTierOverrides();
     let query = supabase
       .from('boats')
       .select(`
@@ -220,6 +258,7 @@ export async function getBoats({
       const primaryImg = slimImgs.find(img => img.is_primary) || slimImgs[0];
       return {
         ...boat,
+        tier_category: resolveBoatTier(boat, tierOverrides),
         has_live_ical: Boolean(boat.has_live_ical || (boat.ical_feed_url && String(boat.ical_feed_url).trim())),
         boat_images: slimImgs,
         primary_image_url: primaryImg?.url || '',
@@ -227,7 +266,7 @@ export async function getBoats({
         min_price,
         min_price_label
       };
-    });
+    }).filter(boat => !normTier || boat.tier_category === normTier);
 
     // Client-side price sorting
     if (sortBy === 'price_asc') {
@@ -236,7 +275,7 @@ export async function getBoats({
       boats.sort((a, b) => (b.min_price || 0) - (a.min_price || 0));
     }
 
-    return { data: boats, count: count || 0 };
+    return { data: boats, count: normTier ? boats.length : (count || 0) };
   });
 }
 
@@ -316,6 +355,8 @@ export async function getBoatBySlug(slug) {
 
     // Sort related data and convert any base64 blobs to streaming binary URLs
     if (data) {
+      const tierOverrides = await getSavedBoatTierOverrides();
+      data.tier_category = resolveBoatTier(data, tierOverrides);
       data.boat_images = (data.boat_images || [])
         .sort((a, b) => a.sort_order - b.sort_order)
         .map(img => ({ ...img, url: normalizeImgUrl(img.url, img.id) }));
@@ -332,8 +373,10 @@ export async function getFeaturedBoats(limit = 6) {
   try {
     const bundle = await getPublicFleetBundle();
     if (bundle && Array.isArray(bundle.boats)) {
+      const bundleOverrides = extractTierMapFromSetting(bundle.settings?.[BOAT_TIER_SETTINGS_KEY]);
       const featured = bundle.boats
         .filter(b => b.is_featured || b.is_best_seller)
+        .map(b => ({ ...b, tier_category: resolveBoatTier(b, bundleOverrides) }))
         .sort((a, b) => (a.length_ft || 0) - (b.length_ft || 0))
         .slice(0, limit);
       return featured;
@@ -341,6 +384,7 @@ export async function getFeaturedBoats(limit = 6) {
   } catch (_) {}
 
   return withCache('boats_featured_' + limit, async () => {
+    const tierOverrides = await getSavedBoatTierOverrides();
     let { data, error } = await supabase
       .from('boats')
       .select(`
@@ -398,6 +442,7 @@ export async function getFeaturedBoats(limit = 6) {
       const primaryImg = slimImgs.find(img => img.is_primary) || slimImgs[0];
       return {
         ...boat,
+        tier_category: resolveBoatTier(boat, tierOverrides),
         has_live_ical: Boolean(boat.has_live_ical || (boat.ical_feed_url && String(boat.ical_feed_url).trim())),
         boat_images: slimImgs,
         primary_image_url: primaryImg?.url || '',
@@ -478,6 +523,8 @@ export async function getAllBoats() {
     }
   }
 
+  const tierOverrides = await getSavedBoatTierOverrides();
+
   return (data || []).map(boat => {
     const primaryObj = boat.boat_images?.find(img => img.is_primary) || boat.boat_images?.[0];
     const primaryUrl = normalizeImgUrl(primaryObj?.url || '', primaryObj?.id);
@@ -487,6 +534,7 @@ export async function getAllBoats() {
     }));
     return {
       ...boat,
+      tier_category: resolveBoatTier(boat, tierOverrides),
       boat_images: slimImages,
       primary_image_url: primaryUrl,
       min_price: ((boat.boat_hourly_rate || 0) + (boat.captain_hourly_rate || 0)) * (boat.minimum_charter_duration || 4)
@@ -515,6 +563,8 @@ export async function getBoatById(id) {
   }
 
   if (data) {
+    const tierOverrides = await getSavedBoatTierOverrides();
+    data.tier_category = resolveBoatTier(data, tierOverrides);
     data.boat_images?.sort((a, b) => a.sort_order - b.sort_order);
     data.boat_specs?.sort((a, b) => a.sort_order - b.sort_order);
     data.boat_prices?.sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));

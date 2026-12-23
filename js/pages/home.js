@@ -5,10 +5,11 @@
 import { initNavbar } from '../components/navbar.js';
 import { initFooter } from '../components/footer.js';
 import { initToastContainer } from '../components/toast.js';
-import { getFeaturedBoats, getBoatCount } from '../services/boats.js';
+import { getFeaturedBoats, getBoats, getBoatCount } from '../services/boats.js';
 import { getPublicSettings } from '../services/settings.js';
 import { peekCachedFleetBundle } from '../services/fleet-bootstrap.js';
-import { renderBoatCard, initBoatCards } from '../components/boat-card.js?v=20261222v1335';
+import { renderBoatCard, initBoatCards } from '../components/boat-card.js?v=20261223v1730';
+import { BOAT_TIER_META, resolveBoatTier } from '../utils/boat-tiers.js';
 import { initLazyLoading } from '../utils/lazy-load.js';
 import { renderSkeletons, debounce } from '../utils/dom.js';
 import { initMarinaMap } from '../components/map.js';
@@ -297,11 +298,16 @@ async function initHomePage() {
 
   const loadBoatsPromise = (async () => {
     try {
-      const boats = await getFeaturedBoats(24); // load more so filters have boats to work with
-      let allBoats = Array.isArray(boats) ? boats : [];
+      const [featuredRes, fullFleetRes] = await Promise.all([
+        getFeaturedBoats(24),
+        getBoats({ limit: 60 })
+      ]);
+      let featuredBoats = Array.isArray(featuredRes) ? featuredRes : [];
+      let fullFleetBoats = Array.isArray(fullFleetRes?.data) ? fullFleetRes.data : featuredBoats;
+      let activeHomeTier = '';
 
       // Cache for SWR
-      try { localStorage.setItem('yrsf_featured_boats', JSON.stringify(allBoats.slice(0, 6))); } catch {}
+      try { localStorage.setItem('yrsf_featured_boats', JSON.stringify(featuredBoats.slice(0, 6))); } catch {}
 
       const renderFiltered = () => {
         if (!grid) return;
@@ -317,7 +323,11 @@ async function initHomePage() {
         ];
         const activeSizes = sizeChecks.filter(s => document.getElementById(s.id)?.checked);
 
-        let filtered = allBoats.filter(boat => {
+        const sourcePool = activeHomeTier ? fullFleetBoats : featuredBoats;
+
+        let filtered = sourcePool.filter(boat => {
+          if (activeHomeTier && resolveBoatTier(boat) !== activeHomeTier) return false;
+
           // Price filter (use computed min_price which respects day-of-week & hourly rates)
           const minPrice = Number(boat.min_price) || (
             boat.boat_prices?.length
@@ -344,8 +354,20 @@ async function initHomePage() {
           filtered.sort((a, b) => (b.length_ft || 0) - (a.length_ft || 0));
         }
 
-        // Show max 6 cards on homepage
-        const toShow = filtered.slice(0, 6);
+        // Show max 6 cards on Featured, or up to 8 cards when browsing a specific category
+        const toShow = filtered.slice(0, activeHomeTier ? 8 : 6);
+
+        const viewFleetBtn = document.getElementById('home-view-fleet-btn');
+        if (viewFleetBtn) {
+          if (activeHomeTier && BOAT_TIER_META[activeHomeTier]) {
+            const meta = BOAT_TIER_META[activeHomeTier];
+            viewFleetBtn.textContent = `View All ${meta.label} Yachts (${filtered.length})`;
+            viewFleetBtn.onclick = () => { window.location.href = `/ourfleet?tier=${encodeURIComponent(activeHomeTier)}`; };
+          } else {
+            viewFleetBtn.textContent = 'View Our Full Fleet';
+            viewFleetBtn.onclick = () => { window.location.href = '/ourfleet'; };
+          }
+        }
 
         if (toShow.length > 0) {
           grid.innerHTML = toShow.map((boat, idx) => renderBoatCard(boat, { eager: idx < 4, highPriority: idx < 2 })).join('');
@@ -361,7 +383,7 @@ async function initHomePage() {
         }
       };
 
-      if (allBoats.length > 0) {
+      if (featuredBoats.length > 0 || fullFleetBoats.length > 0) {
         renderFiltered();
       } else if (!grid?.querySelector('[data-boat-id]')) {
         grid.innerHTML = `
@@ -371,6 +393,17 @@ async function initHomePage() {
           </div>
         `;
       }
+
+      // Wire up category pills
+      document.querySelectorAll('[data-home-tier]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          activeHomeTier = btn.getAttribute('data-home-tier') || '';
+          document.querySelectorAll('[data-home-tier]').forEach(b => {
+            b.classList.toggle('active', (b.getAttribute('data-home-tier') || '') === activeHomeTier);
+          });
+          renderFiltered();
+        });
+      });
 
       // Wire up controls
       const debouncedRenderFiltered = debounce(renderFiltered, 80);

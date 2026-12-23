@@ -747,3 +747,126 @@ img[data-src] {
 .yrsf-share-copy-btn.copied {
   background: #059669;
 }
+
+/* --- Fleet Tier Categories: Budget / Premium / Luxury --- */
+.boat-tier-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2.5px 8px;
+  border-radius: 9999px;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+.boat-tier-badge .material-symbols-outlined {
+  font-size: 10.5px;
+}
+.boat-tier-budget {
+  background: rgba(5, 150, 105, 0.92);
+  color: #ffffff;
+  border: 1px solid rgba(167, 243, 208, 0.45);
+}
+.boat-tier-premium {
+  background: rgba(2, 132, 199, 0.92);
+  color: #ffffff;
+  border: 1px solid rgba(186, 230, 253, 0.45);
+}
+.boat-tier-luxury {
+  background: rgba(11, 21, 40, 0.94);
+  color: #fde68a;
+  border: 1px solid rgba(251, 191, 36, 0.65);
+}
+
+.fleet-tier-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.fleet-tier-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 16px;
+  border-radius: 9999px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #334155;
+  background: #ffffff;
+  border: 1.5px solid #cbd5e1;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+.fleet-tier-pill:hover {
+  border-color: #64748b;
+  background: #f8fafc;
+}
+.fleet-tier-pill .material-symbols-outlined {
+  font-size: 16px;
+}
+.fleet-tier-pill.active {
+  background: #455f88;
+  color: #ffffff;
+  border-color: #455f88;
+  box-shadow: 0 4px 12px rgba(69, 95, 136, 0.22);
+}
+.fleet-tier-pill-budget.active {
+  background: #059669;
+  border-color: #059669;
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(5, 150, 105, 0.22);
+}
+.fleet-tier-pill-premium.active {
+  background: #0284c7;
+  border-color: #0284c7;
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(2, 132, 199, 0.22);
+}
+.fleet-tier-pill-luxury.active {
+  background: #0b1528;
+  border-color: #d97706;
+  color: #fde68a;
+  box-shadow: 0 4px 14px rgba(11, 21, 40, 0.28);
+}
+
+.detail-tier-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 11px;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  text-decoration: none;
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+.detail-tier-pill:hover {
+  opacity: 0.9;
+  transform: translateY(-1px);
+}
+.detail-tier-pill .material-symbols-outlined {
+  font-size: 14px;
+}
+.detail-tier-budget {
+  background: #ecfdf5;
+  color: #065f46;
+  border: 1px solid #a7f3d0;
+}
+.detail-tier-premium {
+  background: #f0f9ff;
+  color: #075985;
+  border: 1px solid #bae6fd;
+}
+.detail-tier-luxury {
+  background: #0b1528;
+  color: #fde68a;
+  border: 1px solid #d97706;
+}
+

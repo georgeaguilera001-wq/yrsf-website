@@ -7,7 +7,8 @@ import { initFooter } from '../components/footer.js';
 import { initToastContainer, showToast } from '../components/toast.js';
 import { getBoatBySlug, getBoats } from '../services/boats.js';
 import { renderImageGallery, openLightbox } from '../components/image-gallery.js';
-import { renderBoatCard, initBoatCards } from '../components/boat-card.js?v=20261222v1335';
+import { renderBoatCard, initBoatCards } from '../components/boat-card.js?v=20261223v1730';
+import { BOAT_TIER_META, resolveBoatTier } from '../utils/boat-tiers.js';
 import { showBoatLocationMap } from '../components/location-map-modal.js';
 import { initLazyLoading } from '../utils/lazy-load.js';
 import { formatPrice, escapeHtml, getUrlParam, $ } from '../utils/dom.js';
@@ -190,9 +191,24 @@ function populateBoatDetail(boat) {
     });
   }
 
-  // --- Boat Name & Location ---
+  // --- Boat Name, Tier Badge & Location ---
   const nameEl = $('#boat-name');
-  if (nameEl) nameEl.textContent = boat.name;
+  if (nameEl) {
+    nameEl.textContent = boat.name;
+    const tierId = resolveBoatTier(boat);
+    const tierMeta = BOAT_TIER_META[tierId] || BOAT_TIER_META.premium;
+    const existingBadge = document.getElementById('detail-tier-badge-wrap');
+    if (existingBadge) existingBadge.remove();
+    nameEl.insertAdjacentHTML(
+      'beforebegin',
+      `<div id="detail-tier-badge-wrap" class="mb-2">
+        <a href="/ourfleet?tier=${encodeURIComponent(tierId)}" class="detail-tier-pill detail-tier-${tierId}" title="Browse all ${escapeHtml(tierMeta.label)} yachts">
+          <span class="material-symbols-outlined">${tierMeta.icon}</span>
+          <span>${escapeHtml(tierMeta.label)} Category</span>
+        </a>
+      </div>`
+    );
+  }
 
   const locationEl = $('#boat-location');
   if (locationEl && boat.location) {
