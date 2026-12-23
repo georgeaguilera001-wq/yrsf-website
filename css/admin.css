@@ -717,6 +717,9 @@ a.bg-secondary:hover {
   .sm\:text-3xl { font-size: 1.875rem; line-height: 2.25rem; }
   .sm\:text-headline-md { font-size: 1.75rem; line-height: 2.25rem; }
   .sm\:text-right { text-align: right; }
+  .sm\:flex-nowrap { flex-wrap: nowrap; }
+  .sm\:-mx-5 { margin-left: -1.25rem; margin-right: -1.25rem; }
+  .sm\:-mt-5 { margin-top: -1.25rem; }
 }
 
 /* --- Multi-Boat Group Charter Utilities --- */
@@ -728,6 +731,47 @@ a.bg-secondary:hover {
 .max-w-\[155px\] { max-width: 155px; }
 .bg-purple-50\/70 { background-color: rgba(250, 245, 255, 0.7); }
 .border-purple-600 { border-color: #9333ea; }
+
+/* --- Same-Day Unassigned Add-On Red Alert Reservation Card & Controls --- */
+.reservation-card-urgent-red {
+  background-color: #fef2f2 !important;
+  border: 2px solid #dc2626 !important;
+  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.18), 0 10px 24px -6px rgba(220, 38, 38, 0.16) !important;
+}
+
+.addon-not-sure-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 9px;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  background-color: #f8fafc;
+  color: #475569;
+  font-size: 10.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.addon-not-sure-btn:hover {
+  background-color: #fffbeb;
+  border-color: #f59e0b;
+  color: #92400e;
+}
+.addon-not-sure-btn.active {
+  background-color: #fef3c7;
+  border-color: #d97706;
+  color: #78350f;
+  box-shadow: 0 0 0 1px rgba(217, 119, 6, 0.25);
+}
+
+.addon-assignee-invalid {
+  border-color: #dc2626 !important;
+  background-color: #fef2f2 !important;
+  box-shadow: 0 0 0 2px rgba(220, 38, 38, 0.22) !important;
+}
+
 
 
 

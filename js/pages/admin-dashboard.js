@@ -17,11 +17,11 @@ import { calculateCharterPricing, reverseCalculateWholesalePricing } from '../ut
 import { clearCache } from '../utils/cache.js';
 import { resolveBoatCoords, saveBoatCoords, getSavedCoords, geocodeAddress, normalizeAddress, loadSavedCoords, searchSouthFloridaAddresses } from '../services/geo.js';
 import { ensureLeaflet } from '../utils/leaflet-loader.js';
-import { initGroupBookingController, getBookingGroupInfo, getPortalUrlForBooking, renderGroupCharterBadgeHtml, parseGroupCharterTag } from '../components/group-booking.js';
+import { initGroupBookingController, getBookingGroupInfo, getPortalUrlForBooking, renderGroupCharterBadgeHtml, parseGroupCharterTag } from '../components/group-booking.js?v=20261223v1400';
 import { buildSmartBoatSeoCopy, generateAiBoatSeoCopy } from '../utils/seo-boat-generator.js';
 import { openWhatsAppBoatAgentModal, renderEmbeddedWhatsAppAgentBannerHtml } from '../components/whatsapp-boat-modal.js';
 import { normalizeAmenities, pickAmenityIcon, buildBoatSpecs } from '../utils/whatsapp-boat-agent.js';
-import { initPostCharterAlertController, computeClientBookingWindow } from '../components/post-charter-alerts.js';
+import { initPostCharterAlertController, computeClientBookingWindow } from '../components/post-charter-alerts.js?v=20261223v1400';
 import {
   callAdminGemini,
   listAdminDriveFolder,
@@ -204,12 +204,16 @@ window.openNewBookingModal = async function(prefill = {}) {
     document.getElementById('delete-booking-btn')?.classList.add('hidden');
     document.getElementById('refund-booking-btn')?.classList.add('hidden');
 
-    // Reset any selected addons checkboxes
-    document.querySelectorAll('.dynamic-addon-row .addon-cb').forEach(cb => {
-      cb.checked = false;
-      const qtyEl = cb.closest('.dynamic-addon-row')?.querySelector('.addon-qty');
-      if (qtyEl) qtyEl.value = '1';
-    });
+    // Reset any selected addons checkboxes & assignee inputs
+    if (typeof window.resetModalAddonAssignees === 'function') {
+      window.resetModalAddonAssignees();
+    } else {
+      document.querySelectorAll('.dynamic-addon-row .addon-cb').forEach(cb => {
+        cb.checked = false;
+        const qtyEl = cb.closest('.dynamic-addon-row')?.querySelector('.addon-qty');
+        if (qtyEl) qtyEl.value = '1';
+      });
+    }
 
     // Reset boat selection
     if (typeof window.selectBoatOption === 'function') {
@@ -6453,7 +6457,13 @@ EXTRACTION RULES:
         .split('\n')
         .filter(l => {
           const t = l.trim();
-          return !t.startsWith('[OwnerPayout:') && !t.startsWith('[AssignedRep:') && !t.startsWith('[Booked By Staff:') && !t.startsWith('[GroupCharter:');
+          return (
+            !t.startsWith('[OwnerPayout:') &&
+            !t.startsWith('[AssignedRep:') &&
+            !t.startsWith('[Booked By Staff:') &&
+            !t.startsWith('[GroupCharter:') &&
+            !t.startsWith('[AddonAssignee:')
+          );
         })
         .join('\n')
         .trim();
@@ -6575,13 +6585,24 @@ EXTRACTION RULES:
     }
 
     /**
-     * Parses all standard [Addon: ...] and [Custom Addon: ...] items from a booking,
-     * plus clean human-written notes (excluding bracketed system/pricing tags).
+     * Parses all standard [Addon: ...], [Custom Addon: ...], and [AddonAssignee: Name | PersonOrNOT_SURE_YET]
+     * items from a booking, plus clean human-written notes.
      */
     function extractBookingAddonsDetails(b) {
       const addons = [];
       const seenKeys = new Set();
       const rawNotes = String(b?.special_requests || '');
+      const assigneeByAddon = new Map();
+
+      if (rawNotes) {
+        const assignRegex = /\[AddonAssignee:\s*([^\]|]+?)\s*\|\s*([^\]]*?)\s*\]/gi;
+        let am;
+        while ((am = assignRegex.exec(rawNotes)) !== null) {
+          const aName = String(am[1] || '').trim().toLowerCase();
+          const aVal = String(am[2] || '').trim();
+          if (aName) assigneeByAddon.set(aName, aVal);
+        }
+      }
 
       const pushAddon = ({ qty = 1, name = '', price = 0, isCustom = false }) => {
         const cleanName = String(name || '').trim();
@@ -6591,7 +6612,22 @@ EXTRACTION RULES:
         const dedupeKey = `${isCustom ? 'c' : 's'}:${q}:${cleanName.toLowerCase()}:${p.toFixed(2)}`;
         if (seenKeys.has(dedupeKey)) return;
         seenKeys.add(dedupeKey);
-        addons.push({ qty: q, name: cleanName, price: p, isCustom });
+
+        const rawAssignee = assigneeByAddon.get(cleanName.toLowerCase()) || '';
+        const isNotSureYet = /^not_sure_yet$|^not\s+sure\s+yet$/i.test(rawAssignee);
+        const isAssigned = Boolean(rawAssignee && !isNotSureYet);
+        const isUnassigned = !isAssigned;
+
+        addons.push({
+          qty: q,
+          name: cleanName,
+          price: p,
+          isCustom,
+          assignee: isAssigned ? rawAssignee : (isNotSureYet ? 'NOT_SURE_YET' : ''),
+          isNotSureYet,
+          isAssigned,
+          isUnassigned
+        });
       };
 
       if (rawNotes) {
@@ -6642,6 +6678,7 @@ EXTRACTION RULES:
       const humanNotes = rawNotes
         ? rawNotes
             .replace(/\[(?:Custom\s+)?Addon:[^\]]*\]/gi, '')
+            .replace(/\[AddonAssignee:[^\]]*\]/gi, '')
             .split('\n')
             .map(l => l.trim())
             .filter(t =>
@@ -6650,6 +6687,7 @@ EXTRACTION RULES:
               !t.startsWith('[AssignedRep:') &&
               !t.startsWith('[Booked By Staff:') &&
               !t.startsWith('[GroupCharter:') &&
+              !t.startsWith('[AddonAssignee:') &&
               !t.startsWith('[CustomBoat:') &&
               !t.startsWith('[CustomCaptain:') &&
               !t.startsWith('[Discount:') &&
@@ -6660,18 +6698,79 @@ EXTRACTION RULES:
         : '';
 
       const addonsSubtotal = roundCent(addons.reduce((sum, a) => sum + (a.price || 0), 0));
+      const unassignedAddons = addons.filter(a => a.isUnassigned);
+      const notSureAddons = addons.filter(a => a.isNotSureYet);
+      const hasUnassignedAddons = unassignedAddons.length > 0;
+      const hasExplicitNotSure = notSureAddons.length > 0;
       const summaryText = addons.length > 0
         ? addons.map(a => `${a.qty > 1 ? `${a.qty}x ` : ''}${a.name}${a.price > 0 ? ` ($${a.price.toFixed(2)})` : ''}`).join(', ')
         : '';
 
-      return { addons, addonsSubtotal, humanNotes, summaryText };
+      return {
+        addons,
+        addonsSubtotal,
+        unassignedAddons,
+        notSureAddons,
+        hasUnassignedAddons,
+        hasExplicitNotSure,
+        humanNotes,
+        summaryText
+      };
     }
     window.extractBookingAddonsDetails = extractBookingAddonsDetails;
 
-    function renderBookingAddonsHtml(addonsDetails, { variant = 'card' } = {}) {
+    function rememberAddonProviderName(name) {
+      const clean = String(name || '').trim();
+      if (!clean || /^not_sure_yet$|^not\s+sure\s+yet$/i.test(clean)) return;
+      try {
+        const raw = localStorage.getItem('yrsf_saved_addon_providers');
+        let list = raw ? JSON.parse(raw) : [];
+        if (!Array.isArray(list)) list = [];
+        if (!list.some(x => String(x).toLowerCase() === clean.toLowerCase())) {
+          list.unshift(clean);
+          if (list.length > 40) list = list.slice(0, 40);
+          localStorage.setItem('yrsf_saved_addon_providers', JSON.stringify(list));
+        }
+      } catch {}
+      refreshAddonProvidersDatalist();
+    }
+    window.rememberAddonProviderName = rememberAddonProviderName;
+
+    function refreshAddonProvidersDatalist() {
+      const dl = document.getElementById('addon-providers-datalist');
+      if (!dl) return;
+      const names = new Set(['George Aguilera']);
+      const staffPool = (staffUsersCache && staffUsersCache.length > 0) ? staffUsersCache : (window.staffUsersCache || []);
+      staffPool.forEach(s => {
+        if (s?.name && String(s.name).trim()) names.add(String(s.name).trim());
+      });
+      try {
+        const saved = JSON.parse(localStorage.getItem('yrsf_saved_addon_providers') || '[]');
+        if (Array.isArray(saved)) saved.forEach(n => { if (n && String(n).trim()) names.add(String(n).trim()); });
+      } catch {}
+      (bookingsCache || []).forEach(bk => {
+        if (!bk?.special_requests) return;
+        const rx = /\[AddonAssignee:\s*[^\]|]+?\s*\|\s*([^\]]+?)\s*\]/gi;
+        let m;
+        while ((m = rx.exec(bk.special_requests)) !== null) {
+          const who = String(m[1] || '').trim();
+          if (who && !/^not_sure_yet$|^not\s+sure\s+yet$/i.test(who)) names.add(who);
+        }
+      });
+      dl.innerHTML = Array.from(names)
+        .map(n => `<option value="${escapeHtml(n)}"></option>`)
+        .join('');
+    }
+
+    function renderBookingAddonsHtml(addonsDetails, { variant = 'card', isSameDayUrgent = false, bookingId = '' } = {}) {
       const list = addonsDetails?.addons || [];
       const subtotal = addonsDetails?.addonsSubtotal || 0;
+      const hasUnassigned = Boolean(addonsDetails?.hasUnassignedAddons);
       if (list.length === 0) return '';
+
+      const assignClickAttr = bookingId
+        ? `onclick="event.stopPropagation(); window.openAssignAddonBooking('${escapeHtml(String(bookingId))}')" title="Click to assign person in charge"`
+        : '';
 
       if (variant === 'compact') {
         return `
@@ -6680,37 +6779,78 @@ EXTRACTION RULES:
               const priceTag = a.price > 0
                 ? ` ($${a.price.toLocaleString('en-US', { minimumFractionDigits: a.price % 1 === 0 ? 0 : 2, maximumFractionDigits: 2 })})`
                 : '';
-              return `<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-900 text-[10px] font-bold"><span class="material-symbols-outlined text-[11px] text-amber-600">add_box</span>${a.qty > 1 ? `${a.qty}× ` : ''}${escapeHtml(a.name)}${escapeHtml(priceTag)}</span>`;
+              const whoBadge = a.isAssigned
+                ? ` • 👤 ${escapeHtml(a.assignee)}`
+                : (isSameDayUrgent ? ' • 🚨 UNASSIGNED' : ' • ⏳ Not sure yet');
+              const pillCls = (!a.isAssigned && isSameDayUrgent)
+                ? 'bg-red-100 border-red-400 text-red-800 cursor-pointer hover:bg-red-200'
+                : (a.isAssigned
+                    ? 'bg-amber-50 border-amber-200 text-amber-900'
+                    : 'bg-amber-100 border-amber-300 text-amber-950 cursor-pointer hover:bg-amber-200');
+              return `<span ${!a.isAssigned ? assignClickAttr : ''} class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-bold ${pillCls}"><span class="material-symbols-outlined text-[11px]">${!a.isAssigned && isSameDayUrgent ? 'warning' : 'add_box'}</span>${a.qty > 1 ? `${a.qty}× ` : ''}${escapeHtml(a.name)}${escapeHtml(priceTag)}${whoBadge}</span>`;
             }).join('')}
           </div>
         `;
       }
 
+      const boxCls = (hasUnassigned && isSameDayUrgent)
+        ? 'mb-3 p-2.5 rounded-xl bg-red-100 border-2 border-red-400'
+        : 'mb-3 p-2.5 rounded-xl bg-amber-50/80 border border-amber-200';
+      const hdrTextCls = (hasUnassigned && isSameDayUrgent) ? 'text-red-800' : 'text-amber-900';
+
       return `
-        <div class="mb-3 p-2.5 rounded-xl bg-amber-50/80 border border-amber-200">
+        <div class="${boxCls}">
           <div class="flex items-center justify-between gap-2 mb-1.5">
-            <span class="text-[10px] font-extrabold uppercase tracking-wider text-amber-900 flex items-center gap-1">
-              <span class="material-symbols-outlined text-[13px] text-amber-600">add_box</span>
-              Add-Ons (${list.length})
+            <span class="text-[10px] font-extrabold uppercase tracking-wider ${hdrTextCls} flex items-center gap-1">
+              <span class="material-symbols-outlined text-[13px] ${hasUnassigned && isSameDayUrgent ? 'text-red-600' : 'text-amber-600'}">${hasUnassigned && isSameDayUrgent ? 'error' : 'add_box'}</span>
+              ${hasUnassigned && isSameDayUrgent ? `Add-Ons Missing Person (${addonsDetails.unassignedAddons.length})` : `Add-Ons (${list.length})`}
             </span>
-            ${subtotal > 0 ? `<span class="text-[10.5px] font-extrabold font-mono tabular-nums text-amber-900">$${subtotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>` : ''}
+            <div class="flex items-center gap-1.5">
+              ${subtotal > 0 ? `<span class="text-[10.5px] font-extrabold font-mono tabular-nums ${hdrTextCls}">$${subtotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>` : ''}
+              ${hasUnassigned && bookingId ? `
+                <button type="button" ${assignClickAttr} class="px-2 py-0.5 rounded-md text-[10px] font-extrabold cursor-pointer transition-colors ${isSameDayUrgent ? 'bg-red-600 hover:bg-red-700 text-white shadow-2xs' : 'bg-amber-500 hover:bg-amber-600 text-amber-950'}">
+                  Assign Person
+                </button>
+              ` : ''}
+            </div>
           </div>
-          <div class="flex flex-wrap gap-1.5">
+          <div class="flex flex-col gap-1.5">
             ${list.map(a => {
               const priceStr = a.price > 0
                 ? `$${a.price.toLocaleString('en-US', { minimumFractionDigits: a.price % 1 === 0 ? 0 : 2, maximumFractionDigits: 2 })}`
                 : '';
+              const assigneeBadge = a.isAssigned
+                ? `<span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 text-[10px] font-bold">👤 ${escapeHtml(a.assignee)}</span>`
+                : (isSameDayUrgent
+                    ? `<span ${assignClickAttr} class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-red-600 text-white text-[10px] font-extrabold cursor-pointer">🚨 MISSING PERSON</span>`
+                    : `<span ${assignClickAttr} class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-200 text-amber-950 text-[10px] font-bold cursor-pointer">⏳ Not sure yet</span>`);
               return `
-                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white border border-amber-300 text-amber-950 text-[11px] font-bold shadow-2xs">
-                  <span>${a.qty > 1 ? `${a.qty}× ` : ''}${escapeHtml(a.name)}</span>
-                  ${priceStr ? `<span class="text-[10px] font-mono text-amber-800">(${escapeHtml(priceStr)})</span>` : ''}
-                </span>
+                <div class="flex items-center justify-between gap-2 px-2 py-1 rounded-lg bg-white border ${!a.isAssigned && isSameDayUrgent ? 'border-red-300' : 'border-amber-300'} text-[11px] font-bold shadow-2xs">
+                  <div class="min-w-0 truncate text-slate-900">
+                    <span>${a.qty > 1 ? `${a.qty}× ` : ''}${escapeHtml(a.name)}</span>
+                    ${priceStr ? `<span class="text-[10px] font-mono text-slate-500 ml-1">(${escapeHtml(priceStr)})</span>` : ''}
+                  </div>
+                  <div class="shrink-0">${assigneeBadge}</div>
+                </div>
               `;
             }).join('')}
           </div>
         </div>
       `;
     }
+
+    window.openAssignAddonBooking = (bookingId) => {
+      if (!bookingId) return;
+      const bookingsNavBtn = document.querySelector('[data-section="bookings"]');
+      if (bookingsNavBtn && document.getElementById('section-bookings')?.classList.contains('hidden')) {
+        bookingsNavBtn.click();
+      }
+      setTimeout(() => {
+        if (typeof window.editBooking === 'function') {
+          window.editBooking(bookingId, { startInEditMode: true, focusAddons: true });
+        }
+      }, 80);
+    };
 
     const ADMIN_NYE_FIREWORKS_MULTIPLIER = 5;
     const ADMIN_NYE_FIREWORKS_START_MINS = 18 * 60; // 6:00 PM onward
@@ -8376,7 +8516,9 @@ EXTRACTION RULES:
       supabase,
       getBookingsCache: () => bookingsCache || [],
       getOwnerPayoutForBooking,
+      extractBookingAddonsDetails,
       openMarkOwnerPaidModal,
+      openAssignAddonBooking: (bookingId) => window.openAssignAddonBooking(bookingId),
       getAdminAuthHeaders,
       showToast,
       onBookingStatusMutated: () => {
@@ -9461,22 +9603,37 @@ EXTRACTION RULES:
           return;
         }
 
+        refreshAddonProvidersDatalist();
+
         container.innerHTML = activeAddons.map(addon => `
-          <div class="dynamic-addon-row flex items-center justify-between p-2 rounded-xl bg-surface-container-lowest border border-outline-variant hover:border-secondary/50 transition-colors">
-            <label class="flex flex-1 items-center gap-2 cursor-pointer text-xs font-bold text-on-surface">
-              <input type="checkbox" data-name="${escapeHtml(addon.name)}" data-price="${addon.price_value || 0}" class="addon-cb text-secondary rounded focus:ring-secondary focus:ring-offset-0">
-              <div class="flex flex-col">
-                <span>${escapeHtml(addon.name)}</span>
-                <div class="flex items-center gap-1 mt-0.5">
-                  <span class="text-[9px] text-on-surface-variant font-medium">$</span>
-                  <input type="number" step="0.01" value="${addon.price_value || 0}" class="addon-price-input w-16 px-1 py-0 bg-white border border-outline-variant rounded text-[10px] font-bold text-on-surface focus:ring-1 focus:ring-secondary focus:outline-none" onclick="event.stopPropagation()">
+          <div class="dynamic-addon-row p-2.5 rounded-xl bg-surface-container-lowest border border-outline-variant hover:border-secondary/50 transition-colors space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <label class="flex flex-1 items-center gap-2 cursor-pointer text-xs font-bold text-on-surface">
+                <input type="checkbox" data-name="${escapeHtml(addon.name)}" data-price="${addon.price_value || 0}" class="addon-cb text-secondary rounded focus:ring-secondary focus:ring-offset-0">
+                <div class="flex flex-col">
+                  <span>${escapeHtml(addon.name)}</span>
+                  <div class="flex items-center gap-1 mt-0.5">
+                    <span class="text-[9px] text-on-surface-variant font-medium">$</span>
+                    <input type="number" step="0.01" value="${addon.price_value || 0}" class="addon-price-input w-16 px-1 py-0 bg-white border border-outline-variant rounded text-[10px] font-bold text-on-surface focus:ring-1 focus:ring-secondary focus:outline-none" onclick="event.stopPropagation()">
+                  </div>
                 </div>
+              </label>
+              <div class="addon-qty-wrap flex items-center gap-1 opacity-50 transition-opacity" id="qty-wrapper-${addon.id}">
+                <button type="button" class="addon-qty-minus w-6 h-6 flex items-center justify-center rounded-full bg-surface-container hover:bg-surface-container-high text-on-surface-variant"><span class="material-symbols-outlined text-[14px]">remove</span></button>
+                <input type="number" min="1" value="1" class="addon-qty w-8 text-center bg-transparent border-none text-xs font-bold text-on-surface focus:ring-0 p-0" readonly>
+                <button type="button" class="addon-qty-plus w-6 h-6 flex items-center justify-center rounded-full bg-surface-container hover:bg-surface-container-high text-on-surface-variant"><span class="material-symbols-outlined text-[14px]">add</span></button>
               </div>
-            </label>
-            <div class="flex items-center gap-1 opacity-50 transition-opacity" id="qty-wrapper-${addon.id}">
-              <button type="button" class="addon-qty-minus w-6 h-6 flex items-center justify-center rounded-full bg-surface-container hover:bg-surface-container-high text-on-surface-variant"><span class="material-symbols-outlined text-[14px]">remove</span></button>
-              <input type="number" min="1" value="1" class="addon-qty w-8 text-center bg-transparent border-none text-xs font-bold text-on-surface focus:ring-0 p-0" readonly>
-              <button type="button" class="addon-qty-plus w-6 h-6 flex items-center justify-center rounded-full bg-surface-container hover:bg-surface-container-high text-on-surface-variant"><span class="material-symbols-outlined text-[14px]">add</span></button>
+            </div>
+            <div class="addon-assignee-box hidden pt-2 border-t border-slate-100 rounded-lg p-1.5 bg-slate-50/70">
+              <label class="block text-[10px] font-extrabold uppercase tracking-wider text-slate-600 mb-1">
+                Person in Charge of ${escapeHtml(addon.name)} <span class="text-red-600">*</span>
+              </label>
+              <div class="flex flex-wrap sm:flex-nowrap items-center gap-1.5">
+                <input type="text" list="addon-providers-datalist" placeholder="Who is in charge? (e.g. Carlos)" class="addon-assignee-input flex-1 min-w-0 px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-900 focus:ring-1 focus:ring-secondary focus:outline-none">
+                <button type="button" class="addon-not-sure-btn" data-not-sure="false">
+                  <span>⏳ Not sure yet</span>
+                </button>
+              </div>
             </div>
           </div>
         `).join('');
@@ -9488,7 +9645,10 @@ EXTRACTION RULES:
           const plus = row.querySelector('.addon-qty-plus');
           const qty = row.querySelector('.addon-qty');
           const priceInput = row.querySelector('.addon-price-input');
-          const wrapper = row.querySelector('.flex.items-center.gap-1.opacity-50');
+          const wrapper = row.querySelector('.addon-qty-wrap');
+          const assigneeBox = row.querySelector('.addon-assignee-box');
+          const assigneeInput = row.querySelector('.addon-assignee-input');
+          const notSureBtn = row.querySelector('.addon-not-sure-btn');
 
           if (priceInput) {
             priceInput.addEventListener('input', () => {
@@ -9499,12 +9659,56 @@ EXTRACTION RULES:
             });
           }
 
+          if (assigneeInput && notSureBtn) {
+            assigneeInput.addEventListener('input', () => {
+              if (assigneeInput.value.trim()) {
+                notSureBtn.dataset.notSure = 'false';
+                notSureBtn.classList.remove('active');
+                notSureBtn.innerHTML = '<span>⏳ Not sure yet</span>';
+                assigneeInput.placeholder = 'Who is in charge? (e.g. Carlos)';
+              }
+              assigneeBox?.classList.remove('addon-assignee-invalid');
+            });
+
+            notSureBtn.addEventListener('click', (e) => {
+              e.preventDefault();
+              const nextState = notSureBtn.dataset.notSure !== 'true';
+              notSureBtn.dataset.notSure = nextState ? 'true' : 'false';
+              notSureBtn.classList.toggle('active', nextState);
+              notSureBtn.innerHTML = nextState ? '<span>⏳ Not sure yet ✓</span>' : '<span>⏳ Not sure yet</span>';
+              if (nextState) {
+                assigneeInput.value = '';
+                assigneeInput.placeholder = 'Not sure yet (Push reminders active)';
+              } else {
+                assigneeInput.placeholder = 'Who is in charge? (e.g. Carlos)';
+                assigneeInput.focus();
+              }
+              assigneeBox?.classList.remove('addon-assignee-invalid');
+            });
+          }
+
           cb.addEventListener('change', () => {
             if (cb.checked) {
-              wrapper.classList.remove('opacity-50');
+              wrapper?.classList.remove('opacity-50');
+              wrapper?.classList.add('opacity-100');
+              assigneeBox?.classList.remove('hidden');
             } else {
-              wrapper.classList.add('opacity-50');
+              wrapper?.classList.add('opacity-50');
+              wrapper?.classList.remove('opacity-100');
               qty.value = 1;
+              if (assigneeBox) {
+                assigneeBox.classList.add('hidden');
+                assigneeBox.classList.remove('addon-assignee-invalid');
+              }
+              if (assigneeInput) {
+                assigneeInput.value = '';
+                assigneeInput.placeholder = 'Who is in charge? (e.g. Carlos)';
+              }
+              if (notSureBtn) {
+                notSureBtn.dataset.notSure = 'false';
+                notSureBtn.classList.remove('active');
+                notSureBtn.innerHTML = '<span>⏳ Not sure yet</span>';
+              }
             }
             updateDynamicPrice();
           });
@@ -9588,11 +9792,159 @@ EXTRACTION RULES:
       });
     }
 
-    // Listeners for custom addon row
+    // Listeners for custom addon row + person in charge requirement
     const customAddonPriceInput = document.getElementById('custom-addon-price');
     const customAddonNameInput = document.getElementById('custom-addon-name');
+    const customAddonAssigneeBox = document.getElementById('custom-addon-assignee-box');
+    const customAddonAssigneeInput = document.getElementById('custom-addon-assignee');
+    const customAddonNotSureBtn = document.getElementById('custom-addon-not-sure-btn');
+
+    const syncCustomAddonAssigneeVisibility = () => {
+      const hasName = Boolean(customAddonNameInput?.value?.trim());
+      if (customAddonAssigneeBox) {
+        customAddonAssigneeBox.classList.toggle('hidden', !hasName);
+        if (!hasName) customAddonAssigneeBox.classList.remove('addon-assignee-invalid');
+      }
+      if (!hasName) {
+        if (customAddonAssigneeInput) {
+          customAddonAssigneeInput.value = '';
+          customAddonAssigneeInput.placeholder = 'Who is in charge? (e.g. Carlos / DJ Mike)';
+        }
+        if (customAddonNotSureBtn) {
+          customAddonNotSureBtn.dataset.notSure = 'false';
+          customAddonNotSureBtn.classList.remove('active');
+          customAddonNotSureBtn.innerHTML = '<span>⏳ Not sure yet</span>';
+        }
+      }
+    };
+
     if (customAddonPriceInput) customAddonPriceInput.addEventListener('input', updateDynamicPrice);
-    if (customAddonNameInput) customAddonNameInput.addEventListener('input', updateDynamicPrice);
+    if (customAddonNameInput) {
+      customAddonNameInput.addEventListener('input', () => {
+        syncCustomAddonAssigneeVisibility();
+        updateDynamicPrice();
+      });
+    }
+    if (customAddonAssigneeInput && customAddonNotSureBtn) {
+      customAddonAssigneeInput.addEventListener('input', () => {
+        if (customAddonAssigneeInput.value.trim()) {
+          customAddonNotSureBtn.dataset.notSure = 'false';
+          customAddonNotSureBtn.classList.remove('active');
+          customAddonNotSureBtn.innerHTML = '<span>⏳ Not sure yet</span>';
+          customAddonAssigneeInput.placeholder = 'Who is in charge? (e.g. Carlos / DJ Mike)';
+        }
+        customAddonAssigneeBox?.classList.remove('addon-assignee-invalid');
+      });
+      customAddonNotSureBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        const nextState = customAddonNotSureBtn.dataset.notSure !== 'true';
+        customAddonNotSureBtn.dataset.notSure = nextState ? 'true' : 'false';
+        customAddonNotSureBtn.classList.toggle('active', nextState);
+        customAddonNotSureBtn.innerHTML = nextState ? '<span>⏳ Not sure yet ✓</span>' : '<span>⏳ Not sure yet</span>';
+        if (nextState) {
+          customAddonAssigneeInput.value = '';
+          customAddonAssigneeInput.placeholder = 'Not sure yet (Push reminders active)';
+        } else {
+          customAddonAssigneeInput.placeholder = 'Who is in charge? (e.g. Carlos / DJ Mike)';
+          customAddonAssigneeInput.focus();
+        }
+        customAddonAssigneeBox?.classList.remove('addon-assignee-invalid');
+      });
+    }
+
+    window.expandAddonsCollapsibleWrapper = () => {
+      const wrap = document.getElementById('addons-collapsible-wrapper');
+      if (wrap && wrap.classList.contains('hidden')) {
+        wrap.classList.remove('hidden');
+        const toggleIcon = wrap.previousElementSibling?.querySelector('.toggle-icon');
+        if (toggleIcon) toggleIcon.textContent = 'expand_less';
+      }
+    };
+
+    window.resetModalAddonAssignees = () => {
+      document.querySelectorAll('#dynamic-addons-container .dynamic-addon-row').forEach(row => {
+        const cb = row.querySelector('.addon-cb');
+        const qty = row.querySelector('.addon-qty');
+        const wrapper = row.querySelector('.addon-qty-wrap');
+        const box = row.querySelector('.addon-assignee-box');
+        const inp = row.querySelector('.addon-assignee-input');
+        const nsBtn = row.querySelector('.addon-not-sure-btn');
+        if (cb) cb.checked = false;
+        if (qty) qty.value = '1';
+        if (wrapper) {
+          wrapper.classList.remove('opacity-100');
+          wrapper.classList.add('opacity-50');
+        }
+        if (box) {
+          box.classList.add('hidden');
+          box.classList.remove('addon-assignee-invalid');
+        }
+        if (inp) {
+          inp.value = '';
+          inp.placeholder = 'Who is in charge? (e.g. Carlos)';
+        }
+        if (nsBtn) {
+          nsBtn.dataset.notSure = 'false';
+          nsBtn.classList.remove('active');
+          nsBtn.innerHTML = '<span>⏳ Not sure yet</span>';
+        }
+      });
+      if (customAddonNameInput) customAddonNameInput.value = '';
+      if (customAddonPriceInput) customAddonPriceInput.value = '';
+      syncCustomAddonAssigneeVisibility();
+    };
+
+    window.validateBookingAddonsAssignees = () => {
+      let firstInvalidBox = null;
+      let firstInvalidInput = null;
+      let firstMissingName = '';
+
+      document.querySelectorAll('#dynamic-addons-container .dynamic-addon-row').forEach(row => {
+        const cb = row.querySelector('.addon-cb');
+        const box = row.querySelector('.addon-assignee-box');
+        const inp = row.querySelector('.addon-assignee-input');
+        const nsBtn = row.querySelector('.addon-not-sure-btn');
+        box?.classList.remove('addon-assignee-invalid');
+        if (cb && cb.checked) {
+          const hasPerson = Boolean(inp?.value?.trim());
+          const isNotSure = nsBtn?.dataset.notSure === 'true';
+          if (!hasPerson && !isNotSure) {
+            box?.classList.remove('hidden');
+            box?.classList.add('addon-assignee-invalid');
+            if (!firstInvalidBox) {
+              firstInvalidBox = box || row;
+              firstInvalidInput = inp;
+              firstMissingName = cb.dataset.name || 'Add-on';
+            }
+          }
+        }
+      });
+
+      const cName = customAddonNameInput?.value?.trim() || '';
+      customAddonAssigneeBox?.classList.remove('addon-assignee-invalid');
+      if (cName) {
+        const hasCustomPerson = Boolean(customAddonAssigneeInput?.value?.trim());
+        const isCustomNotSure = customAddonNotSureBtn?.dataset.notSure === 'true';
+        if (!hasCustomPerson && !isCustomNotSure) {
+          customAddonAssigneeBox?.classList.remove('hidden');
+          customAddonAssigneeBox?.classList.add('addon-assignee-invalid');
+          if (!firstInvalidBox) {
+            firstInvalidBox = customAddonAssigneeBox;
+            firstInvalidInput = customAddonAssigneeInput;
+            firstMissingName = cName;
+          }
+        }
+      }
+
+      if (firstInvalidBox) {
+        window.expandAddonsCollapsibleWrapper();
+        firstInvalidBox.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        setTimeout(() => firstInvalidInput?.focus(), 120);
+        showToast(`Please enter who is in charge of "${firstMissingName}", or select "Not sure yet".`, true);
+        return false;
+      }
+      return true;
+    };
 
     // Stripe Payment UI Logic
     const payMethodSelect = document.getElementById('book-pay-method');
@@ -9651,6 +10003,9 @@ EXTRACTION RULES:
         
         if (!boatId || !bookDate || !bookTime || !bookDur || !deposit || !totalPrice) {
           showToast('Please fill out the boat, date, time, duration, price, and deposit before generating a link.', true);
+          return;
+        }
+        if (typeof window.validateBookingAddonsAssignees === 'function' && !window.validateBookingAddonsAssignees()) {
           return;
         }
 
@@ -9842,15 +10197,24 @@ EXTRACTION RULES:
       let special_requests = document.getElementById('book-notes')?.value?.trim() || '';
 
       const selectedAddons = [];
+      const addonAssigneeTags = [];
       document.querySelectorAll('.dynamic-addon-row').forEach(row => {
         const cb = row.querySelector('.addon-cb');
         const qty = row.querySelector('.addon-qty');
         const priceInput = row.querySelector('.addon-price-input');
+        const assigneeInput = row.querySelector('.addon-assignee-input');
+        const notSureBtn = row.querySelector('.addon-not-sure-btn');
         if (cb && cb.checked) {
           const qtyVal = parseInt(qty.value, 10) || 1;
           const price = priceInput ? (parseFloat(priceInput.value) || 0) : (parseFloat(cb.dataset.price) || 0);
           const priceStr = price > 0 ? ` ($${(price * qtyVal).toFixed(2)})` : '';
           selectedAddons.push(`[Addon: ${qtyVal}x ${cb.dataset.name}${priceStr}]`);
+          const isNotSure = notSureBtn?.dataset.notSure === 'true';
+          const whoClean = isNotSure
+            ? 'NOT_SURE_YET'
+            : ((assigneeInput?.value || '').replace(/[\[\]|]/g, '').trim() || 'NOT_SURE_YET');
+          addonAssigneeTags.push(`[AddonAssignee: ${cb.dataset.name} | ${whoClean}]`);
+          if (!isNotSure && whoClean !== 'NOT_SURE_YET') rememberAddonProviderName(whoClean);
         }
       });
 
@@ -9859,7 +10223,15 @@ EXTRACTION RULES:
       if (customName) {
         const priceStr = customPrice > 0 ? ` ($${customPrice.toFixed(2)})` : '';
         selectedAddons.push(`[Custom Addon: ${customName}${priceStr}]`);
+        const cNotSure = document.getElementById('custom-addon-not-sure-btn')?.dataset.notSure === 'true';
+        const cWhoClean = cNotSure
+          ? 'NOT_SURE_YET'
+          : ((document.getElementById('custom-addon-assignee')?.value || '').replace(/[\[\]|]/g, '').trim() || 'NOT_SURE_YET');
+        addonAssigneeTags.push(`[AddonAssignee: ${customName} | ${cWhoClean}]`);
+        if (!cNotSure && cWhoClean !== 'NOT_SURE_YET') rememberAddonProviderName(cWhoClean);
       }
+
+      selectedAddons.push(...addonAssigneeTags);
 
       const discountVal = parseFloat(document.getElementById('book-discount')?.value) || 0;
       if (discountVal > 0) {
@@ -9958,6 +10330,9 @@ EXTRACTION RULES:
         if (typeof window.isGroupBookingActive === 'function' && window.isGroupBookingActive()) {
           return window.handleGroupBookingSubmit();
         }
+        if (typeof window.validateBookingAddonsAssignees === 'function' && !window.validateBookingAddonsAssignees()) {
+          return;
+        }
         
         const id = document.getElementById('booking-id').value;
         const status = document.getElementById('book-status').value;
@@ -10029,6 +10404,10 @@ EXTRACTION RULES:
           if (id) {
             const { error } = await supabase.from('bookings').update(payload).eq('id', id);
             if (error) throw error;
+            const postSaveAddons = extractBookingAddonsDetails({ special_requests });
+            if (!postSaveAddons.hasUnassignedAddons) {
+              postCharterAlerts?.clearAddonNotificationsForBooking?.(id);
+            }
 
             const syncedGroupCount = await window.syncLinkedGroupSiblingsSchedule(existingBooking, {
               booking_date,
@@ -10414,19 +10793,25 @@ EXTRACTION RULES:
       const settledBubble = ownerPayout.isSettled ? renderSettledBubbleHtml(b.id) : '';
       const groupBubble = renderGroupCharterBadgeHtml(b, bookingsCache, { compact: true });
       const dashAddonsInfo = extractBookingAddonsDetails(b);
-      const dashAddonsHtml = renderBookingAddonsHtml(dashAddonsInfo, { variant: 'compact' });
+      const isDashSameDayUrgent = isToday && b.status !== 'cancelled' && b.status !== 'completed' && dashAddonsInfo.hasUnassignedAddons;
+      const dashAddonsHtml = renderBookingAddonsHtml(dashAddonsInfo, {
+        variant: 'compact',
+        isSameDayUrgent: isDashSameDayUrgent,
+        bookingId: b.id
+      });
 
       return `
-        <div class="flex items-center justify-between p-3 rounded-xl border border-slate-200/80 hover:border-secondary/50 hover:shadow-xs transition-all bg-white group cursor-pointer" onclick="document.querySelector('[data-section=bookings]').click(); setTimeout(() => window.editBooking('${b.id}'), 200)">
+        <div class="flex items-center justify-between p-3 rounded-xl border ${isDashSameDayUrgent ? 'reservation-card-urgent-red' : 'border-slate-200/80 hover:border-secondary/50 bg-white'} hover:shadow-xs transition-all group cursor-pointer" onclick="document.querySelector('[data-section=bookings]').click(); setTimeout(() => window.editBooking('${b.id}'${isDashSameDayUrgent ? ', { startInEditMode: true, focusAddons: true }' : ''}), 200)">
           <div class="flex items-center gap-3">
-            <div class="w-10 h-10 rounded-xl flex flex-col items-center justify-center shrink-0 border ${isToday ? 'border-red-300 bg-red-50 text-red-700' : 'bg-slate-50 border-slate-200/80 text-slate-800'}">
+            <div class="w-10 h-10 rounded-xl flex flex-col items-center justify-center shrink-0 border ${isDashSameDayUrgent ? 'border-red-500 bg-red-600 text-white' : (isToday ? 'border-red-300 bg-red-50 text-red-700' : 'bg-slate-50 border-slate-200/80 text-slate-800')}">
               <span class="text-[9px] font-bold uppercase tracking-wider">${new Date(b.booking_date + 'T00:00:00').toLocaleDateString([], { month: 'short' })}</span>
               <span class="text-sm font-black font-mono tabular-nums leading-none">${new Date(b.booking_date + 'T00:00:00').getDate()}</span>
             </div>
             <div>
-              <p class="font-bold text-sm text-slate-900 flex items-center gap-1.5">
+              <p class="font-bold text-sm text-slate-900 flex items-center gap-1.5 flex-wrap">
                 ${isToday ? '<span class="w-2 h-2 rounded-full bg-red-500 animate-pulse inline-block" title="Departing Today"></span>' : ''}
                 ${escapeHtml(b.customer_name)}
+                ${isDashSameDayUrgent ? '<span class="px-1.5 py-0.5 rounded bg-red-600 text-white text-[9.5px] font-extrabold uppercase">🚨 Assign Add-On</span>' : ''}
               </p>
               <p class="text-xs text-slate-500 font-medium flex items-center gap-2 mt-0.5">
                 <span class="flex items-center gap-1"><span class="material-symbols-outlined text-[14px] text-secondary">directions_boat</span> ${escapeHtml(b.boat_name || 'Custom Charter')}</span>
@@ -10619,8 +11004,13 @@ EXTRACTION RULES:
       const rem = Math.max(0, tot - netPaid);
       const ownerPayout = getOwnerPayoutForBooking(b);
       const tableAddonsInfo = extractBookingAddonsDetails(b);
+      const isTableSameDayUrgent = isToday && b.status !== 'cancelled' && b.status !== 'completed' && tableAddonsInfo.hasUnassignedAddons;
       const cleanNotes = tableAddonsInfo.humanNotes;
-      const tableAddonsHtml = renderBookingAddonsHtml(tableAddonsInfo, { variant: 'compact' });
+      const tableAddonsHtml = renderBookingAddonsHtml(tableAddonsInfo, {
+        variant: 'compact',
+        isSameDayUrgent: isTableSameDayUrgent,
+        bookingId: b.id
+      });
       const repName = getBookingRepName(b);
       const groupInfo = getBookingGroupInfo(b, bookingsCache);
       const groupBadgeHtml = renderGroupCharterBadgeHtml(b, bookingsCache);
@@ -10633,7 +11023,7 @@ EXTRACTION RULES:
                 : `Wholesale $${ownerPayout.wholesaleRate.toFixed(2)}`));
 
       return `
-        <tr data-group-charter="${groupInfo ? escapeHtml(groupInfo.groupId) : ''}" data-booking-row-id="${b.id}" class="hover:bg-slate-50/80 transition-colors ${isHighlight ? 'bg-amber-50/40' : (isToday ? 'bg-sky-50/30' : '')}">
+        <tr data-group-charter="${groupInfo ? escapeHtml(groupInfo.groupId) : ''}" data-booking-row-id="${b.id}" class="transition-colors ${isTableSameDayUrgent ? 'bg-red-50 hover:bg-red-100' : `hover:bg-slate-50/80 ${isHighlight ? 'bg-amber-50/40' : (isToday ? 'bg-sky-50/30' : '')}`}">
           <td class="p-3 whitespace-nowrap">
             <p class="font-bold text-slate-900 font-mono tabular-nums text-sm flex items-center gap-1.5">
               ${isToday ? '<span class="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse inline-block" title="Departing Today"></span>' : ''}
@@ -10748,8 +11138,13 @@ EXTRACTION RULES:
         const canRefund = dep > 0 && ref < dep;
         const ownerPayout = getOwnerPayoutForBooking(b);
         const cardAddonsInfo = extractBookingAddonsDetails(b);
+        const isSameDayAddonUrgent = isToday && b.status !== 'cancelled' && b.status !== 'completed' && cardAddonsInfo.hasUnassignedAddons;
         const cleanCardNotes = cardAddonsInfo.humanNotes;
-        const cardAddonsBoxHtml = renderBookingAddonsHtml(cardAddonsInfo, { variant: 'card' });
+        const cardAddonsBoxHtml = renderBookingAddonsHtml(cardAddonsInfo, {
+          variant: 'card',
+          isSameDayUrgent: isSameDayAddonUrgent,
+          bookingId: b.id
+        });
         const cardRepName = getBookingRepName(b);
         const cardGroupInfo = getBookingGroupInfo(b, bookingsCache);
         const cardGroupBadgeHtml = renderGroupCharterBadgeHtml(b, bookingsCache);
@@ -10761,14 +11156,20 @@ EXTRACTION RULES:
                   ? `Owner Sends Back $${ownerPayout.commissionDueAmount.toFixed(2)}`
                   : `Wholesale $${ownerPayout.wholesaleRate.toFixed(2)}`));
 
+        const cardSurfaceCls = isSameDayAddonUrgent
+          ? 'reservation-card-urgent-red'
+          : `${isHighlight ? 'bg-amber-50/30' : 'bg-surface-container-lowest'} border ${isToday ? 'border-secondary ring-1 ring-secondary/30' : 'border-outline-variant'}`;
+
         return `
-          <div data-group-charter="${cardGroupInfo ? escapeHtml(cardGroupInfo.groupId) : ''}" data-booking-row-id="${b.id}" class="${isHighlight ? 'bg-amber-50/30' : 'bg-surface-container-lowest'} border ${isToday ? 'border-secondary ring-1 ring-secondary/30' : 'border-outline-variant'} rounded-2xl p-4 sm:p-5 shadow-xs hover:shadow-md transition-all flex flex-col justify-between relative overflow-hidden">
-            ${isToday ? '<div class="absolute top-0 right-0 bg-[#0b1528] text-[#38bdf8] text-[9px] font-black px-2.5 py-0.5 rounded-bl-xl uppercase tracking-wider">DEPARTING TODAY</div>' : ''}
+          <div data-group-charter="${cardGroupInfo ? escapeHtml(cardGroupInfo.groupId) : ''}" data-booking-row-id="${b.id}" class="${cardSurfaceCls} rounded-2xl p-4 sm:p-5 shadow-xs hover:shadow-md transition-all flex flex-col justify-between relative overflow-hidden">
+            ${isSameDayAddonUrgent
+              ? `<div onclick="event.stopPropagation(); window.openAssignAddonBooking('${b.id}')" class="bg-red-600 hover:bg-red-700 text-white text-[10px] font-black px-3 py-1.5 -mx-4 sm:-mx-5 -mt-4 sm:-mt-5 mb-3 uppercase tracking-wider flex items-center justify-between gap-2 cursor-pointer transition-colors"><span>🚨 SAME-DAY TRIP: MISSING ADD-ON PERSON IN CHARGE</span><span class="underline shrink-0">Assign &rarr;</span></div>`
+              : (isToday ? '<div class="absolute top-0 right-0 bg-[#0b1528] text-[#38bdf8] text-[9px] font-black px-2.5 py-0.5 rounded-bl-xl uppercase tracking-wider">DEPARTING TODAY</div>' : '')}
             <div>
-              <div class="flex items-center justify-between gap-2 mb-3 ${isToday ? 'mt-2' : ''}">
+              <div class="flex items-center justify-between gap-2 mb-3 ${isToday && !isSameDayAddonUrgent ? 'mt-2' : ''}">
                 <div class="flex items-center gap-2 min-w-0">
-                  <div class="w-8 h-8 rounded-lg bg-sky-50 text-sky-600 border border-sky-200/60 flex items-center justify-center shrink-0">
-                    <span class="material-symbols-outlined text-[18px]">directions_boat</span>
+                  <div class="w-8 h-8 rounded-lg ${isSameDayAddonUrgent ? 'bg-red-600 text-white border-red-600' : 'bg-sky-50 text-sky-600 border-sky-200/60'} border flex items-center justify-center shrink-0">
+                    <span class="material-symbols-outlined text-[18px]">${isSameDayAddonUrgent ? 'warning' : 'directions_boat'}</span>
                   </div>
                   <h3 class="font-headline font-bold text-sm text-slate-900 truncate max-w-[165px]">${escapeHtml(b.boat_name || 'Fleet Yacht')}</h3>
                 </div>
@@ -12290,9 +12691,16 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
           `;
         } else {
           const evPayout = getOwnerPayoutForBooking(ev);
-          const evAddonsHtml = renderBookingAddonsHtml(extractBookingAddonsDetails(ev), { variant: 'compact' });
+          const evAddonsDetails = extractBookingAddonsDetails(ev);
+          const evTodayStr = new Date().toLocaleDateString('sv-SE');
+          const isEvSameDayUrgent = dateStr === evTodayStr && ev.status !== 'cancelled' && ev.status !== 'completed' && evAddonsDetails.hasUnassignedAddons;
+          const evAddonsHtml = renderBookingAddonsHtml(evAddonsDetails, {
+            variant: 'compact',
+            isSameDayUrgent: isEvSameDayUrgent,
+            bookingId: ev.id
+          });
           return `
-            <div class="p-4 bg-surface-container-lowest border border-outline-variant rounded-2xl shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:border-secondary transition-all">
+            <div class="p-4 ${isEvSameDayUrgent ? 'reservation-card-urgent-red' : 'bg-surface-container-lowest border border-outline-variant'} rounded-2xl shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:border-secondary transition-all">
               <div class="space-y-1">
                 <div class="flex items-center gap-2 flex-wrap">
                   <span class="px-2 py-0.5 rounded-md bg-secondary text-on-secondary font-label text-[10px] font-bold uppercase tracking-wider">⛵ Charter Booking</span>
@@ -12557,6 +12965,21 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
           const customCapMatch = line.match(/^\[CustomCaptain: \$([0-9.]+)\]$/);
           const discountMatch = line.match(/^\[Discount: -\$([0-9.]+)\]$/);
 
+          if (line.trim().startsWith('[AddonAssignee:')) {
+            const assignM = line.trim().match(/^\[AddonAssignee:\s*([^\]|]+?)\s*\|\s*([^\]]*?)\s*\]$/i);
+            if (assignM) {
+              const aName = assignM[1].trim();
+              const aWho = assignM[2].trim();
+              const isNs = /^not_sure_yet$|^not\s+sure\s+yet$/i.test(aWho);
+              logs.push({
+                icon: isNs ? 'schedule' : 'person_check',
+                color: isNs ? 'text-amber-600' : 'text-emerald-600',
+                title: isNs ? 'Add-on Person Pending' : 'Add-on Person Assigned',
+                desc: `${escapeHtml(aName)} — ${isNs ? 'Not sure yet (reminders active)' : escapeHtml(aWho)}`
+              });
+            }
+            return;
+          }
           if (line.trim().startsWith('[OwnerPayout:')) {
             const pAudit = getOwnerPayoutForBooking(b);
             logs.push({
@@ -12795,23 +13218,24 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
       }
       let notes = b.special_requests || '';
       
-      // Reset all add-on checkboxes and custom inputs
-      document.querySelectorAll('#dynamic-addons-container .dynamic-addon-row').forEach(row => {
-        const cb = row.querySelector('.addon-cb');
-        const qty = row.querySelector('.addon-qty');
-        const wrapper = row.querySelector('.flex.items-center.gap-1.opacity-50, .flex.items-center.gap-1.opacity-100');
-        if (cb) cb.checked = false;
-        if (qty) qty.value = 1;
-        if (wrapper) wrapper.classList.replace('opacity-100', 'opacity-50');
-      });
-      const cNameEl = document.getElementById('custom-addon-name');
-      const cPriceEl = document.getElementById('custom-addon-price');
-      if (cNameEl) cNameEl.value = '';
-      if (cPriceEl) cPriceEl.value = '';
+      // Reset all add-on checkboxes, custom inputs, and assignee controls
+      if (typeof window.resetModalAddonAssignees === 'function') {
+        window.resetModalAddonAssignees();
+      }
 
       const discInputEl = document.getElementById('book-discount');
       if (discInputEl) discInputEl.value = '0';
 
+      const parsedAssigneesMap = new Map();
+      if (notes) {
+        const assignRx = /\[AddonAssignee:\s*([^\]|]+?)\s*\|\s*([^\]]*?)\s*\]/gi;
+        let am;
+        while ((am = assignRx.exec(notes)) !== null) {
+          parsedAssigneesMap.set(String(am[1] || '').trim().toLowerCase(), String(am[2] || '').trim());
+        }
+      }
+
+      let hasAnyHydratedAddons = false;
       if (notes) {
         const lines = notes.split('\n');
         const remainingNotes = [];
@@ -12820,8 +13244,13 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
           const customMatch = line.match(/^\[Custom Addon: (.*?)(?: \(\$([0-9.]+)\))?\]$/);
           const discountMatch = line.match(/^\[Discount: -\$([0-9.]+)\]$/);
           
-          if (line.trim().startsWith('[OwnerPayout:') || line.trim().startsWith('[AssignedRep:') || line.trim().startsWith('[Booked By Staff:') || line.trim().startsWith('[GroupCharter:')) {
-            // Keep internal system tags out of customer notes field (re-attached on save)
+          if (
+            line.trim().startsWith('[OwnerPayout:') ||
+            line.trim().startsWith('[AssignedRep:') ||
+            line.trim().startsWith('[Booked By Staff:') ||
+            line.trim().startsWith('[GroupCharter:') ||
+            line.trim().startsWith('[AddonAssignee:')
+          ) {
             return;
           }
           if (discountMatch) {
@@ -12831,27 +13260,70 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
             const name = match[2];
             const cb = Array.from(document.querySelectorAll('.addon-cb')).find(el => el.getAttribute('data-name') === name);
             if (cb) {
-               cb.checked = true;
-               const row = cb.closest('.dynamic-addon-row');
-               if (row) {
-                  const qtyInput = row.querySelector('.addon-qty');
-                  const wrapper = row.querySelector('.flex.items-center.gap-1.opacity-50, .flex.items-center.gap-1.opacity-100');
-                  if (qtyInput) qtyInput.value = qty;
-                  if (wrapper) wrapper.classList.replace('opacity-50', 'opacity-100');
-               }
+              hasAnyHydratedAddons = true;
+              cb.checked = true;
+              const row = cb.closest('.dynamic-addon-row');
+              if (row) {
+                const qtyInput = row.querySelector('.addon-qty');
+                const wrapper = row.querySelector('.addon-qty-wrap');
+                const assigneeBox = row.querySelector('.addon-assignee-box');
+                const assigneeInput = row.querySelector('.addon-assignee-input');
+                const notSureBtn = row.querySelector('.addon-not-sure-btn');
+                if (qtyInput) qtyInput.value = qty;
+                if (wrapper) {
+                  wrapper.classList.remove('opacity-50');
+                  wrapper.classList.add('opacity-100');
+                }
+                assigneeBox?.classList.remove('hidden');
+                const storedWho = parsedAssigneesMap.get(name.trim().toLowerCase()) || '';
+                const isNotSure = !storedWho || /^not_sure_yet$|^not\s+sure\s+yet$/i.test(storedWho);
+                if (assigneeInput) {
+                  assigneeInput.value = isNotSure ? '' : storedWho;
+                  assigneeInput.placeholder = isNotSure
+                    ? 'Not sure yet (Push reminders active)'
+                    : 'Who is in charge? (e.g. Carlos)';
+                }
+                if (notSureBtn) {
+                  notSureBtn.dataset.notSure = isNotSure ? 'true' : 'false';
+                  notSureBtn.classList.toggle('active', isNotSure);
+                  notSureBtn.innerHTML = isNotSure ? '<span>⏳ Not sure yet ✓</span>' : '<span>⏳ Not sure yet</span>';
+                }
+              }
             }
           } else if (customMatch) {
+            hasAnyHydratedAddons = true;
             const name = customMatch[1];
             const price = customMatch[2] || 0;
+            const cNameEl = document.getElementById('custom-addon-name');
+            const cPriceEl = document.getElementById('custom-addon-price');
+            const cBox = document.getElementById('custom-addon-assignee-box');
+            const cInp = document.getElementById('custom-addon-assignee');
+            const cNsBtn = document.getElementById('custom-addon-not-sure-btn');
             if (cNameEl) cNameEl.value = name;
             if (cPriceEl) cPriceEl.value = price;
+            cBox?.classList.remove('hidden');
+            const storedCustomWho = parsedAssigneesMap.get(name.trim().toLowerCase()) || '';
+            const isCustomNs = !storedCustomWho || /^not_sure_yet$|^not\s+sure\s+yet$/i.test(storedCustomWho);
+            if (cInp) {
+              cInp.value = isCustomNs ? '' : storedCustomWho;
+              cInp.placeholder = isCustomNs
+                ? 'Not sure yet (Push reminders active)'
+                : 'Who is in charge? (e.g. Carlos / DJ Mike)';
+            }
+            if (cNsBtn) {
+              cNsBtn.dataset.notSure = isCustomNs ? 'true' : 'false';
+              cNsBtn.classList.toggle('active', isCustomNs);
+              cNsBtn.innerHTML = isCustomNs ? '<span>⏳ Not sure yet ✓</span>' : '<span>⏳ Not sure yet</span>';
+            }
           } else {
             remainingNotes.push(line);
           }
         });
-        // Remove trailing empty lines and re-join
         while(remainingNotes.length > 0 && remainingNotes[remainingNotes.length - 1].trim() === '') remainingNotes.pop();
         notes = remainingNotes.join('\n');
+      }
+      if (hasAnyHydratedAddons && typeof window.expandAddonsCollapsibleWrapper === 'function') {
+        window.expandAddonsCollapsibleWrapper();
       }
       const notesEl = document.getElementById('book-notes');
       if (notesEl) notesEl.value = notes;
@@ -13004,9 +13476,21 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
       }
 
       if (typeof window.updateEndTime === 'function') window.updateEndTime();
-      const shouldStartEditable = Boolean(opts?.startInEditMode || b.status === 'inquiry');
+      const shouldStartEditable = Boolean(opts?.startInEditMode || opts?.focusAddons || b.status === 'inquiry');
       if (typeof window.setBookingModalMode === 'function') {
         window.setBookingModalMode(shouldStartEditable ? 'edit' : 'view');
+      }
+      if (opts?.focusAddons) {
+        if (typeof window.expandAddonsCollapsibleWrapper === 'function') {
+          window.expandAddonsCollapsibleWrapper();
+        }
+        setTimeout(() => {
+          const pendingBtn = Array.from(document.querySelectorAll('#addons-collapsible-wrapper .addon-not-sure-btn.active'))[0];
+          const targetBox = pendingBtn?.closest('.addon-assignee-box, #custom-addon-assignee-box') || document.getElementById('addons-collapsible-wrapper');
+          targetBox?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          const targetInput = targetBox?.querySelector('input[type="text"]');
+          targetInput?.focus();
+        }, 120);
       }
       if (typeof window.syncBookingFormLabels === 'function') window.syncBookingFormLabels();
 
@@ -13086,7 +13570,7 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
               <td class="text-right">$${lineTotal.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</td>
             </tr>
           `;
-        } else if (line.trim() && !line.trim().startsWith('[OwnerPayout:') && !line.trim().startsWith('[AssignedRep:') && !line.trim().startsWith('[Booked By Staff:') && !line.trim().startsWith('[GroupCharter:')) {
+        } else if (line.trim() && !line.trim().startsWith('[OwnerPayout:') && !line.trim().startsWith('[AssignedRep:') && !line.trim().startsWith('[Booked By Staff:') && !line.trim().startsWith('[GroupCharter:') && !line.trim().startsWith('[AddonAssignee:')) {
           otherNotes.push(line);
         }
       });
@@ -13742,11 +14226,15 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
             <span class="text-[10px] text-on-surface-variant">${new Date(n.time).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'})}</span>
           </div>
           <p class="text-on-surface-variant">${n.message}</p>
-          ${n.booking_id ? `
+          ${n.booking_id ? (n.action_type === 'addon_assign_required' ? `
+            <button type="button" onclick="document.getElementById('notif-dropdown')?.classList.add('hidden'); window.openAssignAddonBooking?.('${escapeHtml(String(n.booking_id))}');" class="mt-1 self-start px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[10px] font-bold cursor-pointer">
+              Assign Add-On Person &rarr;
+            </button>
+          ` : `
             <button type="button" onclick="document.getElementById('notif-dropdown')?.classList.add('hidden'); window.openPostCharterSettleFlow?.('${escapeHtml(String(n.booking_id))}');" class="mt-1 self-start px-2.5 py-1 rounded-lg bg-[#0b1528] hover:bg-[#162744] text-white text-[10px] font-bold cursor-pointer">
               Complete &amp; Settle &rarr;
             </button>
-          ` : ''}
+          `) : ''}
         </div>
       `).join('');
     }
@@ -15306,6 +15794,9 @@ document.addEventListener('DOMContentLoaded', () => {
     topPortalBtn.addEventListener('click', async () => {
       if (typeof window.isGroupBookingActive === 'function' && window.isGroupBookingActive()) {
         return window.handleGroupSendPortal();
+      }
+      if (typeof window.validateBookingAddonsAssignees === 'function' && !window.validateBookingAddonsAssignees()) {
+        return;
       }
       let id = document.getElementById('booking-id').value;
       const boatSelect = document.getElementById('book-boat-select');

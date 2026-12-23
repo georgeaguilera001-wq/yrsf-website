@@ -39,14 +39,14 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin/>
   <link rel="preconnect" href="https://udacadmmeyvykiiptsvb.supabase.co"/>
-  <link rel="modulepreload" href="/js/pages/admin-dashboard.js?v=20261223v1315"/>
+  <link rel="modulepreload" href="/js/pages/admin-dashboard.js?v=20261223v1400"/>
   <link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.1/+esm"/>
   <link rel="preload" href="/css/tailwind.css" as="style"/>
   <link rel="stylesheet" href="/css/tailwind.css"/>
   <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&display=swap" rel="stylesheet"/>
   <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400..600,0..1,0&display=block" rel="stylesheet"/>
-  <link rel="stylesheet" href="/css/shared.css"/>
-  <link rel="stylesheet" href="/css/admin.css"/>
+  <link rel="stylesheet" href="/css/shared.css?v=20261223v1400"/>
+  <link rel="stylesheet" href="/css/admin.css?v=20261223v1400"/>
 
   <!-- Critical Anti-FOUC & Premium Splash Screen Styles (Inlined for instant paint before external CSS) -->
   <style id="yrsf-preloader-styles">
@@ -3775,18 +3775,32 @@
             </button>
             
             <div id="addons-collapsible-wrapper" class="hidden mt-3 space-y-2">
+              <datalist id="addon-providers-datalist"></datalist>
               <div class="flex flex-col gap-2" id="dynamic-addons-container">
                 <!-- Populated via JS -->
                 <div class="text-xs text-on-surface-variant animate-pulse">Loading add-ons...</div>
               </div>
               
               <!-- Custom Addon Row -->
-              <div class="flex gap-2 items-center mt-2 p-2 rounded-xl bg-white border border-outline-variant">
-                <span class="material-symbols-outlined text-on-surface-variant text-sm pl-1">add_circle</span>
-                <input type="text" id="custom-addon-name" placeholder="Custom Add-on Name..." class="flex-1 bg-transparent border-none text-xs font-bold text-on-surface focus:ring-0 px-1 py-1 placeholder:text-on-surface-variant/50">
-                <div class="flex items-center gap-1 bg-surface-container-lowest border border-outline-variant rounded-lg px-2 py-1">
-                  <span class="text-on-surface-variant text-xs font-bold">$</span>
-                  <input type="number" id="custom-addon-price" placeholder="0.00" class="w-16 bg-transparent border-none text-xs font-bold font-mono tabular-nums text-on-surface focus:ring-0 p-0 text-right">
+              <div id="custom-addon-row" class="mt-2 p-2.5 rounded-xl bg-white border border-outline-variant space-y-2">
+                <div class="flex gap-2 items-center">
+                  <span class="material-symbols-outlined text-on-surface-variant text-sm pl-1">add_circle</span>
+                  <input type="text" id="custom-addon-name" placeholder="Custom Add-on Name..." class="flex-1 bg-transparent border-none text-xs font-bold text-on-surface focus:ring-0 px-1 py-1 placeholder:text-on-surface-variant/50">
+                  <div class="flex items-center gap-1 bg-surface-container-lowest border border-outline-variant rounded-lg px-2 py-1">
+                    <span class="text-on-surface-variant text-xs font-bold">$</span>
+                    <input type="number" id="custom-addon-price" placeholder="0.00" class="w-16 bg-transparent border-none text-xs font-bold font-mono tabular-nums text-on-surface focus:ring-0 p-0 text-right">
+                  </div>
+                </div>
+                <div id="custom-addon-assignee-box" class="hidden pt-2 border-t border-slate-100">
+                  <label class="block text-[10px] font-extrabold uppercase tracking-wider text-slate-600 mb-1">
+                    Person in Charge of Custom Add-on <span class="text-red-600">*</span>
+                  </label>
+                  <div class="flex flex-wrap sm:flex-nowrap items-center gap-1.5">
+                    <input type="text" id="custom-addon-assignee" list="addon-providers-datalist" placeholder="Who is in charge? (e.g. Carlos / DJ Mike)" class="flex-1 min-w-0 px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold text-slate-900 focus:ring-1 focus:ring-secondary focus:outline-none">
+                    <button type="button" id="custom-addon-not-sure-btn" class="addon-not-sure-btn" data-not-sure="false">
+                      <span>⏳ Not sure yet</span>
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -4195,7 +4209,7 @@
   <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
   <script src="https://unpkg.com/html2pdf.js@0.10.1/dist/html2pdf.bundle.min.js"></script>
   <!-- Admin Module Setup -->
-  <script type="module" src="/js/pages/admin-dashboard.js?v=20261223v1315"></script>
+  <script type="module" src="/js/pages/admin-dashboard.js?v=20261223v1400"></script>
   <script>
     // -- Sidebar Drag-and-Drop Reordering -------------------------------------
     // -- Dynamic Sidebar Menu Editor ------------------------------------------

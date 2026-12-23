@@ -108,7 +108,9 @@ export function initPostCharterAlertController({
   supabase,
   getBookingsCache,
   getOwnerPayoutForBooking,
+  extractBookingAddonsDetails,
   openMarkOwnerPaidModal,
+  openAssignAddonBooking,
   getAdminAuthHeaders,
   showToast,
   onBookingStatusMutated
@@ -130,6 +132,14 @@ export function initPostCharterAlertController({
       return '';
     }
   })();
+  let pendingAddonAssignBookingId = (() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      return params.get('assignAddonBooking') || '';
+    } catch {
+      return '';
+    }
+  })();
 
   // Check push subscription state for banner helper pill
   if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator && 'PushManager' in window) {
@@ -144,16 +154,19 @@ export function initPostCharterAlertController({
     navigator.serviceWorker.addEventListener('message', (event) => {
       const msg = event.data;
       if (msg && msg.type === 'OPEN_POST_CHARTER_SETTLEMENT') {
-        const bId = msg.bookingId || (() => {
+        let settleId = msg.bookingId || '';
+        let addonId = '';
+        if (msg.url) {
           try {
             const u = new URL(msg.url, window.location.origin);
-            return u.searchParams.get('settleBooking') || '';
-          } catch {
-            return '';
-          }
-        })();
-        if (bId) {
-          openBookingSettlementNow(bId);
+            settleId = settleId || u.searchParams.get('settleBooking') || '';
+            addonId = u.searchParams.get('assignAddonBooking') || '';
+          } catch {}
+        }
+        if (addonId) {
+          openAddonAssignmentNow(addonId);
+        } else if (settleId) {
+          openBookingSettlementNow(settleId);
         }
       }
     });
@@ -215,6 +228,39 @@ export function initPostCharterAlertController({
     return list;
   }
 
+  function getUnassignedAddonBookings() {
+    if (typeof extractBookingAddonsDetails !== 'function') return [];
+    const bookings = (typeof getBookingsCache === 'function' ? getBookingsCache() : []) || [];
+    const nowMs = Date.now();
+    const todayMiami = getMiamiClockPartsClient(nowMs).dateStr;
+    const list = [];
+
+    for (const b of bookings) {
+      if (!b || !b.id) continue;
+      if (b.status !== 'confirmed') continue;
+      if (b.booking_date < todayMiami) continue;
+
+      const win = computeClientBookingWindow(b);
+      if (win && nowMs >= win.endTimeMs) continue;
+
+      const details = extractBookingAddonsDetails(b);
+      if (!details || !details.hasUnassignedAddons) continue;
+      if (!details.hasExplicitNotSure && b.booking_date < activatedOnDate) continue;
+
+      list.push({
+        booking: b,
+        isSameDay: b.booking_date === todayMiami,
+        unassignedAddons: details.unassignedAddons
+      });
+    }
+
+    list.sort((a, b) => {
+      if (a.isSameDay !== b.isSameDay) return a.isSameDay ? -1 : 1;
+      return String(a.booking.booking_date || '').localeCompare(String(b.booking.booking_date || ''));
+    });
+    return list;
+  }
+
   function openBookingSettlementNow(bookingId) {
     const bookings = (typeof getBookingsCache === 'function' ? getBookingsCache() : []) || [];
     const found = bookings.find(x => String(x.id) === String(bookingId));
@@ -226,15 +272,37 @@ export function initPostCharterAlertController({
     return false;
   }
 
+  function openAddonAssignmentNow(bookingId) {
+    const bookings = (typeof getBookingsCache === 'function' ? getBookingsCache() : []) || [];
+    const found = bookings.find(x => String(x.id) === String(bookingId));
+    if (!found) return false;
+    if (typeof openAssignAddonBooking === 'function') {
+      openAssignAddonBooking(found.id);
+      return true;
+    }
+    return false;
+  }
+
   function tryConsumeDeepLink() {
-    if (!pendingDeepLinkBookingId) return;
-    if (openBookingSettlementNow(pendingDeepLinkBookingId)) {
-      pendingDeepLinkBookingId = '';
-      try {
-        const cleanUrl = new URL(window.location.href);
-        cleanUrl.searchParams.delete('settleBooking');
-        window.history.replaceState({}, '', cleanUrl.pathname + cleanUrl.search + cleanUrl.hash);
-      } catch {}
+    if (pendingDeepLinkBookingId) {
+      if (openBookingSettlementNow(pendingDeepLinkBookingId)) {
+        pendingDeepLinkBookingId = '';
+        try {
+          const cleanUrl = new URL(window.location.href);
+          cleanUrl.searchParams.delete('settleBooking');
+          window.history.replaceState({}, '', cleanUrl.pathname + cleanUrl.search + cleanUrl.hash);
+        } catch {}
+      }
+    }
+    if (pendingAddonAssignBookingId) {
+      if (openAddonAssignmentNow(pendingAddonAssignBookingId)) {
+        pendingAddonAssignBookingId = '';
+        try {
+          const cleanUrl = new URL(window.location.href);
+          cleanUrl.searchParams.delete('assignAddonBooking');
+          window.history.replaceState({}, '', cleanUrl.pathname + cleanUrl.search + cleanUrl.hash);
+        } catch {}
+      }
     }
   }
 
@@ -302,13 +370,52 @@ export function initPostCharterAlertController({
     } catch {}
   }
 
+  async function clearAddonNotificationsForBooking(bookingId) {
+    try {
+      let localNotifs = [];
+      const rawN = localStorage.getItem('yrsf_admin_notifications');
+      if (rawN && rawN !== 'undefined') localNotifs = JSON.parse(rawN);
+      let changed = false;
+      localNotifs = localNotifs.map(n => {
+        if (n && n.booking_id === bookingId && n.action_type === 'addon_assign_required' && !n.read) {
+          changed = true;
+          return { ...n, read: true };
+        }
+        return n;
+      });
+      if (changed) {
+        localStorage.setItem('yrsf_admin_notifications', JSON.stringify(localNotifs));
+        if (typeof window.updateGlobalNotifications === 'function') {
+          window.updateGlobalNotifications(localNotifs);
+        }
+      }
+      if (supabase) {
+        const { data: currentDb } = await supabase
+          .from('site_settings')
+          .select('value')
+          .eq('key', 'admin_notifications')
+          .maybeSingle();
+        if (Array.isArray(currentDb?.value)) {
+          const updatedDb = currentDb.value.map(n =>
+            (n && n.booking_id === bookingId && n.action_type === 'addon_assign_required') ? { ...n, read: true } : n
+          );
+          await supabase
+            .from('site_settings')
+            .update({ value: updatedDb })
+            .eq('key', 'admin_notifications');
+        }
+      }
+    } catch {}
+  }
+
   function renderBanner() {
     tryConsumeDeepLink();
     const bannerEl = document.getElementById('post-charter-alerts-banner');
     if (!bannerEl) return;
 
     const overdue = getOverdueUnresolvedBookings();
-    if (overdue.length === 0) {
+    const unassignedAddonsList = getUnassignedAddonBookings();
+    if (overdue.length === 0 && unassignedAddonsList.length === 0) {
       bannerEl.classList.add('hidden');
       bannerEl.innerHTML = '';
       return;
@@ -316,7 +423,58 @@ export function initPostCharterAlertController({
 
     const nowMs = Date.now();
     bannerEl.classList.remove('hidden');
-    bannerEl.innerHTML = `
+
+    const hasSameDayAddon = unassignedAddonsList.some(x => x.isSameDay);
+    const addonBannerHtml = unassignedAddonsList.length > 0 ? `
+      <div class="rounded-2xl border-2 ${hasSameDayAddon ? 'border-red-500 bg-red-50' : 'border-amber-300 bg-amber-50'} p-4 shadow-sm ${overdue.length > 0 ? 'mb-3' : ''}">
+        <div class="flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b ${hasSameDayAddon ? 'border-red-200' : 'border-amber-200'}">
+          <div class="flex items-center gap-2.5">
+            <div class="w-9 h-9 rounded-xl ${hasSameDayAddon ? 'bg-red-600' : 'bg-amber-500'} text-white flex items-center justify-center shrink-0">
+              <span class="material-symbols-outlined text-[20px]">${hasSameDayAddon ? 'warning' : 'person_alert'}</span>
+            </div>
+            <div>
+              <h3 class="font-headline text-sm font-extrabold text-slate-900">
+                ${hasSameDayAddon ? '🚨 SAME-DAY URGENT: ' : ''}${unassignedAddonsList.length} Reservation${unassignedAddonsList.length === 1 ? '' : 's'} Need an Add-On Person Assigned
+              </h3>
+              <p class="text-xs ${hasSameDayAddon ? 'text-red-700 font-semibold' : 'text-amber-800'}">
+                Push reminders repeat every 2 hours (and every 1 hour on the day of departure) until someone is assigned to every add-on.
+              </p>
+            </div>
+          </div>
+          ${!isPushSubscribed ? `
+            <button type="button" class="banner-enable-push-shortcut px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 border border-amber-200 text-amber-800 text-xs font-bold flex items-center gap-1.5 shrink-0 cursor-pointer">
+              <span class="material-symbols-outlined text-[15px]">notifications</span> Enable Push Alerts
+            </button>
+          ` : ''}
+        </div>
+        <div class="space-y-2">
+          ${unassignedAddonsList.map(({ booking: b, isSameDay, unassignedAddons }) => `
+            <div class="p-3 rounded-xl bg-white border ${isSameDay ? 'border-red-400' : 'border-amber-200'} flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div class="min-w-0">
+                <div class="flex flex-wrap items-center gap-2 mb-1">
+                  ${isSameDay ? '<span class="px-2 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-extrabold uppercase">DEPARTING TODAY</span>' : ''}
+                  <span class="font-headline font-extrabold text-sm text-slate-900">${escapeHtml(b.boat_name || 'Yacht Charter')}</span>
+                  <span class="text-xs font-semibold text-slate-700">&bull; ${escapeHtml(b.customer_name || 'Guest')}</span>
+                  <span class="font-mono text-xs text-slate-500">${escapeHtml(b.booking_date || '')} @ ${escapeHtml(b.start_time || 'TBD')}</span>
+                </div>
+                <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+                  <span class="font-bold ${isSameDay ? 'text-red-700' : 'text-amber-900'}">Unassigned Add-ons:</span>
+                  ${unassignedAddons.map(a => `<span class="px-2 py-0.5 rounded-md ${isSameDay ? 'bg-red-100 text-red-800 border border-red-300' : 'bg-amber-100 text-amber-950 border border-amber-300'} text-[10.5px] font-bold">${a.qty > 1 ? `${a.qty}× ` : ''}${escapeHtml(a.name)}</span>`).join('')}
+                </div>
+              </div>
+              <div class="shrink-0">
+                <button type="button" data-assign-addon-booking="${escapeHtml(String(b.id))}" class="px-3.5 py-1.5 rounded-xl ${isSameDay ? 'bg-red-600 hover:bg-red-700' : 'bg-[#0b1528] hover:bg-[#162744]'} text-white text-xs font-bold flex items-center gap-1.5 shadow-2xs cursor-pointer">
+                  <span class="material-symbols-outlined text-[15px]">person_add</span>
+                  Assign Person in Charge
+                </button>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    ` : '';
+
+    const overdueBannerHtml = overdue.length > 0 ? `
       <div class="rounded-2xl border border-amber-200 bg-amber-50 p-4 shadow-sm">
         <div class="flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-amber-200">
           <div class="flex items-center gap-2.5">
@@ -391,10 +549,20 @@ export function initPostCharterAlertController({
           }).join('')}
         </div>
       </div>
-    `;
+    ` : '';
+
+    bannerEl.innerHTML = addonBannerHtml + overdueBannerHtml;
 
     bannerEl.querySelector('#banner-enable-push-shortcut')?.addEventListener('click', () => {
       document.getElementById('enable-push-btn')?.click();
+    });
+    bannerEl.querySelectorAll('.banner-enable-push-shortcut').forEach(btn => {
+      btn.addEventListener('click', () => document.getElementById('enable-push-btn')?.click());
+    });
+    bannerEl.querySelectorAll('[data-assign-addon-booking]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        openAddonAssignmentNow(btn.getAttribute('data-assign-addon-booking'));
+      });
     });
 
     bannerEl.querySelectorAll('[data-post-charter-complete]').forEach(btn => {
@@ -450,6 +618,7 @@ export function initPostCharterAlertController({
   return {
     renderBanner,
     clearNotificationsForBooking,
+    clearAddonNotificationsForBooking,
     isBookingPastFinishTime(booking) {
       const win = computeClientBookingWindow(booking);
       return Boolean(win && Date.now() >= win.endTimeMs);

@@ -294,11 +294,15 @@ export function initGroupBookingController({
       const cb = row.querySelector('.addon-cb');
       const qty = row.querySelector('.addon-qty');
       const priceInput = row.querySelector('.addon-price-input');
+      const assigneeInput = row.querySelector('.addon-assignee-input');
+      const notSureBtn = row.querySelector('.addon-not-sure-btn');
       if (cb && cb.checked) {
         arr.push({
           name: cb.dataset.name,
           qty: parseInt(qty?.value, 10) || 1,
-          price: priceInput ? (parseFloat(priceInput.value) || 0) : (parseFloat(cb.dataset.price) || 0)
+          price: priceInput ? (parseFloat(priceInput.value) || 0) : (parseFloat(cb.dataset.price) || 0),
+          assignee: (assigneeInput?.value || '').trim(),
+          notSure: notSureBtn?.dataset.notSure === 'true'
         });
       }
     });
@@ -309,13 +313,32 @@ export function initGroupBookingController({
     document.querySelectorAll('#booking-details-tab .dynamic-addon-row').forEach(row => {
       const cb = row.querySelector('.addon-cb');
       const qty = row.querySelector('.addon-qty');
-      const wrapper = row.querySelector('.flex.items-center.gap-1.opacity-50, .flex.items-center.gap-1.opacity-100');
+      const wrapper = row.querySelector('.addon-qty-wrap');
+      const assigneeBox = row.querySelector('.addon-assignee-box');
+      const assigneeInput = row.querySelector('.addon-assignee-input');
+      const notSureBtn = row.querySelector('.addon-not-sure-btn');
       const found = cb ? (addons || []).find(a => a.name === cb.dataset.name) : null;
       if (cb) cb.checked = Boolean(found);
       if (qty) qty.value = found ? String(found.qty || 1) : '1';
       if (wrapper) {
         wrapper.classList.toggle('opacity-100', Boolean(found));
         wrapper.classList.toggle('opacity-50', !found);
+      }
+      if (assigneeBox) {
+        assigneeBox.classList.toggle('hidden', !found);
+        assigneeBox.classList.remove('addon-assignee-invalid');
+      }
+      const isNotSure = Boolean(found && found.notSure);
+      if (assigneeInput) {
+        assigneeInput.value = (found && !isNotSure) ? (found.assignee || '') : '';
+        assigneeInput.placeholder = isNotSure
+          ? 'Not sure yet (Push reminders active)'
+          : 'Who is in charge? (e.g. Carlos)';
+      }
+      if (notSureBtn) {
+        notSureBtn.dataset.notSure = isNotSure ? 'true' : 'false';
+        notSureBtn.classList.toggle('active', isNotSure);
+        notSureBtn.innerHTML = isNotSure ? '<span>⏳ Not sure yet ✓</span>' : '<span>⏳ Not sure yet</span>';
       }
     });
   }
@@ -347,6 +370,8 @@ export function initGroupBookingController({
     s.addons = readAddonsFromDom();
     s.customAddonName = document.querySelector('#booking-details-tab #custom-addon-name')?.value || '';
     s.customAddonPrice = document.querySelector('#booking-details-tab #custom-addon-price')?.value || '';
+    s.customAddonAssignee = (document.querySelector('#booking-details-tab #custom-addon-assignee')?.value || '').trim();
+    s.customAddonNotSure = document.querySelector('#booking-details-tab #custom-addon-not-sure-btn')?.dataset.notSure === 'true';
     s.notes = document.getElementById('book-notes')?.value || '';
 
     const dVal = document.getElementById('book-date')?.value;
@@ -557,6 +582,26 @@ export function initGroupBookingController({
     if (notesEl) notesEl.value = s.notes || '';
     if (cNameEl) cNameEl.value = s.customAddonName || '';
     if (cPriceEl) cPriceEl.value = s.customAddonPrice || '';
+    const cAssignEl = document.querySelector('#booking-details-tab #custom-addon-assignee');
+    const cNotSureBtn = document.querySelector('#booking-details-tab #custom-addon-not-sure-btn');
+    const cAssignBox = document.querySelector('#booking-details-tab #custom-addon-assignee-box');
+    const hasCustomName = Boolean((s.customAddonName || '').trim());
+    if (cAssignBox) {
+      cAssignBox.classList.toggle('hidden', !hasCustomName);
+      cAssignBox.classList.remove('addon-assignee-invalid');
+    }
+    if (cAssignEl) {
+      cAssignEl.value = (hasCustomName && !s.customAddonNotSure) ? (s.customAddonAssignee || '') : '';
+      cAssignEl.placeholder = s.customAddonNotSure
+        ? 'Not sure yet (Push reminders active)'
+        : 'Who is in charge? (e.g. Carlos / DJ Mike)';
+    }
+    if (cNotSureBtn) {
+      const isNs = Boolean(hasCustomName && s.customAddonNotSure);
+      cNotSureBtn.dataset.notSure = isNs ? 'true' : 'false';
+      cNotSureBtn.classList.toggle('active', isNs);
+      cNotSureBtn.innerHTML = isNs ? '<span>⏳ Not sure yet ✓</span>' : '<span>⏳ Not sure yet</span>';
+    }
     writeAddonsToDom(s.addons);
 
     const restorePricing = () => {
@@ -674,18 +719,61 @@ export function initGroupBookingController({
     renderGroupUI();
   }
 
+  function validateGroupSlotsAddonAssignees(slots) {
+    for (let idx = 0; idx < (slots || []).length; idx++) {
+      const slot = slots[idx];
+      for (const a of (slot.addons || [])) {
+        const hasPerson = Boolean(a.assignee && String(a.assignee).trim());
+        if (!hasPerson && !a.notSure) {
+          return {
+            ok: false,
+            slotIndex: idx,
+            message: `Boat ${idx + 1} (${slot.boatName || 'Yacht'}): Please enter who is in charge of "${a.name}", or select "Not sure yet".`
+          };
+        }
+      }
+      const cName = String(slot.customAddonName || '').trim();
+      if (cName) {
+        const hasCustomPerson = Boolean(slot.customAddonAssignee && String(slot.customAddonAssignee).trim());
+        if (!hasCustomPerson && !slot.customAddonNotSure) {
+          return {
+            ok: false,
+            slotIndex: idx,
+            message: `Boat ${idx + 1} (${slot.boatName || 'Yacht'}): Please enter who is in charge of "${cName}", or select "Not sure yet".`
+          };
+        }
+      }
+    }
+    return { ok: true };
+  }
+
   function buildSpecialRequestsForSlot(slot, slotIndex, totalSlots, repTagToSave, existingBooking = null) {
     const tags = [];
+    const assigneeTags = [];
     (slot.addons || []).forEach(a => {
       const qtyVal = parseInt(a.qty, 10) || 1;
       const lineTotal = (parseFloat(a.price) || 0) * qtyVal;
       const priceStr = lineTotal > 0 ? ` ($${lineTotal.toFixed(2)})` : '';
       tags.push(`[Addon: ${qtyVal}x ${a.name}${priceStr}]`);
+      const cleanWho = a.notSure ? 'NOT_SURE_YET' : (String(a.assignee || '').replace(/[\[\]|]/g, '').trim() || 'NOT_SURE_YET');
+      assigneeTags.push(`[AddonAssignee: ${a.name} | ${cleanWho}]`);
+      if (!a.notSure && cleanWho !== 'NOT_SURE_YET' && typeof window.rememberAddonProviderName === 'function') {
+        window.rememberAddonProviderName(cleanWho);
+      }
     });
     if (slot.customAddonName && String(slot.customAddonName).trim()) {
+      const cName = String(slot.customAddonName).trim();
       const cp = parseFloat(slot.customAddonPrice) || 0;
-      tags.push(`[Custom Addon: ${String(slot.customAddonName).trim()}${cp > 0 ? ` ($${cp.toFixed(2)})` : ''}]`);
+      tags.push(`[Custom Addon: ${cName}${cp > 0 ? ` ($${cp.toFixed(2)})` : ''}]`);
+      const cleanCustomWho = slot.customAddonNotSure
+        ? 'NOT_SURE_YET'
+        : (String(slot.customAddonAssignee || '').replace(/[\[\]|]/g, '').trim() || 'NOT_SURE_YET');
+      assigneeTags.push(`[AddonAssignee: ${cName} | ${cleanCustomWho}]`);
+      if (!slot.customAddonNotSure && cleanCustomWho !== 'NOT_SURE_YET' && typeof window.rememberAddonProviderName === 'function') {
+        window.rememberAddonProviderName(cleanCustomWho);
+      }
     }
+    tags.push(...assigneeTags);
     const disc = parseFloat(slot.discount) || 0;
     if (disc > 0) {
       tags.push(`[Discount: -$${disc.toFixed(2)}]`);
@@ -738,6 +826,18 @@ export function initGroupBookingController({
 
   async function upsertDraftGroupBookings({ requireAllContacts }) {
     snapshotActiveSlot();
+    const addonCheck = validateGroupSlotsAddonAssignees(state.slots);
+    if (!addonCheck.ok) {
+      if (typeof addonCheck.slotIndex === 'number' && addonCheck.slotIndex !== state.activeIdx) {
+        loadSlotIntoForm(addonCheck.slotIndex, { skipSnapshot: true });
+      }
+      if (typeof window.validateBookingAddonsAssignees === 'function') {
+        setTimeout(() => window.validateBookingAddonsAssignees(), 90);
+      } else {
+        showToast(addonCheck.message, 'error', 6000);
+      }
+      return null;
+    }
     const check = validateDistinctBoatContacts(state.slots, { requireAllContacts });
     if (!check.ok) {
       if (typeof check.slotIndex === 'number' && check.slotIndex !== state.activeIdx) {
@@ -999,6 +1099,18 @@ export function initGroupBookingController({
 
   window.handleGroupStripeHoldLink = async () => {
     snapshotActiveSlot();
+    const addonCheck = validateGroupSlotsAddonAssignees(state.slots);
+    if (!addonCheck.ok) {
+      if (typeof addonCheck.slotIndex === 'number' && addonCheck.slotIndex !== state.activeIdx) {
+        loadSlotIntoForm(addonCheck.slotIndex, { skipSnapshot: true });
+      }
+      if (typeof window.validateBookingAddonsAssignees === 'function') {
+        setTimeout(() => window.validateBookingAddonsAssignees(), 90);
+      } else {
+        showToast(addonCheck.message, 'error', 6000);
+      }
+      return;
+    }
     const isCombined = state.linkMode === 'combined';
     const check = validateDistinctBoatContacts(state.slots, { requireAllContacts: !isCombined });
     if (!check.ok) {
@@ -1165,6 +1277,18 @@ export function initGroupBookingController({
 
   window.handleGroupBookingSubmit = async () => {
     snapshotActiveSlot();
+    const addonCheck = validateGroupSlotsAddonAssignees(state.slots);
+    if (!addonCheck.ok) {
+      if (typeof addonCheck.slotIndex === 'number' && addonCheck.slotIndex !== state.activeIdx) {
+        loadSlotIntoForm(addonCheck.slotIndex, { skipSnapshot: true });
+      }
+      if (typeof window.validateBookingAddonsAssignees === 'function') {
+        setTimeout(() => window.validateBookingAddonsAssignees(), 90);
+      } else {
+        showToast(addonCheck.message, 'error', 7000);
+      }
+      return;
+    }
     const status = document.getElementById('book-status')?.value || 'confirmed';
     const paymentMethod = document.getElementById('book-pay-method')?.value || 'none';
     const leadStatus = document.getElementById('book-lead-status')?.value || 'new';
