@@ -722,6 +722,10 @@ a.bg-secondary:hover {
   .sm\:-mt-5 { margin-top: -1.25rem; }
   .sm\:max-w-sm { max-width: 24rem; }
 }
+@media (min-width: 1024px) {
+  .lg\:flex-row { flex-direction: row; }
+  .lg\:items-center { align-items: center; }
+}
 
 /* --- Multi-Boat Group Charter Utilities --- */
 .border-\[\#0b1528\] { border-color: #0b1528; }
@@ -934,6 +938,87 @@ a.bg-secondary:hover {
 .publish-live-trigger {
   cursor: pointer;
 }
+
+/* --- Organized Executive Dashboard Hub --- */
+.dash-kpi-card {
+  background-color: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  padding: 18px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+  transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+}
+.dash-kpi-card:hover {
+  transform: translateY(-2px);
+  border-color: #7dd3fc;
+  box-shadow: 0 8px 20px -8px rgba(15, 23, 42, 0.12);
+}
+
+.dash-hero-glass-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 15px;
+  border-radius: 12px;
+  background-color: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease;
+}
+.dash-hero-glass-btn:hover {
+  background-color: rgba(255, 255, 255, 0.18);
+  border-color: rgba(56, 189, 248, 0.45);
+}
+
+.dash-tab-count-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 19px;
+  padding: 0 6px;
+  border-radius: 9999px;
+  font-size: 10.5px;
+  font-weight: 800;
+  background-color: #e2e8f0;
+  color: #334155;
+}
+.settings-tab-btn.active .dash-tab-count-pill {
+  background-color: rgba(56, 189, 248, 0.22);
+  color: #7dd3fc;
+}
+
+.dash-subfilter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #475569;
+  background-color: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.dash-subfilter-pill:hover {
+  background-color: #e2e8f0;
+  color: #0f172a;
+}
+.dash-subfilter-pill.active {
+  background-color: #0284c7;
+  border-color: #0284c7;
+  color: #ffffff;
+}
+
 
 
 

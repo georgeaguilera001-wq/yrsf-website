@@ -1228,6 +1228,14 @@ return; // Redirect in progress
 
         // Update counts
         if (badgeEl) badgeEl.textContent = list.length;
+        const kpiInqEl = document.getElementById('stat-open-inquiries');
+        if (kpiInqEl) kpiInqEl.textContent = String(list.length);
+        const kpiInqSubEl = document.getElementById('stat-inquiries-sub');
+        if (kpiInqSubEl) {
+          kpiInqSubEl.textContent = list.length > 0 ? `${list.length} Awaiting Follow-Up` : 'All Leads Answered';
+        }
+        window.__dashOpenInquiriesCount = list.length;
+        if (typeof window.refreshDashboardOpsTabBadge === 'function') window.refreshDashboardOpsTabBadge();
         if (notifBadge) {
           notifBadge.textContent = list.length;
           notifBadge.classList.toggle('hidden', list.length === 0);
@@ -1416,12 +1424,53 @@ return; // Redirect in progress
     }
   }
 
-  // ─── Dashboard ──────────────────────────────────────
+  // ─── Dashboard Workspaces, Live KPIs & Greeting ─────────────────────
+  const ACTIVE_DASH_TAB_KEY = 'yrsf_active_dashboard_tab';
+  let currentDashboardTab = sessionStorage.getItem(ACTIVE_DASH_TAB_KEY) || 'operations';
+
+  window.refreshDashboardOpsTabBadge = function() {
+    const opsBadge = document.getElementById('dash-tab-ops-badge');
+    if (!opsBadge) return;
+    const upCount = Number(window.__dashUpcomingChartersCount || 0);
+    const inqCount = Number(window.__dashOpenInquiriesCount || 0);
+    opsBadge.textContent = String(upCount + inqCount);
+  };
+
+  window.switchDashboardTab = function(tabId) {
+    const validTabs = ['operations', 'timeclock', 'reputation', 'all'];
+    const targetTab = validTabs.includes(tabId) ? tabId : 'operations';
+    currentDashboardTab = targetTab;
+    sessionStorage.setItem(ACTIVE_DASH_TAB_KEY, targetTab);
+
+    document.querySelectorAll('[data-dash-tab]').forEach(btn => {
+      const isMatch = btn.getAttribute('data-dash-tab') === targetTab;
+      btn.classList.toggle('active', isMatch);
+    });
+
+    document.querySelectorAll('[data-dash-panel]').forEach(panel => {
+      const grp = panel.getAttribute('data-dash-panel');
+      const visible = targetTab === 'all' || grp === targetTab;
+      panel.classList.toggle('hidden', !visible);
+    });
+  };
+
+  window.switchDashboardTab(currentDashboardTab);
+
   async function loadDashboard() {
     try {
-      // ── Greeting (instant synchronous paint) ──────────────────────────────
+      // ── Greeting & Live Date (instant synchronous paint) ──────────────────
       const greetingEl = document.getElementById('dashboard-greeting');
       const quoteEl    = document.getElementById('dashboard-quote');
+      const liveDateEl = document.getElementById('dashboard-live-date');
+
+      if (liveDateEl) {
+        liveDateEl.textContent = new Date().toLocaleDateString('en-US', {
+          weekday: 'short',
+          month: 'short',
+          day: 'numeric',
+          year: 'numeric'
+        });
+      }
 
       if (greetingEl) {
         const fullName = user?.user_metadata?.full_name
@@ -5489,6 +5538,16 @@ EXTRACTION RULES:
       const activeStaffIds = new Set((openCards || []).map(c => c.staff_id));
 
       if (workingBadge) workingBadge.textContent = `${activeStaffIds.size} On Duty`;
+      const kpiOnDutyEl = document.getElementById('stat-staff-onduty');
+      if (kpiOnDutyEl) kpiOnDutyEl.textContent = String(activeStaffIds.size);
+      const kpiStaffSub = document.getElementById('stat-staff-sub');
+      if (kpiStaffSub) {
+        kpiStaffSub.textContent = activeStaffIds.size > 0
+          ? `${activeStaffIds.size} Clocked In Now`
+          : 'View Live Timeclock';
+      }
+      const tabOnDutyBadge = document.getElementById('dash-tab-onduty-badge');
+      if (tabOnDutyBadge) tabOnDutyBadge.textContent = String(activeStaffIds.size);
 
       if (!users || users.length === 0) {
         grid.innerHTML = `<div class="col-span-full text-center py-4 text-xs text-on-surface-variant">No staff members found. Add staff in the Staff section.</div>`;
@@ -11528,36 +11587,73 @@ EXTRACTION RULES:
     }
   }
 
+  let currentDashScheduleFilter = 'all';
+
+  window.setDashboardScheduleFilter = function(filterId) {
+    const valid = ['all', 'today', 'week', 'urgent'];
+    currentDashScheduleFilter = valid.includes(filterId) ? filterId : 'all';
+    document.querySelectorAll('[data-dash-sched-filter]').forEach(btn => {
+      btn.classList.toggle('active', btn.getAttribute('data-dash-sched-filter') === currentDashScheduleFilter);
+    });
+    renderDashboardUpcomingReservations();
+  };
+
   function renderDashboardUpcomingReservations() {
     const container = document.getElementById('dashboard-upcoming-reservations');
-    if (!container) return;
-    
-    if (!bookingsCache || bookingsCache.length === 0) {
-      container.innerHTML = `<div class="text-center py-6 text-on-surface-variant font-label text-sm">No upcoming reservations.</div>`;
-      return;
-    }
-
     const now = new Date();
     const todayStr = now.toLocaleDateString('sv-SE');
+    const weekOut = new Date(now);
+    weekOut.setDate(weekOut.getDate() + 7);
+    const weekOutStr = weekOut.toLocaleDateString('sv-SE');
 
-    // Filter to future or today's bookings, not cancelled, not inquiries
-    const upcoming = bookingsCache.filter(b => {
+    const allUpcoming = (bookingsCache || []).filter(b => {
       if (b.status === 'cancelled' || b.status === 'inquiry') return false;
       if (b.booking_date < todayStr) return false;
       return true;
     }).sort((a, b) => {
-      // Sort by date then time
       if (a.booking_date !== b.booking_date) return a.booking_date.localeCompare(b.booking_date);
       return (a.start_time || '').localeCompare(b.start_time || '');
     });
 
+    const todayCount = allUpcoming.filter(b => b.booking_date === todayStr && b.status !== 'completed').length;
+    const kpiUpcomingEl = document.getElementById('stat-upcoming-charters');
+    if (kpiUpcomingEl) kpiUpcomingEl.textContent = String(allUpcoming.length);
+    const kpiTodaySubEl = document.getElementById('stat-today-charters');
+    if (kpiTodaySubEl) {
+      kpiTodaySubEl.textContent = todayCount > 0 ? `${todayCount} Departing Today` : 'Confirmed Schedule';
+    }
+    window.__dashUpcomingChartersCount = allUpcoming.length;
+    if (typeof window.refreshDashboardOpsTabBadge === 'function') window.refreshDashboardOpsTabBadge();
+
+    if (!container) return;
+
+    const upcoming = allUpcoming.filter(b => {
+      if (currentDashScheduleFilter === 'today') return b.booking_date === todayStr;
+      if (currentDashScheduleFilter === 'week') return b.booking_date >= todayStr && b.booking_date <= weekOutStr;
+      if (currentDashScheduleFilter === 'urgent') {
+        if (b.status === 'completed') return false;
+        const info = extractBookingAddonsDetails(b);
+        return Boolean(info && info.hasUnassignedAddons);
+      }
+      return true;
+    });
+
+    const countPill = document.getElementById('dash-upcoming-count-pill');
+    if (countPill) countPill.textContent = String(upcoming.length);
+
     if (upcoming.length === 0) {
-      container.innerHTML = `<div class="text-center py-6 text-on-surface-variant font-label text-sm">No upcoming reservations.</div>`;
+      const emptyLabels = {
+        all: 'No upcoming reservations.',
+        today: 'No charters scheduled to depart today.',
+        week: 'No charters scheduled in the next 7 days.',
+        urgent: 'All upcoming charter add-ons have an assigned person in charge!'
+      };
+      container.innerHTML = `<div class="text-center py-6 text-on-surface-variant font-label text-sm">${emptyLabels[currentDashScheduleFilter] || 'No upcoming reservations.'}</div>`;
       return;
     }
 
-    // Limit to top 10 to avoid overflowing dashboard
-    const displayList = upcoming.slice(0, 10);
+    // Limit to top 12 to avoid overflowing dashboard
+    const displayList = upcoming.slice(0, 12);
 
     container.innerHTML = displayList.map(b => {
       const isToday = b.booking_date === todayStr;
@@ -15796,34 +15892,86 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
   };
 
   // ─── 6. Reviews Manager Section ──────────────────────────────────────────
+  let currentReviewsFilter = 'pending';
+  let reviewsCacheList = [];
+
+  function setReviewsFilterUI(filterVal) {
+    currentReviewsFilter = filterVal;
+    const btnMap = {
+      pending: document.getElementById('reviews-filter-pending'),
+      approved: document.getElementById('reviews-filter-approved'),
+      all: document.getElementById('reviews-filter-all')
+    };
+    Object.entries(btnMap).forEach(([key, btn]) => {
+      if (!btn) return;
+      btn.className = key === filterVal
+        ? 'px-2.5 py-1 bg-secondary text-on-secondary rounded-lg text-xs font-bold shadow-2xs cursor-pointer'
+        : 'px-2.5 py-1 text-slate-600 rounded-lg text-xs font-bold hover:text-slate-900 transition-colors cursor-pointer';
+    });
+    renderReviewsModerationList();
+  }
+
+  function renderReviewsModerationList() {
+    const listEl = document.getElementById('reviews-list');
+    if (!listEl) return;
+
+    const pendingCount = reviewsCacheList.filter(r => (r.status || 'pending') === 'pending').length;
+    const revBadge = document.getElementById('dash-tab-reviews-badge');
+    if (revBadge) {
+      revBadge.textContent = String(pendingCount);
+      revBadge.classList.toggle('hidden', pendingCount === 0);
+    }
+
+    const filtered = reviewsCacheList.filter(r => {
+      const st = (r.status || 'pending').toLowerCase();
+      if (currentReviewsFilter === 'pending') return st === 'pending';
+      if (currentReviewsFilter === 'approved') return st === 'approved';
+      return true;
+    });
+
+    if (filtered.length === 0) {
+      const emptyMsg = currentReviewsFilter === 'pending'
+        ? 'No customer reviews waiting for moderation.'
+        : currentReviewsFilter === 'approved'
+          ? 'No approved customer reviews yet.'
+          : 'No customer reviews submitted yet.';
+      listEl.innerHTML = `<p class="text-center text-slate-400 py-8 text-sm font-medium">${emptyMsg}</p>`;
+      return;
+    }
+
+    listEl.innerHTML = filtered.map(r => {
+      const st = (r.status || 'pending').toLowerCase();
+      return `
+        <div class="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-xs hover:shadow-md transition-all flex items-center justify-between gap-4">
+          <div>
+            <div class="flex items-center gap-2 mb-1">
+              <span class="font-bold text-slate-900">${escapeHtml(r.customer_name || 'Guest')}</span>
+              <span class="text-amber-500 font-mono tabular-nums font-bold text-xs">★ ${escapeHtml(String(r.rating || 5))} / 5</span>
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider border ${st === 'approved' ? 'bg-emerald-50 text-emerald-700 border-emerald-200/80' : 'bg-amber-50 text-amber-800 border-amber-200/80'}">${escapeHtml(st.toUpperCase())}</span>
+            </div>
+            <p class="text-sm text-slate-600 italic">"${escapeHtml(r.review_text || '')}"</p>
+            <p class="text-xs font-medium text-slate-400 mt-1">Yacht: ${escapeHtml(r.boat_name || 'Fleet Yacht')}</p>
+          </div>
+          <div class="flex gap-2 shrink-0">
+            ${st !== 'approved' ? `<button onclick="reviewAction('${r.id}', 'approved')" class="px-3 py-1.5 bg-emerald-600 text-white rounded-lg text-xs font-bold hover:bg-emerald-700 transition-colors shadow-2xs cursor-pointer">Approve</button>` : ''}
+            ${st !== 'rejected' ? `<button onclick="reviewAction('${r.id}', 'rejected')" class="px-3 py-1.5 bg-red-600 text-white rounded-lg text-xs font-bold hover:bg-red-700 transition-colors shadow-2xs cursor-pointer">Reject</button>` : ''}
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  document.getElementById('reviews-filter-pending')?.addEventListener('click', () => setReviewsFilterUI('pending'));
+  document.getElementById('reviews-filter-approved')?.addEventListener('click', () => setReviewsFilterUI('approved'));
+  document.getElementById('reviews-filter-all')?.addEventListener('click', () => setReviewsFilterUI('all'));
+
   window.initReviewsSection = async function() {
     const listEl = document.getElementById('reviews-list');
     if (!listEl) return;
 
     const { data: reviews } = await supabase.from('reviews').select('*').order('created_at', { ascending: false });
-    const items = reviews || [];
-
-    if (items.length === 0) {
-      listEl.innerHTML = `<p class="text-center text-slate-400 py-8 text-sm font-medium">No customer reviews waiting for moderation.</p>`;
-    } else {
-      listEl.innerHTML = items.map(r => `
-        <div class="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-xs hover:shadow-md transition-all flex items-center justify-between gap-4">
-          <div>
-            <div class="flex items-center gap-2 mb-1">
-              <span class="font-bold text-slate-900">${r.customer_name}</span>
-              <span class="text-amber-500 font-mono tabular-nums font-bold text-xs">★ ${r.rating} / 5</span>
-              <span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider border ${r.status === 'approved' ? 'bg-emerald-50 text-emerald-700 border-emerald-200/80' : 'bg-amber-50 text-amber-800 border-amber-200/80'}">${r.status.toUpperCase()}</span>
-            </div>
-            <p class="text-sm text-slate-600 italic">"${r.review_text}"</p>
-            <p class="text-xs font-medium text-slate-400 mt-1">Yacht: ${r.boat_name || 'Fleet Yacht'}</p>
-          </div>
-          <div class="flex gap-2 shrink-0">
-            <button onclick="reviewAction('${r.id}', 'approved')" class="px-3 py-1.5 bg-emerald-600 text-white rounded-lg text-xs font-bold hover:bg-emerald-700 transition-colors shadow-2xs">Approve</button>
-            <button onclick="reviewAction('${r.id}', 'rejected')" class="px-3 py-1.5 bg-red-600 text-white rounded-lg text-xs font-bold hover:bg-red-700 transition-colors shadow-2xs">Reject</button>
-          </div>
-        </div>
-      `).join('');
-    }
+    reviewsCacheList = reviews || [];
+    renderReviewsModerationList();
   };
 
   window.reviewAction = async function(id, status) {
