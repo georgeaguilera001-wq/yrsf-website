@@ -101,6 +101,14 @@
                          "destination":  "/api/checkout?__receipt=1"
                      },
                      {
+                         "source":  "/api/confirmation-pdf",
+                         "destination":  "/api/checkout?__receipt=1&format=pdf"
+                     },
+                     {
+                         "source":  "/confirmation/:file",
+                         "destination":  "/api/checkout?__receipt=1&format=pdf&file=:file"
+                     },
+                     {
                          "source":  "/api/post-charter-reminders",
                          "destination":  "/api/push-subscribe?action=check_reminders"
                      }

@@ -200,3 +200,27 @@ export async function deleteAdminSavedQuote(id, { supabase } = {}) {
   }
   return Array.isArray(data.quotes) ? data.quotes : [];
 }
+
+export async function sendAdminQuoSms(
+  { toPhone, content, bookingId = '', attachPdf = false, pdfUrl = '' } = {},
+  { supabase } = {}
+) {
+  const headers = await buildAdminHeaders(supabase, true);
+  const res = await fetch('/api/scrape-images?action=send_quo_sms', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      action: 'send_quo_sms',
+      toPhone,
+      content,
+      bookingId,
+      attachPdf,
+      pdfUrl
+    })
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || `Failed to send Quo SMS (${res.status}).`);
+  }
+  return data;
+}

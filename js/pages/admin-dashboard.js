@@ -28,8 +28,9 @@ import {
   listAdminDropboxFolder,
   downloadAdminDropboxFile,
   getAdminSecretsStatus,
-  saveAdminSecrets
-} from '../services/admin-ai-cloud.js?v=20261216v1330';
+  saveAdminSecrets,
+  sendAdminQuoSms
+} from '../services/admin-ai-cloud.js?v=20261223v1515';
 import {
   initQuotePdfBuilder,
   openPrintQuoteFallback,
@@ -14389,6 +14390,30 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
     win.document.close();
   };
 
+  function formatOutboundConfirmationTextWithPdf(messageText, pdfUrl, shouldAttachPdf = true) {
+    let text = String(messageText || '').trim();
+    const cleanPdf = String(pdfUrl || '').trim();
+    if (!cleanPdf) return text;
+
+    if (shouldAttachPdf) {
+      const legacyRx = /https?:\/\/(?:www\.)?sfyachtrentals\.com\/api\/receipt\?(?:booking_)?id=[^\s)]+/gi;
+      if (legacyRx.test(text)) {
+        return text.replace(legacyRx, cleanPdf);
+      }
+      if (text.includes(cleanPdf) || /\/confirmation\/[^\s]+\.pdf/i.test(text)) {
+        return text;
+      }
+      return text ? `${text}\n\n📄 Confirmation PDF: ${cleanPdf}` : `📄 Confirmation PDF: ${cleanPdf}`;
+    }
+
+    // If user unchecked "Attach Confirmation PDF", strip the PDF attachment line cleanly
+    return text
+      .replace(/\n*(?:📄\s*)?(?:Official\s+)?(?:Confirmation\s+PDF|Itemized\s+Receipt|Official\s+Receipt)\s*:\s*https?:\/\/[^\s]+\/confirmation\/[^\s]+\.pdf/gi, '')
+      .replace(/https?:\/\/[^\s]+\/confirmation\/[^\s]+\.pdf/gi, '')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  }
+
   window.openMessagePreview = async (id) => {
     if (!bookingsCache || bookingsCache.length === 0) await loadBookings();
     if (!fleetCache || fleetCache.length === 0) await loadFleet();
@@ -14398,12 +14423,16 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
     }
     if (!b) return;
     
-    const receiptUrl = `https://sfyachtrentals.com/api/receipt?id=${b.id}`;
+    const publicPdfUrl = `https://www.sfyachtrentals.com/confirmation/${encodeURIComponent(b.id)}.pdf`;
+    const localPreviewPdfUrl = `/confirmation/${encodeURIComponent(b.id)}.pdf`;
+    const invoiceCode = String(b.id || '').slice(0, 8).toUpperCase() || 'CONF';
+    const pdfFileName = `YRSF-Charter-Confirmation-${invoiceCode}.pdf`;
+    const receiptUrl = publicPdfUrl;
 
     const settings = await getAllSettings();
     let customerTemplate = settings.whatsapp_booking_template?.value;
     if (!customerTemplate) {
-      customerTemplate = "Hi {customer_name}! Your charter booking aboard {boat_name} on {date} at {time} is confirmed! Departure Location: {address}. Itemized Receipt: {receipt_url} We look forward to welcoming you aboard.";
+      customerTemplate = "Hi {customer_name}! Your charter booking aboard {boat_name} on {date} at {time} is confirmed! Departure Location: {address}.\n\n📄 Confirmation PDF: {receipt_url}\n\nWe look forward to welcoming you aboard!";
     }
 
     const defaultCaptainTemplate = `🛥️ BOAT Name : {boat_name}
@@ -14478,10 +14507,14 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
         .replace(/{total}|{price}/gi, totalFormatted)
         .replace(/{addons}|{add_on_activities}/gi, addOnActivities)
         .replace(/{address}/gi, finalAddress)
-        .replace(/{receipt_url}|{invoice_url}/gi, receiptUrl);
+        .replace(/{receipt_url}|{invoice_url}|{confirmation_pdf}/gi, receiptUrl);
     };
 
-    const defaultCustomerMsg = applyReplacements(customerTemplate, true);
+    const defaultCustomerMsg = formatOutboundConfirmationTextWithPdf(
+      applyReplacements(customerTemplate, true),
+      publicPdfUrl,
+      true
+    );
     const defaultCaptainMsg = applyReplacements(captainTemplate, false);
 
     const modal = document.getElementById('message-preview-modal');
@@ -14495,8 +14528,22 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
     const btnCopy = document.getElementById('btn-copy-message');
     const btnSendWhatsApp = document.getElementById('btn-send-whatsapp');
     const btnSendQuo = document.getElementById('btn-send-quo');
+    const pdfCard = document.getElementById('preview-pdf-attachment-card');
+    const attachPdfCb = document.getElementById('preview-attach-pdf-cb');
+    const pdfFileNameEl = document.getElementById('preview-pdf-filename');
+    const btnPreviewPdf = document.getElementById('btn-preview-confirmation-pdf');
+    const btnDownloadPdf = document.getElementById('btn-download-confirmation-pdf');
+    const btnShareNativePdf = document.getElementById('btn-share-native-pdf-sms');
 
     if (!modal || !textArea) return;
+
+    if (attachPdfCb) attachPdfCb.checked = true;
+    if (pdfFileNameEl) pdfFileNameEl.textContent = pdfFileName;
+    if (btnPreviewPdf) btnPreviewPdf.href = localPreviewPdfUrl;
+    if (btnDownloadPdf) {
+      btnDownloadPdf.href = `${localPreviewPdfUrl}?download=1`;
+      btnDownloadPdf.setAttribute('download', pdfFileName);
+    }
 
     let activeTab = 'customer';
     let draftCustomer = defaultCustomerMsg;
@@ -14504,6 +14551,19 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
 
     if (subTitle) {
       subTitle.textContent = `${boatName} • ${bookingDate || 'Charter'} • ${fullName || 'Guest'}`;
+    }
+
+    if (attachPdfCb) {
+      attachPdfCb.onchange = () => {
+        if (activeTab === 'customer') {
+          draftCustomer = formatOutboundConfirmationTextWithPdf(textArea.value, publicPdfUrl, attachPdfCb.checked);
+          textArea.value = draftCustomer;
+          const btnSendQuoText = document.getElementById('btn-send-quo-text');
+          if (btnSendQuoText) {
+            btnSendQuoText.textContent = attachPdfCb.checked ? 'Send SMS + PDF (Quo)' : 'Send via Quo SMS';
+          }
+        }
+      };
     }
 
     const syncUI = () => {
@@ -14514,15 +14574,19 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
         if (tabCustomer) tabCustomer.className = 'flex-1 py-2 px-3 rounded-lg font-label text-xs font-bold flex items-center justify-center gap-2 transition-all bg-secondary text-on-secondary shadow-sm cursor-pointer';
         if (tabCaptain) tabCaptain.className = 'flex-1 py-2 px-3 rounded-lg font-label text-xs font-bold flex items-center justify-center gap-2 transition-all text-on-surface-variant hover:text-on-surface cursor-pointer';
         if (label) label.textContent = 'Customer Confirmation Message (Editable)';
-        if (note) note.textContent = 'This message has been auto-generated from your Booking Confirmation Template settings.';
+        if (note) note.textContent = 'Auto-generated from your Booking Confirmation Template settings with Official Confirmation PDF attached.';
+        if (pdfCard) pdfCard.classList.remove('hidden');
         textArea.value = draftCustomer;
-        if (btnSendQuoText) btnSendQuoText.textContent = 'Send via Quo SMS';
+        if (btnSendQuoText) {
+          btnSendQuoText.textContent = (!attachPdfCb || attachPdfCb.checked) ? 'Send SMS + PDF (Quo)' : 'Send via Quo SMS';
+        }
         if (btnSendWhatsAppText) btnSendWhatsAppText.textContent = 'Send to Customer';
       } else {
         if (tabCustomer) tabCustomer.className = 'flex-1 py-2 px-3 rounded-lg font-label text-xs font-bold flex items-center justify-center gap-2 transition-all text-on-surface-variant hover:text-on-surface cursor-pointer';
         if (tabCaptain) tabCaptain.className = 'flex-1 py-2 px-3 rounded-lg font-label text-xs font-bold flex items-center justify-center gap-2 transition-all bg-secondary text-on-secondary shadow-sm cursor-pointer';
         if (label) label.textContent = 'Captain Confirmation Message (Editable)';
         if (note) note.textContent = 'This message is formatted for the boat captain/crew. You can add extra details or notes in Additional Information before sending.';
+        if (pdfCard) pdfCard.classList.add('hidden');
         textArea.value = draftCaptain;
         if (btnSendQuoText) btnSendQuoText.textContent = 'Send to Captain (SMS)';
         if (btnSendWhatsAppText) btnSendWhatsAppText.textContent = 'Send to Captain';
@@ -14557,7 +14621,8 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
     if (btnReset) {
       btnReset.onclick = () => {
         if (activeTab === 'customer') {
-          draftCustomer = defaultCustomerMsg;
+          const shouldAttach = !attachPdfCb || attachPdfCb.checked;
+          draftCustomer = formatOutboundConfirmationTextWithPdf(defaultCustomerMsg, publicPdfUrl, shouldAttach);
           textArea.value = draftCustomer;
           showToast('Customer message reset to default.', 'info');
         } else {
@@ -14568,12 +14633,59 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
       };
     }
 
+    if (btnShareNativePdf) {
+      const newBtnSharePdf = btnShareNativePdf.cloneNode(true);
+      btnShareNativePdf.parentNode.replaceChild(newBtnSharePdf, btnShareNativePdf);
+      newBtnSharePdf.onclick = async () => {
+        const origHtml = newBtnSharePdf.innerHTML;
+        newBtnSharePdf.disabled = true;
+        newBtnSharePdf.innerHTML = '<span class="admin-spinner w-3.5 h-3.5 border-white"></span> Preparing PDF...';
+        try {
+          const msgForShare = formatOutboundConfirmationTextWithPdf(textArea.value, publicPdfUrl, false) || textArea.value;
+          const pdfRes = await fetch(localPreviewPdfUrl, { cache: 'no-store' });
+          if (!pdfRes.ok) throw new Error(`Could not generate PDF (${pdfRes.status})`);
+          const pdfBlob = await pdfRes.blob();
+          const pdfFile = new File([pdfBlob], pdfFileName, { type: 'application/pdf' });
+
+          if (navigator.canShare && navigator.canShare({ files: [pdfFile] })) {
+            await navigator.share({
+              title: `Charter Confirmation — ${boatName}`,
+              text: msgForShare,
+              files: [pdfFile]
+            });
+            showToast('Shared confirmation text + PDF attachment!', 'success');
+          } else {
+            await navigator.clipboard.writeText(formatOutboundConfirmationTextWithPdf(textArea.value, publicPdfUrl, true)).catch(() => {});
+            const dlUrl = URL.createObjectURL(pdfBlob);
+            const a = document.createElement('a');
+            a.href = dlUrl;
+            a.download = pdfFileName;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(dlUrl), 5000);
+            showToast('Confirmation PDF downloaded & message copied — ready to attach!', 'success');
+          }
+        } catch (err) {
+          if (err && err.name !== 'AbortError') {
+            showToast('Error preparing Confirmation PDF: ' + (err.message || err), true);
+          }
+        } finally {
+          newBtnSharePdf.disabled = false;
+          newBtnSharePdf.innerHTML = origHtml;
+        }
+      };
+    }
+
     // Refresh action buttons to clean previous event bindings
     if (btnCopy) {
       const newBtnCopy = btnCopy.cloneNode(true);
       btnCopy.parentNode.replaceChild(newBtnCopy, btnCopy);
       newBtnCopy.onclick = () => {
-        const currentVal = textArea.value;
+        const shouldAttach = activeTab === 'customer' && (!attachPdfCb || attachPdfCb.checked);
+        const currentVal = activeTab === 'customer'
+          ? formatOutboundConfirmationTextWithPdf(textArea.value, publicPdfUrl, shouldAttach)
+          : textArea.value;
         navigator.clipboard.writeText(currentVal).then(() => {
           showToast((activeTab === 'captain' ? 'Captain' : 'Customer') + ' confirmation message copied to clipboard!', 'success');
         }).catch(() => {
@@ -14588,15 +14700,17 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
       const newBtnWhatsApp = btnSendWhatsApp.cloneNode(true);
       btnSendWhatsApp.parentNode.replaceChild(newBtnWhatsApp, btnSendWhatsApp);
       newBtnWhatsApp.onclick = () => {
-        const currentVal = textArea.value;
         if (activeTab === 'customer') {
           if (!b.customer_phone) {
             showToast('No phone number recorded for customer.', true);
             return;
           }
+          const shouldAttach = !attachPdfCb || attachPdfCb.checked;
+          const currentVal = formatOutboundConfirmationTextWithPdf(textArea.value, publicPdfUrl, shouldAttach);
           const cleanPhone = b.customer_phone.replace(/[^0-9]/g, '');
           window.open(`https://wa.me/${cleanPhone}?text=${encodeURIComponent(currentVal)}`, '_blank');
         } else {
+          const currentVal = textArea.value;
           const captPhone = prompt('Enter captain/crew phone number (or leave blank to select chat/group in WhatsApp):', '');
           if (captPhone === null) return;
           if (captPhone.trim()) {
@@ -14613,17 +14727,27 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
       const newBtnQuo = btnSendQuo.cloneNode(true);
       btnSendQuo.parentNode.replaceChild(newBtnQuo, btnSendQuo);
       newBtnQuo.onclick = async () => {
-        const currentVal = textArea.value;
         if (activeTab === 'customer') {
           if (!b.customer_phone) {
             showToast('No phone number recorded for this booking.', true);
             return;
           }
-          await window.sendQuoSMS(b.customer_phone, currentVal);
+          const shouldAttach = !attachPdfCb || attachPdfCb.checked;
+          const currentVal = formatOutboundConfirmationTextWithPdf(textArea.value, publicPdfUrl, shouldAttach);
+          await window.sendQuoSMS(b.customer_phone, currentVal, {
+            bookingId: b.id,
+            attachPdf: shouldAttach,
+            pdfUrl: shouldAttach ? publicPdfUrl : '',
+            buttonEl: newBtnQuo
+          });
         } else {
+          const currentVal = textArea.value;
           const captPhone = prompt('Enter captain or crew phone number to send SMS via Quo:');
           if (!captPhone || !captPhone.trim()) return;
-          await window.sendQuoSMS(captPhone.trim(), currentVal);
+          await window.sendQuoSMS(captPhone.trim(), currentVal, {
+            attachPdf: false,
+            buttonEl: newBtnQuo
+          });
         }
       };
     }
@@ -15497,53 +15621,41 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
     showToast('Quo Settings saved successfully!', 'success');
   };
 
-  window.sendQuoSMS = async function(toPhone, message) {
-    const settings = await getAllSettings();
-    const apiKey = settings.quo_api_key?.value;
-    const fromPhone = settings.quo_phone?.value;
-
-    if (!apiKey || !fromPhone) {
-      showToast('Quo API Key or From Phone missing! Please configure in Settings.', true);
-      return false;
-    }
-
-    // Format phone numbers (ensure starting with '+')
-    let cleanTo = toPhone.replace(/[^0-9+]/g, '');
-    if (!cleanTo.startsWith('+')) cleanTo = '+' + (cleanTo.length === 10 ? '1' : '') + cleanTo;
-    
-    let cleanFrom = fromPhone.replace(/[^0-9+]/g, '');
-    if (!cleanFrom.startsWith('+')) cleanFrom = '+' + (cleanFrom.length === 10 ? '1' : '') + cleanFrom;
-
+  window.sendQuoSMS = async function(toPhone, message, opts = {}) {
+    const btn = opts.buttonEl || document.getElementById('btn-send-quo');
+    const originalText = btn ? btn.innerHTML : '';
     try {
-      const btn = document.getElementById('btn-send-quo');
-      const originalText = btn ? btn.innerHTML : '';
-      if (btn) btn.innerHTML = '<span class="admin-spinner w-4 h-4 mr-2"></span> Sending...';
-      
-      const response = await fetch('https://api.openphone.com/v1/messages', {
-        method: 'POST',
-        headers: {
-          'Authorization': apiKey,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          from: cleanFrom,
-          to: [cleanTo],
-          content: message
-        })
-      });
-
-      if (btn) btn.innerHTML = originalText;
-
-      if (!response.ok) {
-        const errData = await response.json().catch(() => ({}));
-        throw new Error(errData.message || response.statusText || 'Unknown Quo API error');
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<span class="admin-spinner w-4 h-4 mr-2"></span> Sending...';
       }
 
-      showToast('Message sent successfully via Quo!', 'success');
+      const result = await sendAdminQuoSms(
+        {
+          toPhone,
+          content: message,
+          bookingId: opts.bookingId || '',
+          attachPdf: Boolean(opts.attachPdf),
+          pdfUrl: opts.pdfUrl || ''
+        },
+        { supabase }
+      );
+
+      showToast(
+        result?.attachedPdf
+          ? 'Confirmation SMS + PDF sent successfully via Quo!'
+          : 'Message sent successfully via Quo!',
+        'success'
+      );
       return true;
     } catch (e) {
-      showToast('Failed to send Quo SMS: ' + e.message, true);
+      showToast('Failed to send Quo SMS: ' + (e.message || e), true);
       return false;
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = originalText;
+      }
     }
   };
 
@@ -15825,7 +15937,7 @@ window.openChargeBalanceModal = (booking) => {
       }
     });
 
-window.openSmsPreviewModal = (phone, initialMessageText) => {
+window.openSmsPreviewModal = (phone, initialMessageText, opts = {}) => {
   let modal = document.getElementById('sms-preview-modal');
   if (!modal) {
     const html = `
@@ -15880,7 +15992,10 @@ window.openSmsPreviewModal = (phone, initialMessageText) => {
       btn.innerHTML = '<span class="admin-spinner w-4 h-4 border-white mr-1"></span> Sending...';
 
       try {
-        const sent = await window.sendQuoSMS(phone, text);
+        const sent = await window.sendQuoSMS(phone, text, {
+          ...(modal._currentSmsOpts || {}),
+          buttonEl: btn
+        });
         if (sent) {
           modal.classList.add('hidden');
         }
@@ -15893,6 +16008,7 @@ window.openSmsPreviewModal = (phone, initialMessageText) => {
     });
   }
 
+  modal._currentSmsOpts = opts || {};
   document.getElementById('sms-preview-phone').value = phone || '';
   document.getElementById('sms-preview-body').value = initialMessageText || '';
   modal.classList.remove('hidden');
