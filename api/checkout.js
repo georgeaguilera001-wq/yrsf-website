@@ -1,6 +1,7 @@
 const stripe = require('stripe')(process.env.STRIPE_SECRET_KEY);
 const { createClient } = require('@supabase/supabase-js');
 const receiptHandler = require('../lib/receipt-handler.js');
+const { parseConfirmationBreakdown } = require('../lib/confirmation-pdf.js');
 
 module.exports = async (req, res) => {
   if (req.query && req.query.__receipt === '1') {
@@ -79,20 +80,47 @@ module.exports = async (req, res) => {
   }
 
   async function attachBoatImage(booking) {
-    if (!booking || !booking.boat_id) return booking;
-    const [imgRes, boatRes] = await Promise.all([
-      supabase.from('boat_images').select('url').eq('boat_id', booking.boat_id).eq('is_primary', true).maybeSingle(),
-      supabase.from('boats').select('location').eq('id', booking.boat_id).maybeSingle()
-    ]);
-    if (imgRes && imgRes.data) {
-      booking.boat_image = imgRes.data.url;
-    } else {
-      const { data: fallbackImg } = await supabase.from('boat_images').select('url').eq('boat_id', booking.boat_id).limit(1).maybeSingle();
-      if (fallbackImg) booking.boat_image = fallbackImg.url;
+    if (!booking) return booking;
+    const boatCols =
+      'id, name, location, captain_hourly_rate, boat_hourly_rate, minimum_charter_duration, price_2hr, price_3hr, price_4hr, price_6hr, price_8hr, price_half_day, price_full_day, boat_prices(*)';
+    let boatObj = null;
+
+    if (booking.boat_id) {
+      const [imgRes, boatRes] = await Promise.all([
+        supabase.from('boat_images').select('url').eq('boat_id', booking.boat_id).eq('is_primary', true).maybeSingle(),
+        supabase.from('boats').select(boatCols).eq('id', booking.boat_id).maybeSingle()
+      ]);
+      if (imgRes && imgRes.data) {
+        booking.boat_image = imgRes.data.url;
+      } else {
+        const { data: fallbackImg } = await supabase.from('boat_images').select('url').eq('boat_id', booking.boat_id).limit(1).maybeSingle();
+        if (fallbackImg) booking.boat_image = fallbackImg.url;
+      }
+      if (boatRes && boatRes.data) {
+        boatObj = boatRes.data;
+        if (boatObj.location) booking.boat_location = String(boatObj.location).trim();
+      }
+    } else if (booking.boat_name && String(booking.boat_name).trim()) {
+      const { data: byName } = await supabase
+        .from('boats')
+        .select(boatCols)
+        .ilike('name', String(booking.boat_name).trim())
+        .limit(1)
+        .maybeSingle();
+      if (byName) {
+        boatObj = byName;
+        if (boatObj.location) booking.boat_location = String(boatObj.location).trim();
+      }
     }
-    if (boatRes && boatRes.data && boatRes.data.location) {
-      booking.boat_location = String(boatRes.data.location).trim();
-    }
+
+    try {
+      const bd = parseConfirmationBreakdown(booking, boatObj?.captain_hourly_rate || 0, boatObj);
+      booking.has_discount = Boolean(bd.hasDiscount);
+      booking.original_total_price = bd.originalTotalPrice;
+      booking.discount_savings = bd.totalDiscountSavings;
+      booking.pre_tax_discount = bd.effectiveDiscount;
+    } catch {}
+
     return booking;
   }
 

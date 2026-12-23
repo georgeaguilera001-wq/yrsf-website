@@ -785,6 +785,9 @@ a.bg-secondary:hover {
 .addon-qty-wrap { display: inline-flex; align-items: center; }
 .quick-addon-not-sure-btn,
 .quick-addon-chip { user-select: none; }
+.item-name { font-weight: 700; }
+.item-desc { font-size: 12px; }
+.summary-row { display: flex; justify-content: space-between; }
 
 
 

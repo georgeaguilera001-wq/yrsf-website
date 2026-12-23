@@ -168,7 +168,7 @@ export function validateDistinctBoatContacts(slots, { requireAllContacts = true 
   return { ok: true };
 }
 
-export function computeAutoCharterTotal(boat, dateStr, durationHours, addons = [], customAddonPrice = 0, customAddonName = '', discount = 0) {
+export function computeAutoCharterTotal(boat, dateStr, durationHours, addons = [], customAddonPrice = 0, customAddonName = '', discount = 0, startTimeStr = '') {
   if (!boat || !durationHours) return null;
   const boatRate = parseFloat(boat.boat_hourly_rate) || 0;
   const captainRate = parseFloat(boat.captain_hourly_rate) || 0;
@@ -219,6 +219,22 @@ export function computeAutoCharterTotal(boat, dateStr, durationHours, addons = [
   if (!hasTieredPrice && (boatRate > 0 || captainRate > 0)) {
     baseBoatPrice = boatRate * dur;
     captainPrice = captainRate * dur;
+  }
+
+  // 5x NYE Fireworks Show (Dec 31 from 6:00 PM onward)
+  if ((baseBoatPrice > 0 || captainPrice > 0) && /^\d{4}-12-31$/.test(String(dateStr || '').trim())) {
+    const tm = String(startTimeStr || '').trim().match(/^(\d{1,2})(?::(\d{2}))?\s*(AM|PM)$/i);
+    if (tm) {
+      let h = parseInt(tm[1], 10);
+      const mins = parseInt(tm[2] || '0', 10);
+      const ap = tm[3].toUpperCase();
+      if (ap === 'PM' && h < 12) h += 12;
+      if (ap === 'AM' && h === 12) h = 0;
+      if (h * 60 + mins >= 18 * 60) {
+        const regPreTax = baseBoatPrice + captainPrice;
+        baseBoatPrice = Math.max(0, Math.round((regPreTax * 5 - captainPrice) * 100) / 100);
+      }
+    }
   }
 
   const addonsSum = (addons || []).reduce((s, a) => s + ((parseFloat(a.price) || 0) * (parseInt(a.qty, 10) || 1)), 0);
@@ -788,7 +804,27 @@ export function initGroupBookingController({
       }
     }
     tags.push(...assigneeTags);
-    const disc = parseFloat(slot.discount) || 0;
+    let disc = parseFloat(slot.discount) || 0;
+    if (!(disc > 0) && slot.boatId) {
+      const fleet = (typeof getFleet === 'function' ? getFleet() : []) || [];
+      const boatObj = fleet.find(b => b.id === slot.boatId);
+      const actualSlotTotal = parseFloat(slot.price) || 0;
+      if (boatObj && actualSlotTotal > 0) {
+        const stdUndiscountedTotal = computeAutoCharterTotal(
+          boatObj,
+          state.sharedDate,
+          state.sharedDuration,
+          slot.addons,
+          slot.customAddonPrice,
+          slot.customAddonName,
+          0,
+          state.sharedTime
+        );
+        if (stdUndiscountedTotal && stdUndiscountedTotal - actualSlotTotal > 0.05) {
+          disc = Math.round(((stdUndiscountedTotal - actualSlotTotal) / 1.07) * 100) / 100;
+        }
+      }
+    }
     if (disc > 0) {
       tags.push(`[Discount: -$${disc.toFixed(2)}]`);
     }

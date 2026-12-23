@@ -10,7 +10,7 @@
   <link rel="preload" href="/css/tailwind.css" as="style"/>
   <link rel="stylesheet" href="/css/tailwind.css"/>
   <link rel="stylesheet" href="/css/shared.css"/>
-  <link rel="modulepreload" href="/js/pages/checkout.js?v=20261207v1200"/>
+  <link rel="modulepreload" href="/js/pages/checkout.js?v=20261223v1530"/>
   <link rel="modulepreload" href="/js/components/navbar.js"/>
   <link rel="modulepreload" href="/js/components/footer.js"/>
   <script>
@@ -160,8 +160,16 @@
           <div id="group-summary-vessels-block" class="hidden space-y-3 mb-6"></div>
 
           <div class="border-t border-outline-variant pt-4 space-y-2">
+            <div id="summ-original-row" class="flex justify-between items-center text-sm hidden">
+              <span class="text-on-surface-variant font-semibold">Original Charter Price</span>
+              <span class="font-semibold text-on-surface-variant line-through" id="summ-original-total">$0.00</span>
+            </div>
+            <div id="summ-discount-row" class="flex justify-between items-center text-sm hidden text-red-600">
+              <span class="font-bold">Special Discount Applied</span>
+              <span class="font-bold" id="summ-discount">-$0.00</span>
+            </div>
             <div class="flex justify-between items-center text-sm">
-              <span class="text-on-surface-variant font-bold">Total Charter Price</span>
+              <span class="text-on-surface-variant font-bold" id="summ-total-label">Total Charter Price</span>
               <span class="font-bold" id="summ-total">...</span>
             </div>
             <div id="summ-addons-row" class="flex justify-between items-center text-sm hidden">
@@ -189,6 +197,6 @@
 
   <footer id="footer-container" class="mt-auto"></footer>
 
-  <script type="module" src="/js/pages/checkout.js?v=20261207v1200"></script>
+  <script type="module" src="/js/pages/checkout.js?v=20261223v1530"></script>
 </body>
 </html>

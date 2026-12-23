@@ -73,8 +73,16 @@ async function initCheckoutPage() {
     const list = isCombinedGroup && groupBookings.length >= 2 ? groupBookings : [bookingData];
     const baseTotal = list.reduce((s, b) => s + (parseFloat(b?.total_price) || 0), 0);
     const baseDep = list.reduce((s, b) => s + (parseFloat(b?.deposit_amount) || 0), 0);
+    const baseOriginalTotal = list.reduce((s, b) => {
+      const actual = parseFloat(b?.total_price) || 0;
+      const orig = parseFloat(b?.original_total_price);
+      return s + (b?.has_discount && orig > actual ? orig : actual);
+    }, 0);
+    const totalDiscountSavings = Math.max(0, Math.round((baseOriginalTotal - baseTotal) * 100) / 100);
+    const hasPortalDiscount = totalDiscountSavings > 0.05;
 
     const newTotal = baseTotal + totalAddonsPrice;
+    const newOriginalTotal = baseOriginalTotal + totalAddonsPrice;
     const newDep = baseDep + (totalAddonsPrice / 2);
     const newBal = Math.max(0, newTotal - newDep);
 
@@ -82,6 +90,26 @@ async function initCheckoutPage() {
     document.getElementById('summ-deposit').textContent = formatter.format(newDep);
     document.getElementById('summ-balance').textContent = formatter.format(newBal);
     document.getElementById('summ-addons').textContent = formatter.format(totalAddonsPrice);
+
+    const origRow = document.getElementById('summ-original-row');
+    const origValEl = document.getElementById('summ-original-total');
+    const discRow = document.getElementById('summ-discount-row');
+    const discValEl = document.getElementById('summ-discount');
+    const totalLabelEl = document.getElementById('summ-total-label');
+
+    if (origRow && origValEl && discRow && discValEl) {
+      if (hasPortalDiscount) {
+        origValEl.textContent = formatter.format(newOriginalTotal);
+        discValEl.textContent = `-${formatter.format(totalDiscountSavings)}`;
+        origRow.classList.remove('hidden');
+        discRow.classList.remove('hidden');
+        if (totalLabelEl) totalLabelEl.textContent = 'Discounted Charter Price';
+      } else {
+        origRow.classList.add('hidden');
+        discRow.classList.add('hidden');
+        if (totalLabelEl) totalLabelEl.textContent = 'Total Charter Price';
+      }
+    }
 
     const addonsRow = document.getElementById('summ-addons-row');
     if (addonsRow) {
@@ -163,7 +191,12 @@ async function initCheckoutPage() {
                 ${b.boat_image ? `<img src="${escapeHtml(b.boat_image)}" alt="" class="w-12 h-10 object-cover rounded shadow-sm shrink-0"/>` : ''}
                 <div class="min-w-0 flex-1">
                   <p class="font-bold text-xs text-on-surface truncate">Boat ${idx + 1}: ${escapeHtml(b.boat_name || 'Yacht')}</p>
-                  <p class="text-xs text-on-surface-variant">Total ${formatter.format(parseFloat(b.total_price) || 0)} &bull; Dep ${formatter.format(parseFloat(b.deposit_amount) || 0)}</p>
+                  <p class="text-xs text-on-surface-variant">
+                    ${b.has_discount && parseFloat(b.original_total_price) > parseFloat(b.total_price)
+                      ? `<span class="line-through mr-1">${formatter.format(parseFloat(b.original_total_price))}</span><span class="font-bold text-red-600">${formatter.format(parseFloat(b.total_price) || 0)}</span>`
+                      : `Total ${formatter.format(parseFloat(b.total_price) || 0)}`
+                    } &bull; Dep ${formatter.format(parseFloat(b.deposit_amount) || 0)}
+                  </p>
                 </div>
               </div>
               ${(!singleSharedLocation && bAddr) ? `

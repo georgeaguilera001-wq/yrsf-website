@@ -17,7 +17,7 @@ import { calculateCharterPricing, reverseCalculateWholesalePricing } from '../ut
 import { clearCache } from '../utils/cache.js';
 import { resolveBoatCoords, saveBoatCoords, getSavedCoords, geocodeAddress, normalizeAddress, loadSavedCoords, searchSouthFloridaAddresses } from '../services/geo.js';
 import { ensureLeaflet } from '../utils/leaflet-loader.js';
-import { initGroupBookingController, getBookingGroupInfo, getPortalUrlForBooking, renderGroupCharterBadgeHtml, parseGroupCharterTag } from '../components/group-booking.js?v=20261223v1445';
+import { initGroupBookingController, getBookingGroupInfo, getPortalUrlForBooking, renderGroupCharterBadgeHtml, parseGroupCharterTag } from '../components/group-booking.js?v=20261223v1530';
 import { buildSmartBoatSeoCopy, generateAiBoatSeoCopy } from '../utils/seo-boat-generator.js';
 import { openWhatsAppBoatAgentModal, renderEmbeddedWhatsAppAgentBannerHtml } from '../components/whatsapp-boat-modal.js';
 import { normalizeAmenities, pickAmenityIcon, buildBoatSpecs } from '../utils/whatsapp-boat-agent.js';
@@ -172,7 +172,10 @@ window.openNewBookingModal = async function(prefill = {}) {
     }
 
     const discEl = document.getElementById('book-discount');
-    if (discEl) discEl.value = '0';
+    if (discEl) {
+      discEl.value = '0';
+      discEl.dataset.autoInferred = 'false';
+    }
 
     const payEl = document.getElementById('book-pay-method');
     if (payEl) payEl.value = prefill.payMethod || 'none';
@@ -7284,6 +7287,105 @@ EXTRACTION RULES:
     }
 
     /**
+     * Automatically recognizes & computes any charter discount whenever total_price is lower
+     * than the yacht's standard catalog rate (+ booked add-ons + 7% FL tax), OR when an explicit
+     * [Discount: -$X.XX] tag is stored. Guarantees exact cent-level itemization everywhere.
+     */
+    function getBookingDiscountBreakdown(b, overrideBoat = null) {
+      const boatPool = (fleetCache && fleetCache.length > 0)
+        ? fleetCache
+        : (allAdminBoatsCache || window.fleetCache || []);
+      const boat = overrideBoat || boatPool.find(x =>
+        (b?.boat_id && x.id === b.boat_id) ||
+        (b?.boat_name && x.name && String(x.name).trim().toLowerCase() === String(b.boat_name).trim().toLowerCase())
+      ) || null;
+
+      const duration = Math.max(1, parseInt(b?.duration_hours, 10) || 4);
+      const addonsDetails = extractBookingAddonsDetails(b);
+      const totalAddonsPrice = roundCent(addonsDetails.addonsSubtotal || 0);
+      const rawSpecial = String(b?.special_requests || '');
+
+      const discMatch = rawSpecial.match(/\[Discount:\s*-\$([0-9]+(?:\.[0-9]+)?)\]/i);
+      const explicitDiscount = discMatch ? (parseFloat(discMatch[1]) || 0) : 0;
+      const boatOverrideMatch = rawSpecial.match(/\[CustomBoat:\s*\$([0-9]+(?:\.[0-9]+)?)\]/i);
+      const customBoatOverride = boatOverrideMatch ? (parseFloat(boatOverrideMatch[1]) || 0) : null;
+      const capOverrideMatch = rawSpecial.match(/\[CustomCaptain:\s*\$([0-9]+(?:\.[0-9]+)?)\]/i);
+      const customCaptainOverride = capOverrideMatch ? (parseFloat(capOverrideMatch[1]) || 0) : null;
+
+      const captainHourly = boat ? (parseFloat(boat.captain_hourly_rate) || 0) : 0;
+      const captainTotal = customCaptainOverride !== null
+        ? roundCent(customCaptainOverride)
+        : roundCent(captainHourly * duration);
+
+      const totalPrice = roundCent(Math.max(0, parseFloat(b?.total_price || b?.amount || 0)));
+      const subtotal = roundCent(totalPrice / 1.07);
+      const tax = roundCent(Math.max(0, totalPrice - subtotal));
+
+      const catalogCharterPreTax = computeBoatCatalogPreTaxForBooking(
+        boat,
+        b?.booking_date,
+        duration,
+        b?.start_time
+      );
+      const catalogGrossPreTax = catalogCharterPreTax > 0
+        ? roundCent(catalogCharterPreTax + totalAddonsPrice)
+        : 0;
+      const catalogOriginalTotal = catalogGrossPreTax > 0
+        ? roundCent(catalogGrossPreTax * 1.07)
+        : 0;
+
+      let charterBaseSubtotal = 0;
+      let effectiveDiscount = 0;
+      let originalTotalPrice = totalPrice;
+      let totalDiscountSavings = 0;
+
+      if (
+        customBoatOverride === null &&
+        catalogCharterPreTax > 0 &&
+        totalPrice > 0 &&
+        catalogOriginalTotal - totalPrice > 0.05
+      ) {
+        charterBaseSubtotal = roundCent(Math.max(0, catalogCharterPreTax - captainTotal));
+        effectiveDiscount = roundCent(Math.max(0, charterBaseSubtotal + captainTotal + totalAddonsPrice - subtotal));
+        originalTotalPrice = catalogOriginalTotal;
+        totalDiscountSavings = roundCent(Math.max(0, originalTotalPrice - totalPrice));
+      } else if (explicitDiscount > 0) {
+        effectiveDiscount = roundCent(explicitDiscount);
+        charterBaseSubtotal = customBoatOverride !== null
+          ? roundCent(customBoatOverride)
+          : roundCent(Math.max(0, subtotal - captainTotal - totalAddonsPrice + effectiveDiscount));
+        originalTotalPrice = roundCent((charterBaseSubtotal + captainTotal + totalAddonsPrice) * 1.07);
+        totalDiscountSavings = roundCent(Math.max(0, originalTotalPrice - totalPrice));
+      } else {
+        effectiveDiscount = 0;
+        charterBaseSubtotal = customBoatOverride !== null
+          ? roundCent(customBoatOverride)
+          : roundCent(Math.max(0, subtotal - captainTotal - totalAddonsPrice));
+        originalTotalPrice = totalPrice;
+        totalDiscountSavings = 0;
+      }
+
+      const hasDiscount = effectiveDiscount > 0.01 && totalDiscountSavings > 0.05;
+
+      return {
+        boat,
+        duration,
+        addonsDetails,
+        totalAddonsPrice,
+        charterBaseSubtotal,
+        captainTotal,
+        effectiveDiscount,
+        hasDiscount,
+        originalTotalPrice,
+        totalDiscountSavings,
+        subtotal,
+        tax,
+        totalPrice
+      };
+    }
+    window.getBookingDiscountBreakdown = getBookingDiscountBreakdown;
+
+    /**
      * Reverse-engineers the owner's all-in wholesale rate (including captain) from our 30% markup formula:
      *   Customer Pre-Tax (Vessel + Captain) = Wholesale * 1.30  =>  Wholesale = Customer Pre-Tax / 1.30
      */
@@ -9232,24 +9334,44 @@ EXTRACTION RULES:
         addonsHtml += `<div class="flex justify-between text-on-surface"><span>Custom: ${escapeHtml(customNameInput.value)}</span><span>$${customTotal.toFixed(2)}</span></div>`;
       }
 
-      // 4. Calculate Subtotal, Tax, and Itemization
+      // 4. Calculate Subtotal, Tax, Automatic Discount Recognition, and Itemization
       const grossSubtotal = baseBoatPrice + captainPrice + addonsTotal + customTotal;
-      const explicitDiscount = parseFloat(document.getElementById('book-discount')?.value || 0) || 0;
+      const fullOriginalTotal = roundCent(grossSubtotal * 1.07);
+      const discountInputEl = document.getElementById('book-discount');
+      let explicitDiscount = parseFloat(discountInputEl?.value || 0) || 0;
+
+      // If priceInput is empty, 0, autoCalculated, OR forceRecalculateTotal is true (e.g. discount input changed)
+      if (forceRecalculateTotal || !priceInput.value || parseFloat(priceInput.value) === 0 || priceInput.dataset.autoCalculated === 'true') {
+        const autoNetSub = Math.max(0, grossSubtotal - explicitDiscount);
+        const autoNetTot = autoNetSub * 1.07;
+        priceInput.value = autoNetTot.toFixed(2);
+        priceInput.dataset.autoCalculated = 'true';
+        const depositEl = document.getElementById('book-deposit');
+        if (depositEl && (!depositEl.value || parseFloat(depositEl.value) === 0 || depositEl.dataset.autoCalculated === 'true')) {
+          depositEl.value = (autoNetTot * 0.5).toFixed(2);
+          depositEl.dataset.autoCalculated = 'true';
+        }
+      } else if (boatMatch) {
+        // Admin entered or loaded a custom Total Price — automatically recognize a discount when lower than original total!
+        const manualTotal = parseFloat(priceInput.value) || 0;
+        if (manualTotal > 0 && fullOriginalTotal - manualTotal > 0.05) {
+          const manualSub = Math.max(0, manualTotal / 1.07);
+          const inferredPreTaxDisc = roundCent(Math.max(0, grossSubtotal - manualSub));
+          explicitDiscount = inferredPreTaxDisc;
+          if (discountInputEl && document.activeElement !== discountInputEl) {
+            discountInputEl.value = inferredPreTaxDisc.toFixed(2);
+            discountInputEl.dataset.autoInferred = 'true';
+          }
+        } else if (manualTotal >= fullOriginalTotal - 0.05 && discountInputEl?.dataset.autoInferred === 'true') {
+          explicitDiscount = 0;
+          discountInputEl.value = '0';
+          discountInputEl.dataset.autoInferred = 'false';
+        }
+      }
 
       const netSubtotal = Math.max(0, grossSubtotal - explicitDiscount);
       const netTax = netSubtotal * 0.07;
       const netTotal = netSubtotal + netTax;
-
-      // If priceInput is empty, 0, autoCalculated, OR forceRecalculateTotal is true (e.g. discount input changed)
-      if (forceRecalculateTotal || !priceInput.value || parseFloat(priceInput.value) === 0 || priceInput.dataset.autoCalculated === 'true') {
-        priceInput.value = netTotal.toFixed(2);
-        priceInput.dataset.autoCalculated = 'true';
-        const depositEl = document.getElementById('book-deposit');
-        if (depositEl && (!depositEl.value || parseFloat(depositEl.value) === 0 || depositEl.dataset.autoCalculated === 'true')) {
-          depositEl.value = (netTotal * 0.5).toFixed(2);
-          depositEl.dataset.autoCalculated = 'true';
-        }
-      }
 
       let userEnteredPrice = parseFloat(priceInput ? priceInput.value : '0') || netTotal;
 
@@ -9257,7 +9379,7 @@ EXTRACTION RULES:
       const calcSubtotal = Math.max(0, userEnteredPrice / 1.07);
       const calcTax = Math.max(0, userEnteredPrice - calcSubtotal);
 
-      // Base boat price absorbs remainder ONLY IF user manually typed a custom total price that differs from netTotal
+      // Base boat price stays at original standard rate when discounted; only absorbs remainder on custom upcharges or unmatched boats
       let finalBoatPrice = baseBoatPrice;
       if (Math.abs(userEnteredPrice - netTotal) > 0.02) {
         finalBoatPrice = Math.max(0, calcSubtotal - captainPrice - addonsTotal - customTotal + explicitDiscount);
@@ -9276,7 +9398,15 @@ EXTRACTION RULES:
         const discRow = document.getElementById('ib-discount-row');
         const discPriceEl = document.getElementById('ib-discount-price');
         if (discRow && discPriceEl) {
-          if (explicitDiscount > 0) {
+          if (explicitDiscount > 0.01) {
+            const origTotForLabel = roundCent((finalBoatPrice + captainPrice + addonsTotal + customTotal) * 1.07);
+            const totSavedForLabel = roundCent(Math.max(0, origTotForLabel - userEnteredPrice));
+            const labelSpan = discRow.querySelector('span:first-child');
+            if (labelSpan) {
+              labelSpan.textContent = totSavedForLabel > 0.05
+                ? `Special Discount (Orig. $${origTotForLabel.toFixed(2)} • Save $${totSavedForLabel.toFixed(2)})`
+                : 'Special Discount / Adjustment';
+            }
             discRow.classList.remove('hidden');
             discPriceEl.textContent = '-$' + explicitDiscount.toFixed(2);
           } else {
@@ -10164,6 +10294,7 @@ EXTRACTION RULES:
     const bookDiscountInput = document.getElementById('book-discount');
     if (bookDiscountInput) {
       bookDiscountInput.addEventListener('input', () => {
+        bookDiscountInput.dataset.autoInferred = 'false';
         updateDynamicPrice(true);
       });
     }
@@ -11268,6 +11399,7 @@ EXTRACTION RULES:
       const settledBubble = ownerPayout.isSettled ? renderSettledBubbleHtml(b.id) : '';
       const groupBubble = renderGroupCharterBadgeHtml(b, bookingsCache, { compact: true });
       const dashAddonsInfo = extractBookingAddonsDetails(b);
+      const dashDiscInfo = getBookingDiscountBreakdown(b);
       const isDashSameDayUrgent = isToday && b.status !== 'cancelled' && b.status !== 'completed' && dashAddonsInfo.hasUnassignedAddons;
       const dashAddonsHtml = renderBookingAddonsHtml(dashAddonsInfo, {
         variant: 'compact',
@@ -11298,11 +11430,14 @@ EXTRACTION RULES:
           <div class="flex items-center gap-2">
             <div class="flex flex-col items-end gap-1">
               <div class="flex items-center gap-1.5 flex-wrap justify-end">
+                ${dashDiscInfo.hasDiscount ? `<span class="px-1.5 py-0.5 rounded-full bg-red-50 text-red-700 border border-red-200 text-[9.5px] font-bold font-mono" title="Original Total $${dashDiscInfo.originalTotalPrice.toLocaleString('en-US', {minimumFractionDigits: 2})}">🏷️ -$${dashDiscInfo.totalDiscountSavings.toLocaleString('en-US', {minimumFractionDigits: dashDiscInfo.totalDiscountSavings % 1 === 0 ? 0 : 2, maximumFractionDigits: 2})}</span>` : ''}
                 ${groupBubble}
                 ${settledBubble}
                 ${statusBadge}
               </div>
-              <span class="text-xs font-extrabold text-slate-900 font-mono tabular-nums">$${parseFloat(b.total_price || 0).toLocaleString('en-US', {minimumFractionDigits: 2})}</span>
+              <span class="text-xs font-extrabold text-slate-900 font-mono tabular-nums">
+                ${dashDiscInfo.hasDiscount ? `<span class="text-[10.5px] font-normal text-slate-400 line-through mr-1">$${dashDiscInfo.originalTotalPrice.toLocaleString('en-US', {minimumFractionDigits: 2})}</span>` : ''}$${parseFloat(b.total_price || 0).toLocaleString('en-US', {minimumFractionDigits: 2})}
+              </span>
             </div>
             <button type="button" onclick="event.stopPropagation(); window.deleteBooking('${b.id}', '${escapeHtml(b.customer_name || '')}')" class="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors ml-1 shrink-0 cursor-pointer" title="Delete Charter">
               <span class="material-symbols-outlined text-[17px]">delete</span>
@@ -11480,6 +11615,7 @@ EXTRACTION RULES:
       const rem = Math.max(0, tot - netPaid);
       const ownerPayout = getOwnerPayoutForBooking(b);
       const tableAddonsInfo = extractBookingAddonsDetails(b);
+      const tableDiscInfo = getBookingDiscountBreakdown(b);
       const isTableSameDayUrgent = isToday && b.status !== 'cancelled' && b.status !== 'completed' && tableAddonsInfo.hasUnassignedAddons;
       const cleanNotes = tableAddonsInfo.humanNotes;
       const tableAddonsHtml = renderBookingAddonsHtml(tableAddonsInfo, {
@@ -11524,6 +11660,16 @@ EXTRACTION RULES:
           </td>
           <td class="p-3 whitespace-nowrap">
             <div class="bg-slate-50/90 p-2 rounded-xl border border-slate-200/80 space-y-0.5 w-48 shadow-2xs font-mono tabular-nums text-[10.5px]">
+              ${tableDiscInfo.hasDiscount ? `
+              <div class="flex justify-between text-slate-400 text-[9.5px]">
+                <span class="font-sans">Original:</span>
+                <span class="line-through">$${tableDiscInfo.originalTotalPrice.toLocaleString('en-US', { minimumFractionDigits: 2 })}</span>
+              </div>
+              <div class="flex justify-between text-red-600 font-bold text-[9.5px]">
+                <span class="font-sans">Discount:</span>
+                <span>-$${tableDiscInfo.totalDiscountSavings.toLocaleString('en-US', { minimumFractionDigits: 2 })}</span>
+              </div>
+              ` : ''}
               <div class="flex justify-between font-bold text-slate-900">
                 <span class="text-[9.5px] text-slate-500 font-sans">Total:</span>
                 <span class="text-emerald-700">$${tot.toLocaleString('en-US', { minimumFractionDigits: 2 })}</span>
@@ -11614,6 +11760,7 @@ EXTRACTION RULES:
         const canRefund = dep > 0 && ref < dep;
         const ownerPayout = getOwnerPayoutForBooking(b);
         const cardAddonsInfo = extractBookingAddonsDetails(b);
+        const cardDiscInfo = getBookingDiscountBreakdown(b);
         const isSameDayAddonUrgent = isToday && b.status !== 'cancelled' && b.status !== 'completed' && cardAddonsInfo.hasUnassignedAddons;
         const cleanCardNotes = cardAddonsInfo.humanNotes;
         const cardAddonsBoxHtml = renderBookingAddonsHtml(cardAddonsInfo, {
@@ -11685,13 +11832,27 @@ EXTRACTION RULES:
 
               <details class="bg-slate-50/90 border border-slate-200/80 rounded-xl mb-3 text-xs font-mono tabular-nums group">
                 <summary class="flex justify-between items-center text-slate-900 font-bold p-2.5 cursor-pointer outline-none select-none list-none [&::-webkit-details-marker]:hidden">
-                  <div class="flex items-center gap-1 font-sans text-slate-600">
+                  <div class="flex items-center gap-1 font-sans text-slate-600 flex-wrap">
                     <span class="material-symbols-outlined text-[16px] transition-transform group-open:rotate-180">expand_more</span>
-                    Total Charter Price:
+                    <span>Total Charter Price:</span>
+                    ${cardDiscInfo.hasDiscount ? `<span class="px-1.5 py-0.5 rounded bg-red-50 text-red-700 border border-red-200 text-[9.5px] font-bold font-mono">🏷️ -$${cardDiscInfo.totalDiscountSavings.toLocaleString('en-US', { minimumFractionDigits: cardDiscInfo.totalDiscountSavings % 1 === 0 ? 0 : 2, maximumFractionDigits: 2 })}</span>` : ''}
                   </div>
-                  <span class="text-emerald-700 font-extrabold">$${total.toLocaleString('en-US', { minimumFractionDigits: 2 })}</span>
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    ${cardDiscInfo.hasDiscount ? `<span class="text-[10.5px] font-normal text-slate-400 line-through">$${cardDiscInfo.originalTotalPrice.toLocaleString('en-US', { minimumFractionDigits: 2 })}</span>` : ''}
+                    <span class="text-emerald-700 font-extrabold">$${total.toLocaleString('en-US', { minimumFractionDigits: 2 })}</span>
+                  </div>
                 </summary>
                 <div class="px-2.5 pb-2.5 space-y-1 border-t border-slate-200/60 pt-2">
+                ${cardDiscInfo.hasDiscount ? `
+                <div class="flex justify-between text-slate-500 text-[11px]">
+                  <span class="font-sans">Original Price:</span>
+                  <span class="line-through">$${cardDiscInfo.originalTotalPrice.toLocaleString('en-US', { minimumFractionDigits: 2 })}</span>
+                </div>
+                <div class="flex justify-between text-red-600 text-[11px] font-bold">
+                  <span class="font-sans">Special Discount:</span>
+                  <span>-$${cardDiscInfo.totalDiscountSavings.toLocaleString('en-US', { minimumFractionDigits: 2 })}</span>
+                </div>
+                ` : ''}
                 <div class="flex justify-between text-sky-700 text-[11px]">
                   <span class="font-sans text-slate-500">${b.status === 'inquiry' ? 'Required Deposit:' : 'Deposit Paid:'}</span>
                   <span class="font-bold">${b.status === 'inquiry' ? '$' : '-$'}${dep.toLocaleString('en-US', { minimumFractionDigits: 2 })}</span>
@@ -13703,6 +13864,7 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
       if (discInputEl) {
         const discMatch = rawNotes.match(/\[Discount:\s*-\$([0-9]+(?:\.[0-9]+)?)\]/i);
         discInputEl.value = discMatch ? discMatch[1] : '0';
+        discInputEl.dataset.autoInferred = discMatch ? 'false' : 'true';
       }
 
       const parsedDetails = extractBookingAddonsDetails(b);
@@ -13974,90 +14136,53 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
     if (!b) return;
     
     if (!fleetCache || fleetCache.length === 0) await loadFleet();
-    let boat = (fleetCache || []).find(x => x.id === b.boat_id);
+    let boat = (fleetCache || []).find(x =>
+      (b.boat_id && x.id === b.boat_id) ||
+      (b.boat_name && x.name && String(x.name).trim().toLowerCase() === String(b.boat_name).trim().toLowerCase())
+    );
+    const fullBoatCols = 'id, name, location, captain_hourly_rate, boat_hourly_rate, minimum_charter_duration, price_2hr, price_3hr, price_4hr, price_6hr, price_8hr, price_half_day, price_full_day, boat_prices(*)';
     if (!boat && b.boat_id) {
-      const { data } = await supabase.from('boats').select('captain_hourly_rate').eq('id', b.boat_id).single();
+      const { data } = await supabase.from('boats').select(fullBoatCols).eq('id', b.boat_id).maybeSingle();
+      boat = data;
+    }
+    if (!boat && b.boat_name) {
+      const { data } = await supabase.from('boats').select(fullBoatCols).ilike('name', String(b.boat_name).trim()).limit(1).maybeSingle();
       boat = data;
     }
     
-    const captainHourly = boat ? (parseFloat(boat.captain_hourly_rate) || 0) : 0;
-    const duration = parseInt(b.duration_hours) || 4;
-    let captainTotal = captainHourly * duration;
-
-    let addonLineItemsHtml = '';
-    let totalAddonsPrice = 0;
-    let otherNotes = [];
-    let customBoatOverride = null;
-    let customCaptainOverride = null;
-    let explicitDiscountOverride = 0;
-
-    if (b.special_requests) {
-      const lines = b.special_requests.split('\n');
-      lines.forEach(line => {
-        const match = line.match(/^\[Addon: (\d+)x (.*?)(?: \(\$([0-9.]+)\))?\]$/);
-        const customMatch = line.match(/^\[Custom Addon: (.*?)(?: \(\$([0-9.]+)\))?\]$/);
-        const customBoatMatch = line.match(/^\[CustomBoat: \$([0-9.]+)\]$/);
-        const customCapMatch = line.match(/^\[CustomCaptain: \$([0-9.]+)\]$/);
-        const discountMatch = line.match(/^\[Discount: -\$([0-9.]+)\]$/);
-
-        if (discountMatch) {
-          explicitDiscountOverride = parseFloat(discountMatch[1]) || 0;
-        } else if (customBoatMatch) {
-          customBoatOverride = parseFloat(customBoatMatch[1]) || 0;
-        } else if (customCapMatch) {
-          customCaptainOverride = parseFloat(customCapMatch[1]) || 0;
-        } else if (match) {
-          const qty = parseInt(match[1]) || 1;
-          const name = match[2];
-          const lineTotal = parseFloat(match[3]) || 0;
-          const unitPrice = qty > 0 ? (lineTotal / qty) : lineTotal;
-          totalAddonsPrice += lineTotal;
-          addonLineItemsHtml += `
-            <tr>
-              <td>
-                <div class="item-name">Add-on: ${escapeHtml(name)}</div>
-                <div class="item-desc">Quantity: ${qty}${unitPrice > 0 ? ` &bull; $${unitPrice.toFixed(2)} each` : ''}</div>
-              </td>
-              <td class="text-right">$${lineTotal.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</td>
-            </tr>
-          `;
-        } else if (customMatch) {
-          const name = customMatch[1];
-          const lineTotal = parseFloat(customMatch[2]) || 0;
-          totalAddonsPrice += lineTotal;
-          addonLineItemsHtml += `
-            <tr>
-              <td>
-                <div class="item-name">Add-on: ${escapeHtml(name)}</div>
-                <div class="item-desc">Custom Add-on Service</div>
-              </td>
-              <td class="text-right">$${lineTotal.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</td>
-            </tr>
-          `;
-        } else if (line.trim() && !line.trim().startsWith('[OwnerPayout:') && !line.trim().startsWith('[AssignedRep:') && !line.trim().startsWith('[Booked By Staff:') && !line.trim().startsWith('[GroupCharter:') && !line.trim().startsWith('[AddonAssignee:')) {
-          otherNotes.push(line);
-        }
-      });
-    }
-
-    if (customCaptainOverride !== null) captainTotal = customCaptainOverride;
-    const price = parseFloat(b.total_price || b.amount || 0);
-    const subtotal = price / 1.07;
-    const tax = price - subtotal;
+    const bd = getBookingDiscountBreakdown(b, boat);
+    const duration = bd.duration;
+    const captainTotal = bd.captainTotal;
+    const charterBaseSubtotal = bd.charterBaseSubtotal;
+    const explicitDiscountOverride = bd.effectiveDiscount;
+    const price = bd.totalPrice;
+    const tax = bd.tax;
     const paid = parseFloat(b.deposit_amount || price * 0.3 || 0);
     const refunded = parseFloat(b.refunded_amount || 0);
     const rawBal = b.remaining_balance !== undefined && b.remaining_balance !== null ? parseFloat(b.remaining_balance) : null;
     const bal = (rawBal !== null && (rawBal > 0 || paid >= price || b.status === 'completed')) ? rawBal : Math.max(0, price - paid + refunded);
-    
-    let charterBaseSubtotal = customBoatOverride !== null ? customBoatOverride : Math.max(0, subtotal - captainTotal - totalAddonsPrice + explicitDiscountOverride);
+    const otherNotes = bd.addonsDetails.humanNotes ? bd.addonsDetails.humanNotes.split('\n') : [];
+
+    const addonLineItemsHtml = (bd.addonsDetails.addons || []).map(a => {
+      const unitPrice = a.qty > 0 ? a.price / a.qty : a.price;
+      return `
+        <tr>
+          <td>
+            <div class="item-name">Add-on: ${escapeHtml(a.name)}</div>
+            <div class="item-desc">${a.isCustom ? 'Custom Add-on Service' : `Quantity: ${a.qty}${unitPrice > 0 ? ` &bull; $${unitPrice.toFixed(2)} each` : ''}`}</div>
+          </td>
+          <td class="text-right">$${a.price.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</td>
+        </tr>
+      `;
+    }).join('');
     
     let discountLineHtml = '';
-    if (explicitDiscountOverride > 0) {
+    if (bd.hasDiscount) {
       discountLineHtml = `
         <tr>
           <td>
-            <div class="item-name" style="color: #dc2626; font-weight: 700;">Special Rate Discount / Adjustment</div>
-            <div class="item-desc">Discount applied to standard charter rate</div>
+            <div class="item-name" style="color: #dc2626; font-weight: 700;">Special Charter Discount Applied</div>
+            <div class="item-desc">Original Charter Total $${bd.originalTotalPrice.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})} &bull; Total Savings $${bd.totalDiscountSavings.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</div>
           </td>
           <td class="text-right" style="color: #dc2626; font-weight: 700;">-$${explicitDiscountOverride.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</td>
         </tr>
@@ -14352,8 +14477,18 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
 
           <div class="summary-container">
             <div class="summary-table">
+              ${bd.hasDiscount ? `
+              <div class="summary-row" style="color:#64748b;">
+                <span>Original Charter Total</span>
+                <span style="text-decoration:line-through;">$${bd.originalTotalPrice.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</span>
+              </div>
+              <div class="summary-row" style="background:#fef2f2;color:#b91c1c;padding:8px 12px;border-radius:10px;font-weight:700;font-size:13px;margin-bottom:4px;">
+                <span>Special Discount Savings</span>
+                <span>-$${bd.totalDiscountSavings.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</span>
+              </div>
+              ` : ''}
               <div class="summary-row bold">
-                <span>Total Charter Price</span>
+                <span>${bd.hasDiscount ? 'Discounted Charter Total' : 'Total Charter Price'}</span>
                 <span>$${price.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</span>
               </div>
               <div class="summary-row total-paid">
@@ -14490,9 +14625,12 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
     const totalFormatted = price > 0 ? '$' + price.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2}) : '$0.00';
     const parsedAddonsForMsg = extractBookingAddonsDetails(b);
     const addOnActivities = parsedAddonsForMsg.summaryText || parsedAddonsForMsg.humanNotes || 'None';
+    const msgDisc = getBookingDiscountBreakdown(b, boat);
+    const originalTotalFormatted = '$' + msgDisc.originalTotalPrice.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
+    const discountSavingsFormatted = '$' + msgDisc.totalDiscountSavings.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
 
     const applyReplacements = (tpl, isCustomer = false) => {
-      return tpl
+      let out = tpl
         .replace(/{customer_name}|{full_name}|{name}/gi, fullName || (isCustomer ? 'Guest' : ''))
         .replace(/{boat_name}/gi, boatName)
         .replace(/{date}/gi, bookingDate)
@@ -14505,9 +14643,15 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
         .replace(/{deposit}|{deposit_collected}/gi, depositFormatted)
         .replace(/{balance}|{remaining_balance}/gi, balanceFormatted)
         .replace(/{total}|{price}/gi, totalFormatted)
+        .replace(/{original_total}|{original_price}/gi, originalTotalFormatted)
+        .replace(/{discount}|{discount_savings}/gi, discountSavingsFormatted)
         .replace(/{addons}|{add_on_activities}/gi, addOnActivities)
         .replace(/{address}/gi, finalAddress)
         .replace(/{receipt_url}|{invoice_url}|{confirmation_pdf}/gi, receiptUrl);
+      if (isCustomer && msgDisc.hasDiscount && !/discount|save/i.test(out)) {
+        out += `\nSpecial Discount Applied: -${discountSavingsFormatted} (Original: ${originalTotalFormatted})`;
+      }
+      return out;
     };
 
     const defaultCustomerMsg = formatOutboundConfirmationTextWithPdf(
