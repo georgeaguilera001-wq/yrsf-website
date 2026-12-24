@@ -102,35 +102,50 @@ module.exports = async (req, res) => {
     const eventsToNotify = [];
     
     const oldEventKeys = new Map();
+    const oldContentSigs = new Map();
     const boatsWithHistory = new Set();
+    const makeContentSig = (e) =>
+      `sig_${e.boat_id}_${e.booking_date}_${String(e.start_time || '').trim()}_${String(e.customer_name || '').trim()}`;
+    const makeDateNameSig = (e) =>
+      `dn_${e.boat_id}_${e.booking_date}_${String(e.customer_name || '').trim()}`;
+
     oldEvents.forEach(ev => {
       boatsWithHistory.add(ev.boat_id);
       const extId = ev.external_id || `fb_${ev.boat_id}_${ev.booking_date}_${ev.start_time}_${ev.customer_name}`;
       oldEventKeys.set(`${ev.boat_id}_${extId}`, ev);
+      oldContentSigs.set(makeContentSig(ev), ev);
+      oldContentSigs.set(makeDateNameSig(ev), ev);
     });
 
-    // Determine what is new or needs a retry
+    const todayMiamiStr = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/New_York',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).format(new Date());
+    const allowExternalPush = req.query?.notify_external === '1';
+
+    // Determine what is new (matching both UID external_id and admin-dashboard content signature)
     for (const ev of deduped) {
       const key = `${ev.boat_id}_${ev.external_id}`;
-      if (oldEventKeys.has(key)) {
+      const matchedOld =
+        oldEventKeys.get(key) ||
+        oldContentSigs.get(makeContentSig(ev)) ||
+        oldContentSigs.get(makeDateNameSig(ev)) ||
+        null;
+
+      if (matchedOld) {
         existingEventsCount++;
-        const existingEv = oldEventKeys.get(key);
-        ev.notified = existingEv.notified !== false; // Persist notified state safely
-        
-        if (ev.notified === false && boatsWithHistory.has(ev.boat_id)) {
-          // Event exists, but previous notification failed. Queue for retry!
-          eventsToNotify.push(ev);
-          retriedEventsCount++;
-        }
+        ev.notified = true;
       } else {
         trulyNewEvents.push(ev);
-        ev.notified = false; // Intentionally set false until the notification block completes
-        
-        if (boatsWithHistory.has(ev.boat_id)) {
+        // External iCal feeds reflect owner calendar blocks (not YRSF customer bookings).
+        // Do not spam push notifications unless notify_external=1 AND the date is today or in the future.
+        if (allowExternalPush && boatsWithHistory.has(ev.boat_id) && ev.booking_date >= todayMiamiStr) {
+          ev.notified = false;
           eventsToNotify.push(ev);
         } else {
-          // First time sync for this boat. Silent import, bypass notifications permanently.
-          ev.notified = true; 
+          ev.notified = true;
         }
       }
     }

@@ -12769,10 +12769,20 @@ EXTRACTION RULES:
                 );
                 if (isDup) continue;
 
+                const uidMatch = block.match(/UID[^\r\n:]*:(.*)/i);
+                const uidStr = uidMatch ? uidMatch[1].trim() : '';
+                const recMatch = block.match(/RECURRENCE-ID[^\r\n:]*:(.*)/i);
+                const recStr = recMatch ? recMatch[1].trim() : '';
+                const externalId = uidStr
+                  ? (recStr ? `${uidStr}_${recStr}_${dateFormatted}` : `${uidStr}_${dateFormatted}`)
+                  : `fb_${boat.id}_${dateFormatted}_${displayTime}_${custName}`;
+
                 parsedEventsForBoat.push({
                   id: 'ics_' + Math.random().toString(36).substr(2, 9),
                   boat_id: boat.id,
                   boat_name: boat.name,
+                  external_id: externalId,
+                  notified: true,
                   booking_date: dateFormatted,
                   start_time: displayTime,
                   is_title_override: !!titleOverride,
