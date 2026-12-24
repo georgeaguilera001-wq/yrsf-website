@@ -1,7 +1,5 @@
-const { createClient } = require('@supabase/supabase-js');
 const boatImageHandler = require('../lib/boat-image-handler.js');
 const { BOAT_TIER_SETTINGS_KEY, extractTierMapFromSetting, resolveBoatTier } = require('../lib/boat-tiers.js');
-const { ensurePartnerCatalogBoatsSeeded } = require('../lib/clientyachtlink-seed.js');
 
 const PUBLIC_SETTING_KEYS = [
   'logo_desktop',
@@ -33,8 +31,23 @@ const IMAGE_SETTING_KEYS = new Set([
   'expert_image_2'
 ]);
 
+const BOAT_SELECT_NON_B64 = [
+  'id,name,slug,short_description,manufacturer,model',
+  'length_ft,capacity,cabins,year,location,status',
+  'is_featured,is_best_seller,sort_order,ical_feed_url',
+  'boat_hourly_rate,captain_hourly_rate,minimum_charter_duration',
+  'boat_images(id,url,alt_text,is_primary,sort_order)',
+  'boat_prices(id,duration_hours,duration_label,price,price_mon,price_tue,price_wed,price_thu,price_fri,price_sat,price_sun,sort_order)'
+].join(',');
+
+const BOAT_SELECT_B64_IDS = 'id,boat_images(id,alt_text,is_primary,sort_order)';
+
+let warmFleetPayload = null;
+let warmFleetTs = 0;
+const WARM_MEMORY_TTL_MS = 30 * 1000;
+
 function rewriteImageUrl(url, id) {
-  if (!url || typeof url !== 'string') return '';
+  if (!url || typeof url !== 'string') return id ? `/api/boat-image?id=${encodeURIComponent(id)}` : '';
   const trimmed = url.trim();
   if (trimmed.startsWith('data:image/')) {
     return id ? `/api/boat-image?id=${encodeURIComponent(id)}` : '';
@@ -61,6 +74,76 @@ function computeMinPrice(boat) {
   };
 }
 
+async function fetchFastPostgrestFleet(supabaseUrl, supabaseKey) {
+  const base = supabaseUrl.replace(/\/$/, '');
+  const headers = {
+    apikey: supabaseKey,
+    Authorization: `Bearer ${supabaseKey}`,
+    Accept: 'application/json'
+  };
+
+  const boatsNonB64Url =
+    `${base}/rest/v1/boats?select=${encodeURIComponent(BOAT_SELECT_NON_B64)}` +
+    `&status=eq.active&order=length_ft.asc` +
+    `&boat_images.url=not.like.data:%25` +
+    `&boat_images.order=is_primary.desc,sort_order.asc` +
+    `&boat_images.limit=5`;
+
+  const boatsB64IdsUrl =
+    `${base}/rest/v1/boats?select=${encodeURIComponent(BOAT_SELECT_B64_IDS)}` +
+    `&status=eq.active` +
+    `&boat_images.url=like.data:%25` +
+    `&boat_images.order=is_primary.desc,sort_order.asc` +
+    `&boat_images.limit=5`;
+
+  const settingsUrl =
+    `${base}/rest/v1/site_settings?select=key,value` +
+    `&key=in.(${PUBLIC_SETTING_KEYS.join(',')})`;
+
+  const [boatsRes, b64Res, settingsRes] = await Promise.all([
+    fetch(boatsNonB64Url, { headers }),
+    fetch(boatsB64IdsUrl, { headers }),
+    fetch(settingsUrl, { headers })
+  ]);
+
+  if (!boatsRes.ok || !b64Res.ok || !settingsRes.ok) {
+    throw new Error(`Fast PostgREST status ${boatsRes.status}/${b64Res.status}/${settingsRes.status}`);
+  }
+
+  const [rawBoats, b64Boats, settingsRows] = await Promise.all([
+    boatsRes.json(),
+    b64Res.json(),
+    settingsRes.json()
+  ]);
+
+  const b64Map = new Map();
+  if (Array.isArray(b64Boats)) {
+    for (const row of b64Boats) {
+      if (Array.isArray(row.boat_images) && row.boat_images.length > 0) {
+        b64Map.set(
+          row.id,
+          row.boat_images.map(img => ({
+            id: img.id,
+            url: `/api/boat-image?id=${encodeURIComponent(img.id)}`,
+            alt_text: img.alt_text,
+            is_primary: Boolean(img.is_primary),
+            sort_order: img.sort_order || 0
+          }))
+        );
+      }
+    }
+  }
+
+  for (const boat of rawBoats) {
+    const extra = b64Map.get(boat.id);
+    if (extra && extra.length > 0) {
+      boat.boat_images = [...(boat.boat_images || []), ...extra];
+    }
+  }
+
+  return { rawBoats, settingsRows };
+}
+
 module.exports = async (req, res) => {
   if (req.query && req.query.__broker === '1') {
     const { handleBrokerCatalogHttp } = require('../lib/broker-catalog-handler.js');
@@ -82,8 +165,11 @@ module.exports = async (req, res) => {
   if (isFresh) {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   } else {
-    // Edge-cached globally on Vercel CDN with instant stale-while-revalidate background refresh
-    res.setHeader('Cache-Control', 'public, max-age=20, s-maxage=120, stale-while-revalidate=1800');
+    // Edge-cached globally on Vercel CDN (10m fresh + 24h instant stale-while-revalidate)
+    res.setHeader('Cache-Control', 'public, max-age=30, s-maxage=600, stale-while-revalidate=86400');
+    if (warmFleetPayload && Date.now() - warmFleetTs < WARM_MEMORY_TTL_MS) {
+      return res.status(200).json(warmFleetPayload);
+    }
   }
 
   const supabaseUrl = process.env.SUPABASE_URL || 'https://udacadmmeyvykiiptsvb.supabase.co';
@@ -96,53 +182,47 @@ module.exports = async (req, res) => {
 
   try {
     const hasServiceRole = Boolean(process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY);
-    const supabase = createClient(supabaseUrl, supabaseKey);
 
     if (isFresh && hasServiceRole) {
+      const { createClient } = require('@supabase/supabase-js');
+      const { ensurePartnerCatalogBoatsSeeded } = require('../lib/clientyachtlink-seed.js');
+      const supabase = createClient(supabaseUrl, supabaseKey);
       await ensurePartnerCatalogBoatsSeeded(supabase, true);
     }
 
-    const [boatsRes, settingsRes] = await Promise.all([
-      supabase
-        .from('boats')
-        .select(`
-          id, name, slug, short_description, manufacturer, model,
-          length_ft, capacity, cabins, year, location, status,
-          is_featured, is_best_seller, sort_order, ical_feed_url,
-          boat_hourly_rate, captain_hourly_rate, minimum_charter_duration,
-          boat_images(id, url, alt_text, is_primary, sort_order),
-          boat_prices(id, duration_hours, duration_label, price, price_mon, price_tue, price_wed, price_thu, price_fri, price_sat, price_sun, sort_order)
-        `)
-        .eq('status', 'active')
-        .order('length_ft', { ascending: true }),
-      supabase
-        .from('site_settings')
-        .select('key, value')
-        .in('key', PUBLIC_SETTING_KEYS)
-    ]);
+    let rawBoats = null;
+    let settingsRows = null;
 
-    let rawBoats = boatsRes.data;
-    if (boatsRes.error || !rawBoats) {
-      const fb = await supabase
-        .from('boats')
-        .select('id, name, slug, short_description, manufacturer, model, length_ft, capacity, cabins, year, location, status, is_featured, is_best_seller, sort_order, ical_feed_url, boat_hourly_rate, captain_hourly_rate, minimum_charter_duration')
-        .eq('status', 'active')
-        .order('length_ft', { ascending: true });
-      rawBoats = fb.data || [];
-      if (rawBoats.length > 0) {
-        const boatIds = rawBoats.map(b => b.id);
-        const [{ data: allPrices }, { data: allImages }] = await Promise.all([
-          supabase.from('boat_prices').select('id, boat_id, duration_hours, duration_label, price, price_mon, price_tue, price_wed, price_thu, price_fri, price_sat, price_sun, sort_order').in('boat_id', boatIds),
-          supabase.from('boat_images').select('id, boat_id, url, alt_text, is_primary, sort_order').in('boat_id', boatIds)
-        ]);
-        rawBoats.forEach(b => {
-          b.boat_prices = (allPrices || []).filter(p => p.boat_id === b.id);
-          b.boat_images = (allImages || []).filter(i => i.boat_id === b.id);
-        });
-      }
+    try {
+      const fastResult = await fetchFastPostgrestFleet(supabaseUrl, supabaseKey);
+      rawBoats = fastResult.rawBoats;
+      settingsRows = fastResult.settingsRows;
+    } catch (_) {
+      const { createClient } = require('@supabase/supabase-js');
+      const supabase = createClient(supabaseUrl, supabaseKey);
+      const [boatsRes, settingsRes] = await Promise.all([
+        supabase
+          .from('boats')
+          .select(`
+            id, name, slug, short_description, manufacturer, model,
+            length_ft, capacity, cabins, year, location, status,
+            is_featured, is_best_seller, sort_order, ical_feed_url,
+            boat_hourly_rate, captain_hourly_rate, minimum_charter_duration,
+            boat_images(id, url, alt_text, is_primary, sort_order),
+            boat_prices(id, duration_hours, duration_label, price, price_mon, price_tue, price_wed, price_thu, price_fri, price_sat, price_sun, sort_order)
+          `)
+          .eq('status', 'active')
+          .order('length_ft', { ascending: true }),
+        supabase
+          .from('site_settings')
+          .select('key, value')
+          .in('key', PUBLIC_SETTING_KEYS)
+      ]);
+      rawBoats = boatsRes.data || [];
+      settingsRows = settingsRes.data || [];
     }
 
-    const tierSettingRow = (settingsRes.data || []).find(row => row.key === BOAT_TIER_SETTINGS_KEY);
+    const tierSettingRow = (settingsRows || []).find(row => row.key === BOAT_TIER_SETTINGS_KEY);
     const tierOverrides = extractTierMapFromSetting(tierSettingRow ? tierSettingRow.value : null);
 
     const boats = (rawBoats || []).map(boat => {
@@ -152,7 +232,6 @@ module.exports = async (req, res) => {
         return (a.sort_order || 0) - (b.sort_order || 0);
       });
 
-      // Keep max 5 slides per card and convert any giant base64 strings into compact immutable edge URLs
       const slimImages = sortedImages.slice(0, 5).map(img => ({
         id: img.id,
         url: rewriteImageUrl(img.url, img.id),
@@ -181,7 +260,7 @@ module.exports = async (req, res) => {
 
     const settings = {};
     let coords = {};
-    (settingsRes.data || []).forEach(row => {
+    (settingsRows || []).forEach(row => {
       if (row.key === 'boat_location_coords') {
         coords = (row.value && typeof row.value === 'object' && !Array.isArray(row.value)) ? row.value : {};
         return;
@@ -207,12 +286,17 @@ module.exports = async (req, res) => {
       settings[row.key] = valObj;
     });
 
-    return res.status(200).json({
+    const payload = {
       boats,
       count: boats.length,
       settings,
       coords
-    });
+    };
+
+    warmFleetPayload = payload;
+    warmFleetTs = Date.now();
+
+    return res.status(200).json(payload);
   } catch (err) {
     return res.status(500).json({ error: err.message });
   }

@@ -4,11 +4,12 @@
  */
 
 import { isFavorite, toggleFavorite } from '../utils/favorites.js';
-import { contactOnWhatsApp, openShareBoatModal } from '../utils/share.js?v=20261222v1335';
 import { formatPrice, escapeHtml, placeholderSrc, optimizeImageUrl } from '../utils/dom.js';
-import { openInquiryModal } from './inquiry-modal.js';
-import { showBoatLocationMap } from './location-map-modal.js';
 import { BOAT_TIER_META, resolveBoatTier } from '../utils/boat-tiers.js';
+
+const loadShareUtils = () => import('../utils/share.js?v=20261222v1335');
+const loadInquiryModal = () => import('./inquiry-modal.js');
+const loadLocationMapModal = () => import('./location-map-modal.js');
 
 function getDayPricingInfo(boat, dayCode) {
   const captainRate = parseFloat(boat.captain_hourly_rate) || 0;
@@ -136,6 +137,7 @@ export function renderBoatCard(boat, options = {}) {
         const isEagerCard = Boolean(options.eager);
         const isHighPriority = Boolean(options.highPriority);
         imagesHtml = images.map((img, index) => {
+          const rawSafe = escapeHtml(img.url || imgUrl);
           const sizedUrl = escapeHtml(optimizeImageUrl(img.url, 640));
           const altSafe = escapeHtml(img.alt_text || imgAlt);
           // Only load Slide 1 initially; Slides 2-5 load on demand when user hovers/touches/scrolls carousel
@@ -145,10 +147,11 @@ export function renderBoatCard(boat, options = {}) {
                 <img
                   class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
                   src="${sizedUrl}"
+                  data-fallback-src="${rawSafe}"
                   alt="${altSafe}"
                   ${isHighPriority ? 'fetchpriority="high"' : ''}
                   decoding="async"
-                  onerror="this.onerror=null;this.src='https://placehold.co/600x400/1e293b/94a3b8?text=No+Photo';"
+                  onerror="const fb=this.dataset.fallbackSrc;if(fb&&this.src!==fb){delete this.dataset.fallbackSrc;this.src=fb;}else{this.onerror=null;this.src='https://placehold.co/600x400/1e293b/94a3b8?text=No+Photo';}"
                 />
               </a>
             `;
@@ -159,10 +162,11 @@ export function renderBoatCard(boat, options = {}) {
                 <img
                   class="lazy-image w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
                   data-src="${sizedUrl}"
+                  data-fallback-src="${rawSafe}"
                   alt="${altSafe}"
                   loading="lazy"
                   decoding="async"
-                  onerror="this.onerror=null;this.src='https://placehold.co/600x400/1e293b/94a3b8?text=No+Photo';"
+                  onerror="const fb=this.dataset.fallbackSrc;if(fb&&this.src!==fb){delete this.dataset.fallbackSrc;this.src=fb;}else{this.onerror=null;this.src='https://placehold.co/600x400/1e293b/94a3b8?text=No+Photo';}"
                 />
               </a>
             `;
@@ -172,9 +176,10 @@ export function renderBoatCard(boat, options = {}) {
               <img
                 class="lazy-image w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
                 data-carousel-src="${sizedUrl}"
+                data-fallback-src="${rawSafe}"
                 alt="${altSafe}"
                 decoding="async"
-                onerror="this.onerror=null;this.classList.add('loaded');this.src='https://placehold.co/600x400/1e293b/94a3b8?text=No+Photo';"
+                onerror="const fb=this.dataset.fallbackSrc;if(fb&&this.src!==fb){delete this.dataset.fallbackSrc;this.src=fb;}else{this.onerror=null;this.classList.add('loaded');this.src='https://placehold.co/600x400/1e293b/94a3b8?text=No+Photo';}"
               />
             </a>
           `;
@@ -314,7 +319,9 @@ export function initBoatCards(container) {
   if (!container) return;
 
   // Expose location map globally for backwards compatibility and bind card location buttons safely (apostrophe-safe)
-  window.__showBoatLocationMap = (name, address) => showBoatLocationMap(name, address);
+  window.__showBoatLocationMap = (name, address) => {
+    loadLocationMapModal().then(({ showBoatLocationMap }) => showBoatLocationMap(name, address));
+  };
 
   // Hydrate secondary carousel slides (Slides 2-5) ONLY when the visitor hovers, touches, or scrolls that card's carousel
   container.querySelectorAll('[id^="carousel-"]:not([data-carousel-bound])').forEach(carousel => {
@@ -343,7 +350,9 @@ export function initBoatCards(container) {
     btn.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      showBoatLocationMap(btn.dataset.boatName || 'Yacht', btn.dataset.boatLocation || '');
+      loadLocationMapModal().then(({ showBoatLocationMap }) => {
+        showBoatLocationMap(btn.dataset.boatName || 'Yacht', btn.dataset.boatLocation || '');
+      });
     });
   });
 
@@ -353,13 +362,15 @@ export function initBoatCards(container) {
     btn.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      openShareBoatModal({
-        name: btn.dataset.boatName || 'Luxury Yacht',
-        slug: btn.dataset.boatSlug || '',
-        imageUrl: btn.dataset.boatImage || '',
-        lengthFt: btn.dataset.boatLength || '',
-        capacity: btn.dataset.boatCapacity || '',
-        startingPrice: btn.dataset.boatPrice || ''
+      loadShareUtils().then(({ openShareBoatModal }) => {
+        openShareBoatModal({
+          name: btn.dataset.boatName || 'Luxury Yacht',
+          slug: btn.dataset.boatSlug || '',
+          imageUrl: btn.dataset.boatImage || '',
+          lengthFt: btn.dataset.boatLength || '',
+          capacity: btn.dataset.boatCapacity || '',
+          startingPrice: btn.dataset.boatPrice || ''
+        });
       });
     });
   });
@@ -383,7 +394,7 @@ export function initBoatCards(container) {
       e.preventDefault();
       e.stopPropagation();
       const boatName = btn.dataset.boatName;
-      contactOnWhatsApp(boatName);
+      loadShareUtils().then(({ contactOnWhatsApp }) => contactOnWhatsApp(boatName));
     });
   });
 
@@ -429,9 +440,11 @@ export function initBoatCards(container) {
     btn.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      openInquiryModal({
-        boatName: btn.dataset.boatName || 'Yacht Charter',
-        boatId: btn.dataset.boatId || null
+      loadInquiryModal().then(({ openInquiryModal }) => {
+        openInquiryModal({
+          boatName: btn.dataset.boatName || 'Yacht Charter',
+          boatId: btn.dataset.boatId || null
+        });
       });
     });
   });

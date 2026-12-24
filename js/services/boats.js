@@ -329,36 +329,77 @@ export async function getMapBoats({ limit = 500, offset = 0 } = {}) {
 
 
 /**
- * Fetch a single boat by slug with ALL related data.
+ * Fetch a single boat by slug with ALL related data (zero base64 JSON download).
  */
 export async function getBoatBySlug(slug) {
   return withCache('boat_slug_' + slug, async () => {
-    let { data, error } = await supabase
-      .from('boats')
-      .select(`
-        id, name, slug, short_description, description, manufacturer, model, length_ft, capacity, cabins, year, location, status, is_featured, is_best_seller, sort_order,
-        ical_feed_url, ical_feed_label, seo_title, seo_description, seo_keywords, photo_link, vessel_id, calendar_url,
-        boat_hourly_rate, captain_hourly_rate, minimum_charter_duration,
-        boat_images(id, url, alt_text, is_primary, sort_order),
-        boat_amenities(id, name, icon),
-        boat_specs(id, label, value, icon, sort_order),
-        boat_prices(id, duration_hours, duration_label, price, price_mon, price_tue, price_wed, price_thu, price_fri, price_sat, price_sun, is_popular, sort_order)
-      `)
-      .eq('slug', slug)
-      .eq('status', 'active')
-      .single();
+    const [mainRes, b64Res] = await Promise.all([
+      supabase
+        .from('boats')
+        .select(`
+          id, name, slug, short_description, description, manufacturer, model, length_ft, capacity, cabins, year, location, status, is_featured, is_best_seller, sort_order,
+          ical_feed_url, ical_feed_label, seo_title, seo_description, seo_keywords, photo_link, vessel_id, calendar_url,
+          boat_hourly_rate, captain_hourly_rate, minimum_charter_duration,
+          boat_images(id, url, alt_text, is_primary, sort_order),
+          boat_amenities(id, name, icon),
+          boat_specs(id, label, value, icon, sort_order),
+          boat_prices(id, duration_hours, duration_label, price, price_mon, price_tue, price_wed, price_thu, price_fri, price_sat, price_sun, is_popular, sort_order)
+        `)
+        .eq('slug', slug)
+        .eq('status', 'active')
+        .not('boat_images.url', 'like', 'data:%')
+        .single(),
+      supabase
+        .from('boats')
+        .select('id, boat_images(id, alt_text, is_primary, sort_order)')
+        .eq('slug', slug)
+        .eq('status', 'active')
+        .like('boat_images.url', 'data:%')
+        .maybeSingle()
+    ]);
 
-    if (error) {
-      console.warn('Error fetching boat by slug:', error);
-      return null;
+    let data = mainRes.data;
+    if (mainRes.error || !data) {
+      // Fallback query if embedded filter unsupported
+      const fb = await supabase
+        .from('boats')
+        .select(`
+          id, name, slug, short_description, description, manufacturer, model, length_ft, capacity, cabins, year, location, status, is_featured, is_best_seller, sort_order,
+          ical_feed_url, ical_feed_label, seo_title, seo_description, seo_keywords, photo_link, vessel_id, calendar_url,
+          boat_hourly_rate, captain_hourly_rate, minimum_charter_duration,
+          boat_images(id, url, alt_text, is_primary, sort_order),
+          boat_amenities(id, name, icon),
+          boat_specs(id, label, value, icon, sort_order),
+          boat_prices(id, duration_hours, duration_label, price, price_mon, price_tue, price_wed, price_thu, price_fri, price_sat, price_sun, is_popular, sort_order)
+        `)
+        .eq('slug', slug)
+        .eq('status', 'active')
+        .single();
+      if (fb.error || !fb.data) {
+        console.warn('Error fetching boat by slug:', fb.error || mainRes.error);
+        return null;
+      }
+      data = fb.data;
+    } else if (b64Res?.data?.boat_images?.length) {
+      const b64Mapped = b64Res.data.boat_images.map(img => ({
+        id: img.id,
+        url: `/api/boat-image?id=${encodeURIComponent(img.id)}`,
+        alt_text: img.alt_text,
+        is_primary: Boolean(img.is_primary),
+        sort_order: img.sort_order || 0
+      }));
+      data.boat_images = [...(data.boat_images || []), ...b64Mapped];
     }
 
-    // Sort related data and convert any base64 blobs to streaming binary URLs
+    // Sort related data and convert any remaining base64 blobs to streaming binary URLs
     if (data) {
       const tierOverrides = await getSavedBoatTierOverrides();
       data.tier_category = resolveBoatTier(data, tierOverrides);
       data.boat_images = (data.boat_images || [])
-        .sort((a, b) => a.sort_order - b.sort_order)
+        .sort((a, b) => {
+          if (Boolean(b.is_primary) !== Boolean(a.is_primary)) return b.is_primary ? 1 : -1;
+          return (a.sort_order || 0) - (b.sort_order || 0);
+        })
         .map(img => ({ ...img, url: normalizeImgUrl(img.url, img.id) }));
       data.boat_specs?.sort((a, b) => a.sort_order - b.sort_order);
       data.boat_prices?.sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));

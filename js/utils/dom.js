@@ -132,14 +132,41 @@ export function safeJsonParse(str, fallback = null) {
   }
 }
 
+const VERCEL_IMAGE_SIZES = [384, 640, 1200, 1600];
+const VERCEL_OPTIMIZABLE_HOSTS = new Set([
+  'udacadmmeyvykiiptsvb.supabase.co',
+  'clientyachtlink.com',
+  'images.squarespace-cdn.com',
+  'cdn.aryeo.com'
+]);
+
+function canUseVercelImageCdn() {
+  try {
+    if (typeof window === 'undefined' || !window.location) return false;
+    const h = window.location.hostname || '';
+    return h.endsWith('sfyachtrentals.com') || h.endsWith('.vercel.app');
+  } catch {
+    return false;
+  }
+}
+
+function snapVercelWidth(targetWidth) {
+  const w = Number(targetWidth) || 640;
+  for (const s of VERCEL_IMAGE_SIZES) {
+    if (s >= w) return s;
+  }
+  return VERCEL_IMAGE_SIZES[VERCEL_IMAGE_SIZES.length - 1];
+}
+
 /**
- * Resize cloud-hosted image URLs (Google Drive / lh3.googleusercontent.com, Unsplash)
- * to match card or thumbnail dimensions instead of downloading 1600px+ originals.
+ * Resize cloud-hosted image URLs (Vercel Edge WebP CDN, Google Drive, Unsplash)
+ * to match card or thumbnail dimensions instead of downloading multi-megabyte 4K originals.
  */
 export function optimizeImageUrl(url, width = 640) {
   if (!url || typeof url !== 'string') return '';
   const trimmed = url.trim();
-  if (!trimmed || trimmed.startsWith('data:')) return trimmed;
+  if (!trimmed || trimmed.startsWith('data:') || trimmed.startsWith('/_vercel/image')) return trimmed;
+  if (/\.(mp4|mov|webm|ogg|svg)(\?|$)/i.test(trimmed)) return trimmed;
 
   // Google Drive / Google Photos CDN (=w1600 -> =w640 or =w160)
   if (trimmed.includes('lh3.googleusercontent.com/d/')) {
@@ -157,6 +184,17 @@ export function optimizeImageUrl(url, width = 640) {
       if (!u.searchParams.has('q')) u.searchParams.set('q', '75');
       u.searchParams.set('auto', 'format');
       return u.toString();
+    } catch {}
+  }
+
+  // Vercel Edge Image Optimization (WebP + exact width, cached 30 days at Edge)
+  if (canUseVercelImageCdn() && /^https:\/\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      if (VERCEL_OPTIMIZABLE_HOSTS.has(parsed.hostname)) {
+        const snapped = snapVercelWidth(width);
+        return `/_vercel/image?url=${encodeURIComponent(trimmed)}&w=${snapped}&q=75`;
+      }
     } catch {}
   }
 

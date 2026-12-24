@@ -8,13 +8,10 @@ import { initToastContainer } from '../components/toast.js';
 import { getFeaturedBoats, getBoats, getBoatCount } from '../services/boats.js';
 import { getPublicSettings } from '../services/settings.js';
 import { peekCachedFleetBundle } from '../services/fleet-bootstrap.js';
-import { renderBoatCard, initBoatCards } from '../components/boat-card.js?v=20261223v1730';
+import { renderBoatCard, initBoatCards } from '../components/boat-card.js?v=20261223v2335';
 import { BOAT_TIER_META, resolveBoatTier } from '../utils/boat-tiers.js';
 import { initLazyLoading } from '../utils/lazy-load.js';
-import { renderSkeletons, debounce } from '../utils/dom.js';
-import { initMarinaMap } from '../components/map.js';
-import { ensureLeaflet } from '../utils/leaflet-loader.js';
-import { openModal } from '../components/modal.js';
+import { renderSkeletons, debounce, optimizeImageUrl } from '../utils/dom.js';
 
 const PRICE_SLIDER_MIN = 200;
 const PRICE_SLIDER_MAX = 5000;
@@ -61,8 +58,9 @@ function matchesMarinaZone(locationStr, zone) {
   return true;
 }
 
-window.showBookingProcess = (e) => {
+window.showBookingProcess = async (e) => {
   if (e) e.preventDefault();
+  const { openModal } = await import('../components/modal.js');
   openModal(`
     <div class="text-center p-2">
       <div class="w-16 h-16 bg-surface-container rounded-full flex items-center justify-center text-primary mx-auto mb-4">
@@ -107,6 +105,11 @@ async function initHomePage() {
   initToastContainer();
 
   const grid = document.getElementById('featured-boats');
+  let lastRenderedSig = '';
+  const buildGridSig = (list) =>
+    (list || [])
+      .map(b => `${b.id}:${b.min_price || 0}:${resolveBoatTier(b)}:${b.has_live_ical ? 1 : 0}`)
+      .join('|');
 
   const populatePillCounts = (allList, featuredList) => {
     const counts = { budget: 0, premium: 0, luxury: 0 };
@@ -149,6 +152,7 @@ async function initHomePage() {
         }
       }
       if (Array.isArray(cachedList) && cachedList.length > 0) {
+        lastRenderedSig = buildGridSig(cachedList);
         grid.innerHTML = cachedList.map((boat, idx) => renderBoatCard(boat, { eager: idx < 4, highPriority: idx < 2 })).join('');
         initBoatCards(grid);
         initLazyLoading();
@@ -172,32 +176,58 @@ async function initHomePage() {
         
         if (urls.length > 1) {
           if (videoEl) videoEl.style.setProperty('display', 'none', 'important');
-          if (imgEl) imgEl.style.setProperty('display', 'none', 'important');
-          
-          let slideContainer = document.getElementById('hero-slides');
-          if (!slideContainer && bgContainer) {
-            slideContainer = document.createElement('div');
-            slideContainer.id = 'hero-slides';
-            slideContainer.className = 'absolute inset-0 z-0';
-            bgContainer.insertBefore(slideContainer, videoEl);
-            
-            urls.forEach((url, idx) => {
-              const slide = document.createElement('div');
-              slide.className = `absolute inset-0 w-full h-full bg-cover bg-center transition-opacity duration-[1500ms] ${idx === 0 ? 'opacity-100' : 'opacity-0'}`;
-              slide.style.backgroundImage = `url('${url}')`;
-              slideContainer.appendChild(slide);
-            });
-            
-            let currentSlide = 0;
-            const slides = slideContainer.children;
-            if (window.heroSlideInterval) clearInterval(window.heroSlideInterval);
-            window.heroSlideInterval = setInterval(() => {
-              slides[currentSlide].classList.remove('opacity-100');
-              slides[currentSlide].classList.add('opacity-0');
-              currentSlide = (currentSlide + 1) % slides.length;
-              slides[currentSlide].classList.remove('opacity-0');
-              slides[currentSlide].classList.add('opacity-100');
-            }, 4500);
+          // Keep Slide 0 visible on #hero-bg-img immediately (already preloaded in HTML)
+          // and defer slideshow image downloads until after initial yacht cards paint!
+          if (imgEl) {
+            const firstOpt = optimizeImageUrl(urls[0], 1600);
+            if (!imgEl.getAttribute('src')) {
+              imgEl.src = firstOpt;
+            }
+            imgEl.classList.remove('hidden');
+            imgEl.style.setProperty('display', 'block', 'important');
+          }
+
+          if (!document.getElementById('hero-slides') && bgContainer) {
+            setTimeout(() => {
+              if (document.getElementById('hero-slides') || !bgContainer.isConnected) return;
+              const slideContainer = document.createElement('div');
+              slideContainer.id = 'hero-slides';
+              slideContainer.className = 'absolute inset-0 z-0';
+              bgContainer.insertBefore(slideContainer, videoEl);
+
+              const hydrated = new Set();
+              const hydrateSlide = (i) => {
+                if (hydrated.has(i)) return;
+                const el = slideContainer.children[i];
+                if (!el) return;
+                hydrated.add(i);
+                el.style.backgroundImage = `url('${optimizeImageUrl(urls[i], 1600)}')`;
+              };
+
+              urls.forEach((_, idx) => {
+                const slide = document.createElement('div');
+                slide.className = `absolute inset-0 w-full h-full bg-cover bg-center transition-opacity duration-[1500ms] ${idx === 0 ? 'opacity-100' : 'opacity-0'}`;
+                slideContainer.appendChild(slide);
+              });
+
+              hydrateSlide(0);
+              hydrateSlide(1);
+              if (imgEl) imgEl.style.setProperty('display', 'none', 'important');
+
+              let currentSlide = 0;
+              const slides = slideContainer.children;
+              if (window.heroSlideInterval) clearInterval(window.heroSlideInterval);
+              window.heroSlideInterval = setInterval(() => {
+                const nextIdx = (currentSlide + 1) % slides.length;
+                hydrateSlide(nextIdx);
+                hydrateSlide((nextIdx + 1) % slides.length);
+                slides[currentSlide].classList.remove('opacity-100');
+                slides[currentSlide].classList.add('opacity-0');
+                currentSlide = nextIdx;
+                slides[currentSlide].classList.remove('opacity-0');
+                slides[currentSlide].classList.add('opacity-100');
+              }, 4500);
+            }, 3500);
           }
         } else {
           if (window.heroSlideInterval) clearInterval(window.heroSlideInterval);
@@ -257,17 +287,27 @@ async function initHomePage() {
             });
             
             if (!document.getElementById('elfsight-platform')) {
+              let elfsightLoaded = false;
               const loadElfsight = () => {
+                if (elfsightLoaded || document.getElementById('elfsight-platform')) return;
+                elfsightLoaded = true;
                 const elfsightScript = document.createElement('script');
                 elfsightScript.id = 'elfsight-platform';
                 elfsightScript.src = 'https://elfsightcdn.com/platform.js';
                 elfsightScript.async = true;
                 document.body.appendChild(elfsightScript);
               };
-              if (window.requestIdleCallback) {
-                window.requestIdleCallback(loadElfsight, { timeout: 3000 });
+              if ('IntersectionObserver' in window) {
+                const igObs = new IntersectionObserver((entries) => {
+                  if (entries.some(e => e.isIntersecting)) {
+                    igObs.disconnect();
+                    loadElfsight();
+                  }
+                }, { rootMargin: '500px 0px' });
+                igObs.observe(container);
+                setTimeout(() => { igObs.disconnect(); loadElfsight(); }, 9000);
               } else {
-                setTimeout(loadElfsight, 1000);
+                setTimeout(loadElfsight, 3500);
               }
             }
             
@@ -607,10 +647,15 @@ async function initHomePage() {
         }
 
         if (toShow.length > 0) {
-          grid.innerHTML = toShow.map((boat, idx) => renderBoatCard(boat, { eager: idx < 4, highPriority: idx < 2 })).join('');
-          initBoatCards(grid);
-          initLazyLoading();
+          const nextSig = buildGridSig(toShow);
+          if (nextSig !== lastRenderedSig || !grid.querySelector('[data-boat-id]')) {
+            lastRenderedSig = nextSig;
+            grid.innerHTML = toShow.map((boat, idx) => renderBoatCard(boat, { eager: idx < 4, highPriority: idx < 2 })).join('');
+            initBoatCards(grid);
+            initLazyLoading();
+          }
         } else {
+          lastRenderedSig = '';
           grid.innerHTML = `
             <div class="col-span-full text-center py-10 bg-white rounded-xl border border-outline-variant">
               <span class="material-symbols-outlined text-[40px] text-outline-variant mb-2">search_off</span>
@@ -763,8 +808,11 @@ async function initHomePage() {
     const startMap = () => {
       if (mapStarted) return;
       mapStarted = true;
-      ensureLeaflet()
-        .then(() => initMarinaMap())
+      Promise.all([
+        import('../utils/leaflet-loader.js'),
+        import('../components/map.js')
+      ])
+        .then(([{ ensureLeaflet }, { initMarinaMap }]) => ensureLeaflet().then(() => initMarinaMap()))
         .catch(() => {});
     };
     if ('IntersectionObserver' in window) {

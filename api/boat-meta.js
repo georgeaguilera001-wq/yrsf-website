@@ -1,47 +1,89 @@
 const fs = require('fs');
 const path = require('path');
-const { createClient } = require('@supabase/supabase-js');
+
+let cachedBoatHtmlTemplate = null;
+
+function getBoatHtmlTemplate() {
+  if (!cachedBoatHtmlTemplate) {
+    cachedBoatHtmlTemplate = fs.readFileSync(path.join(process.cwd(), 'boat.html'), 'utf8');
+  }
+  return cachedBoatHtmlTemplate;
+}
+
+function escapeAttr(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
 
 module.exports = async (req, res) => {
-  const { slug } = req.query;
-
-  // Initialize Supabase client
-  const supabaseUrl = process.env.SUPABASE_URL || 'https://udacadmmeyvykiiptsvb.supabase.co';
-  const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY || process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVkYWNhZG1tZXl2eWtpaXB0c3ZiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODI3MzY1MzAsImV4cCI6MjA5ODMxMjUzMH0.8cPpGjkEZ7WgChuwwovbK9rhjHRClnIElyygYABycR8';
+  const { slug } = req.query || {};
 
   if (!slug) {
-    // If no slug, just serve the raw HTML
     return serveRawHtml(res);
   }
 
+  const supabaseUrl = (process.env.SUPABASE_URL || 'https://udacadmmeyvykiiptsvb.supabase.co').replace(/\/$/, '');
+  const supabaseKey =
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.SUPABASE_SERVICE_KEY ||
+    process.env.SUPABASE_ANON_KEY ||
+    process.env.VITE_SUPABASE_ANON_KEY ||
+    'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVkYWNhZG1tZXl2eWtpaXB0c3ZiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODI3MzY1MzAsImV4cCI6MjA5ODMxMjUzMH0.8cPpGjkEZ7WgChuwwovbK9rhjHRClnIElyygYABycR8';
+
+  const headers = {
+    apikey: supabaseKey,
+    Authorization: `Bearer ${supabaseKey}`,
+    Accept: 'application/json'
+  };
+
   try {
-    const supabase = createClient(supabaseUrl, supabaseKey);
-    
-    function escapeAttr(str) {
-      return String(str || '')
-        .replace(/&/g, '&amp;')
-        .replace(/"/g, '&quot;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;');
-    }
+    const cleanSlug = encodeURIComponent(String(slug));
+    // Fetch boat SEO columns + up to 3 non-base64 images & up to 1 base64 image ID (zero base64 bytes transferred!)
+    const nonB64Url =
+      `${supabaseUrl}/rest/v1/boats?select=${encodeURIComponent('name,length_ft,capacity,short_description,seo_title,seo_description,seo_keywords,status,boat_images(id,url,is_primary,sort_order)')}` +
+      `&slug=eq.${cleanSlug}&status=eq.active` +
+      `&boat_images.url=not.like.data:%25&boat_images.order=is_primary.desc,sort_order.asc&boat_images.limit=3&limit=1`;
 
-    // Fetch boat data + primary image from Supabase using actual schema columns
-    const { data: boat, error } = await supabase
-      .from('boats')
-      .select('name, length_ft, capacity, short_description, seo_title, seo_description, seo_keywords, status, boat_images(id, url, is_primary, sort_order)')
-      .eq('slug', slug)
-      .eq('status', 'active')
-      .single();
+    const b64IdUrl =
+      `${supabaseUrl}/rest/v1/boats?select=${encodeURIComponent('id,boat_images(id,is_primary,sort_order)')}` +
+      `&slug=eq.${cleanSlug}&status=eq.active` +
+      `&boat_images.url=like.data:%25&boat_images.order=is_primary.desc,sort_order.asc&boat_images.limit=1&limit=1`;
 
-    if (error || !boat) {
+    const [r1, r2] = await Promise.all([
+      fetch(nonB64Url, { headers }),
+      fetch(b64IdUrl, { headers })
+    ]);
+
+    if (!r1.ok) {
       return serveRawHtml(res);
     }
+
+    const rows1 = await r1.json();
+    const boat = Array.isArray(rows1) ? rows1[0] : null;
+    if (!boat) {
+      return serveRawHtml(res);
+    }
+
+    const b64Rows = r2.ok ? await r2.json() : [];
+    const b64Imgs = (Array.isArray(b64Rows) && b64Rows[0]?.boat_images ? b64Rows[0].boat_images : []).map(img => ({
+      id: img.id,
+      url: `/api/boat-image?id=${encodeURIComponent(img.id)}`,
+      is_primary: Boolean(img.is_primary),
+      sort_order: img.sort_order || 0
+    }));
+
+    const combinedImages = [...(boat.boat_images || []), ...b64Imgs].sort((a, b) => {
+      if (Boolean(b.is_primary) !== Boolean(a.is_primary)) return b.is_primary ? 1 : -1;
+      return (a.sort_order || 0) - (b.sort_order || 0);
+    });
 
     const reqHost = req.headers['x-forwarded-host'] || req.headers.host || 'www.sfyachtrentals.com';
     const proto = String(reqHost).startsWith('localhost') ? 'http' : 'https';
     const originUrl = `${proto}://${reqHost}`;
 
-    // Prepare dynamic SEO & social share meta values
     const specBadge = [
       boat.length_ft ? `${boat.length_ft}ft` : '',
       boat.capacity ? `Up to ${boat.capacity} Guests` : ''
@@ -49,20 +91,13 @@ module.exports = async (req, res) => {
     const title = escapeAttr(boat.seo_title || `${boat.name || 'Luxury Yacht'}${specBadge ? ` (${specBadge})` : ''} | YRSF Miami`);
     const description = escapeAttr(boat.seo_description || boat.short_description || 'View photos, charter pricing, and availability for this private yacht rental in South Florida.');
 
-    // Get primary image (or first non-video sorted image), converting data:image URIs to public /api/boat-image URLs
-    let imageUrl = 'https://lh3.googleusercontent.com/aida-public/AB6AXuBqIjoMHtZEKlMGDicvmd77AkvUpTVFck9K9RKzshd08dW25kM-A-ave9FLIGovaRQc7ou8NqlwpBk1XIF1PXB0pgioKBQjyHvVFjj47Ut6115UWWvcSAQ4fkws1TfIj1E0PRzDQqdRJaQwiw9HPu6YAoi2xFI_la8bF2_2Hj7mG4Zd9w78R_Ydn9IoTuK1WmwFlYIOvEJrnFzXwg_WRglYz_Y9OsVKK-fO6UFjlBb8EPvax5zy3AOmnVnOpzEOr07EezkOirgItJs';
-    if (Array.isArray(boat.boat_images) && boat.boat_images.length > 0) {
-      const sorted = [...boat.boat_images].sort((a, b) => {
-        if (Boolean(b.is_primary) !== Boolean(a.is_primary)) return b.is_primary ? 1 : -1;
-        return (a.sort_order || 0) - (b.sort_order || 0);
-      });
-      const nonVideo = sorted.find(img => img?.url && !/\.(mp4|mov|webm|ogg)$/i.test(img.url) && !String(img.url).startsWith('data:video/'));
-      const primary = nonVideo || sorted[0];
+    let imageUrl = 'https://www.sfyachtrentals.com/images/social_preview.jpg';
+    if (combinedImages.length > 0) {
+      const nonVideo = combinedImages.find(img => img?.url && !/\.(mp4|mov|webm|ogg)$/i.test(img.url) && !String(img.url).startsWith('data:video/'));
+      const primary = nonVideo || combinedImages[0];
       if (primary?.url) {
         const rawUrl = String(primary.url);
-        if (rawUrl.startsWith('data:image/') && primary.id) {
-          imageUrl = escapeAttr(`${originUrl}/api/boat-image?id=${encodeURIComponent(primary.id)}`);
-        } else if (rawUrl.startsWith('/')) {
+        if (rawUrl.startsWith('/')) {
           imageUrl = escapeAttr(`${originUrl}${rawUrl}`);
         } else if (!rawUrl.startsWith('data:')) {
           imageUrl = escapeAttr(rawUrl);
@@ -72,10 +107,8 @@ module.exports = async (req, res) => {
 
     const canonicalShareUrl = escapeAttr(`${originUrl}/boats/${encodeURIComponent(String(slug))}`);
 
-    // Read the raw HTML file
-    let html = fs.readFileSync(path.join(process.cwd(), 'boat.html'), 'utf8');
+    let html = getBoatHtmlTemplate();
 
-    // Replace the meta tags (OpenGraph + Twitter/iMessage preview cards)
     html = html.replace(/<title>.*?<\/title>/, `<title>${title}</title>`);
     html = html.replace(/<meta name="description" content=".*?"\/>/, `<meta name="description" content="${description}"/>`);
     html = html.replace(/<meta property="og:title" content=".*?" \/>/, `<meta property="og:title" content="${title}" />\n  <meta property="og:url" content="${canonicalShareUrl}" />`);
@@ -85,14 +118,11 @@ module.exports = async (req, res) => {
     html = html.replace(/<meta name="twitter:description" content=".*?" \/>/, `<meta name="twitter:description" content="${description}" />`);
     html = html.replace(/<meta name="twitter:image" content=".*?" \/>/, `<meta name="twitter:image" content="${imageUrl}" />`);
 
-    // We also want the client side JS to still function as normal and read the slug from the URL.
-    // The rewrite rule /boats/:slug -> /api/boat-meta.js?slug=:slug preserves the URL bar for the user as /boats/boat-name
-    // We inject it into a global variable so the JS can easily read it
     const safeSlugLiteral = JSON.stringify(String(slug)).replace(/</g, '\\u003c');
     html = html.replace('<head>', `<head>\n  <script>window.INJECTED_BOAT_SLUG = ${safeSlugLiteral};</script>`);
 
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=300'); // Cache at edge for 5 mins
+    res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=900, stale-while-revalidate=86400');
     return res.status(200).send(html);
   } catch (err) {
     console.error('Error generating boat meta tags:', err);
@@ -102,8 +132,9 @@ module.exports = async (req, res) => {
 
 function serveRawHtml(res) {
   try {
-    const html = fs.readFileSync(path.join(process.cwd(), 'boat.html'), 'utf8');
+    const html = getBoatHtmlTemplate();
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=3600');
     return res.status(200).send(html);
   } catch (e) {
     return res.status(500).send('Internal Server Error');

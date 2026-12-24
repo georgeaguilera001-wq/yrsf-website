@@ -2,12 +2,13 @@
  * YRSF — Shared Public Fleet & Settings Bootstrap
  *
  * Consolidates multiple concurrent homepage / catalog / footer / map queries
- * into ONE Edge-cached `/api/fleet` request (~8 KB gzipped, stripped of any
- * multi-megabyte inline base64 strings) with instant localStorage SWR caching.
+ * into ONE Edge-cached `/api/fleet` request (consumed from early `<head>`
+ * prefetch when available), with instant 0ms localStorage SWR caching and a
+ * fast static `/data/fleet-seed.json` fallback for cold first-time visits.
  */
 
 const BUNDLE_STORAGE_KEY = 'yrsf_fleet_bundle_v4';
-const BUNDLE_TTL_MS = 60 * 1000; // 60s fresh in memory, SWR in background after
+const BUNDLE_TTL_MS = 60 * 1000;
 
 let memoryBundle = null;
 let memoryBundleTime = 0;
@@ -34,7 +35,6 @@ function writeStoredBundle(bundle) {
       coords: bundle.coords || {},
       ts: Date.now()
     }));
-    // Keep legacy SWR keys slim and up-to-date for instant inline <head> scripts
     if (bundle.settings && Object.keys(bundle.settings).length > 0) {
       localStorage.setItem('yrsf_settings', JSON.stringify(bundle.settings));
     }
@@ -42,7 +42,7 @@ function writeStoredBundle(bundle) {
       const featured = bundle.boats
         .filter(b => b.is_featured || b.is_best_seller)
         .sort((a, b) => (a.length_ft || 0) - (b.length_ft || 0))
-        .slice(0, 6);
+        .slice(0, 8);
       if (featured.length > 0) {
         localStorage.setItem('yrsf_featured_boats', JSON.stringify(featured));
       }
@@ -51,7 +51,21 @@ function writeStoredBundle(bundle) {
   } catch {}
 }
 
-async function fetchNetworkBundle(forceFresh = false) {
+async function consumeHeadPrefetchOrFetch(forceFresh = false) {
+  if (!forceFresh && typeof window !== 'undefined' && window.__yrsfFleetPrefetch) {
+    const pre = window.__yrsfFleetPrefetch;
+    window.__yrsfFleetPrefetch = null;
+    try {
+      const preData = await pre;
+      if (preData && Array.isArray(preData.boats) && preData.boats.length > 0) {
+        memoryBundle = preData;
+        memoryBundleTime = Date.now();
+        writeStoredBundle(preData);
+        return preData;
+      }
+    } catch {}
+  }
+
   const url = forceFresh ? `/api/fleet?fresh=1&_t=${Date.now()}` : '/api/fleet';
   const res = await fetch(url, forceFresh ? { cache: 'no-store' } : undefined);
   if (!res.ok) throw new Error(`Fleet API returned ${res.status}`);
@@ -61,6 +75,45 @@ async function fetchNetworkBundle(forceFresh = false) {
   memoryBundleTime = Date.now();
   writeStoredBundle(data);
   return data;
+}
+
+async function fetchColdVisitWithStaticRace() {
+  const livePromise = consumeHeadPrefetchOrFetch(false);
+
+  // If /api/fleet resolves within 320ms (normal CDN HIT), use it directly.
+  // If cold serverless miss takes >320ms, serve static /data/fleet-seed.json from Edge CDN (~15ms)
+  // while /api/fleet finishes in the background and refreshes localStorage.
+  let raceTimer = null;
+  const seedFallbackPromise = new Promise((resolve) => {
+    raceTimer = setTimeout(async () => {
+      try {
+        const seedRes = await fetch('/data/fleet-seed.json');
+        if (seedRes.ok) {
+          const seedData = await seedRes.json();
+          if (seedData && Array.isArray(seedData.boats) && seedData.boats.length > 0) {
+            if (!memoryBundle) {
+              memoryBundle = seedData;
+              memoryBundleTime = Date.now() - 30000;
+              writeStoredBundle(seedData);
+            }
+            resolve(seedData);
+            return;
+          }
+        }
+      } catch {}
+      resolve(null);
+    }, 320);
+  });
+
+  const winner = await Promise.race([
+    livePromise.then((live) => {
+      if (raceTimer) clearTimeout(raceTimer);
+      return live;
+    }),
+    seedFallbackPromise.then((seed) => seed || livePromise)
+  ]);
+
+  return winner;
 }
 
 /**
@@ -91,12 +144,11 @@ export async function getPublicFleetBundle({ forceFresh = false } = {}) {
     if (stored && stored.boats.length > 0) {
       memoryBundle = stored;
       memoryBundleTime = stored.ts || 0;
-      // If stored within last 45s, return immediately; otherwise revalidate in background
       if (now - (stored.ts || 0) < 45000) {
         return stored;
       }
       if (!inFlightPromise) {
-        inFlightPromise = fetchNetworkBundle(false)
+        inFlightPromise = consumeHeadPrefetchOrFetch(false)
           .catch(() => stored)
           .finally(() => { inFlightPromise = null; });
       }
@@ -105,7 +157,8 @@ export async function getPublicFleetBundle({ forceFresh = false } = {}) {
   }
 
   if (!inFlightPromise || forceFresh) {
-    inFlightPromise = fetchNetworkBundle(forceFresh).finally(() => {
+    const loader = forceFresh ? consumeHeadPrefetchOrFetch(true) : fetchColdVisitWithStaticRace();
+    inFlightPromise = loader.finally(() => {
       inFlightPromise = null;
     });
   }
@@ -123,7 +176,6 @@ export function invalidatePublicFleetBundle() {
     localStorage.removeItem('yrsf_public_fleet_cache');
     localStorage.removeItem('yrsf_featured_boats');
   } catch {}
-  // Trigger a background fresh edge-bypass warm if online
   try {
     if (typeof fetch === 'function') {
       fetch(`/api/fleet?fresh=1&_t=${Date.now()}`, { cache: 'no-store' }).catch(() => {});

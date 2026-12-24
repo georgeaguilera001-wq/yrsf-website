@@ -206,8 +206,32 @@
                                             "value":  "public, max-age=2592000"
                                         }
                                     ]
+                    },
+                    {
+                        "source":  "/data/(.*)",
+                        "headers":  [
+                                        {
+                                            "key":  "Cache-Control",
+                                            "value":  "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400"
+                                        }
+                                    ]
                     }
                 ],
+    "images": {
+        "sizes": [384, 640, 1200, 1600],
+        "domains": [
+            "udacadmmeyvykiiptsvb.supabase.co",
+            "clientyachtlink.com",
+            "images.squarespace-cdn.com",
+            "cdn.aryeo.com",
+            "lh3.googleusercontent.com",
+            "images.unsplash.com"
+        ],
+        "qualities": [75],
+        "minimumCacheTTL": 2592000,
+        "formats": ["image/webp"],
+        "dangerouslyAllowSVG": false
+    },
     "functions": {
         "api/schedules/post-charter-reminders.js": {
             "experimentalTriggers": [

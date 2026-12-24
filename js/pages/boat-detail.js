@@ -6,8 +6,9 @@ import { initNavbar } from '../components/navbar.js';
 import { initFooter } from '../components/footer.js';
 import { initToastContainer, showToast } from '../components/toast.js';
 import { getBoatBySlug, getBoats } from '../services/boats.js';
+import { peekCachedFleetBundle } from '../services/fleet-bootstrap.js';
 import { renderImageGallery, openLightbox } from '../components/image-gallery.js';
-import { renderBoatCard, initBoatCards } from '../components/boat-card.js?v=20261223v1730';
+import { renderBoatCard, initBoatCards } from '../components/boat-card.js?v=20261223v2335';
 import { BOAT_TIER_META, resolveBoatTier } from '../utils/boat-tiers.js';
 import { showBoatLocationMap } from '../components/location-map-modal.js';
 import { initLazyLoading } from '../utils/lazy-load.js';
@@ -53,6 +54,23 @@ async function initBoatDetailPage() {
     window.location.href = '/ourfleet';
     return;
   }
+
+  // Instant 0ms hero preview if visitor already loaded fleet bundle on homepage / catalog
+  try {
+    const cachedBundle = peekCachedFleetBundle();
+    const cachedBoat = cachedBundle?.boats?.find(b => b.slug === slug);
+    if (cachedBoat) {
+      const bc = $('#breadcrumb-name');
+      if (bc) bc.textContent = cachedBoat.name;
+      const nm = $('#boat-name');
+      if (nm) nm.textContent = cachedBoat.name;
+      const gal = $('#image-gallery');
+      if (gal && Array.isArray(cachedBoat.boat_images) && cachedBoat.boat_images.length > 0) {
+        gal.innerHTML = renderImageGallery(cachedBoat.boat_images);
+        initLazyLoading();
+      }
+    }
+  } catch {}
 
   try {
     const boat = await getBoatBySlug(slug);

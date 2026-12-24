@@ -7,7 +7,7 @@ import { initFooter } from '../components/footer.js';
 import { initToastContainer } from '../components/toast.js';
 import { getBoats } from '../services/boats.js';
 import { peekCachedFleetBundle } from '../services/fleet-bootstrap.js';
-import { renderBoatCard, initBoatCards } from '../components/boat-card.js?v=20261223v1730';
+import { renderBoatCard, initBoatCards } from '../components/boat-card.js?v=20261223v2335';
 import { renderFilterBar, initFilterBar } from '../components/filter-bar.js';
 import { initLazyLoading } from '../utils/lazy-load.js';
 import { getUrlParam, setUrlParams, renderSkeletons } from '../utils/dom.js';

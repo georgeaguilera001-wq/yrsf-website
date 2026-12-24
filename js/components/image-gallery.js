@@ -38,9 +38,11 @@ export function renderImageGallery(images, options = {}) {
         <img
           class="w-full h-full object-cover aspect-video md:aspect-auto md:h-[320px] rounded-xl md:rounded-none"
           src="${escapeHtml(optimizeImageUrl(mainImage.url, 1200))}"
+          data-fallback-src="${escapeHtml(mainImage.url || '')}"
           alt="${escapeHtml(mainImage.alt_text || '')}"
           fetchpriority="high"
           decoding="async"
+          onerror="const fb=this.dataset.fallbackSrc;if(fb&&this.src!==fb){delete this.dataset.fallbackSrc;this.src=fb;}else{this.onerror=null;}"
         />
       `}
     </div>
@@ -60,7 +62,8 @@ export function renderImageGallery(images, options = {}) {
         ` : `
           <img
             class="lazy-image w-full h-full object-cover aspect-video md:aspect-auto md:h-[156px] rounded-xl md:rounded-none"
-            data-src="${escapeHtml(optimizeImageUrl(img.url, 600))}"
+            data-src="${escapeHtml(optimizeImageUrl(img.url, 640))}"
+            data-fallback-src="${escapeHtml(img.url || '')}"
             alt="${escapeHtml(img.alt_text || '')}"
             src="${placeholderSrc(300, 200)}"
             loading="lazy"

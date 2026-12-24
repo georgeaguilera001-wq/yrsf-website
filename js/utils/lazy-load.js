@@ -44,6 +44,12 @@ function lazyLoadElement(el) {
       el.decoding = 'async';
       el.onload = () => el.classList.add('loaded');
       el.onerror = () => {
+        const fb = el.dataset.fallbackSrc;
+        if (fb && el.src !== fb) {
+          delete el.dataset.fallbackSrc;
+          el.src = fb;
+          return;
+        }
         el.classList.add('loaded');
         el.src = 'https://placehold.co/600x400/1e293b/94a3b8?text=No+Photo';
       };
