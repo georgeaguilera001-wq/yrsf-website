@@ -1652,6 +1652,46 @@ return; // Redirect in progress
     }
   };
 
+  window.quickToggleBoatFeatured = async function(boatId, btnEl) {
+    const targetBoat = (allAdminBoatsCache || []).find(b => b.id === boatId);
+    if (!targetBoat) return;
+
+    const prevFeatured = Boolean(targetBoat.is_featured);
+    const nextFeatured = !prevFeatured;
+
+    const applyStarVisual = (btn, featured) => {
+      if (!btn) return;
+      btn.setAttribute('aria-pressed', featured ? 'true' : 'false');
+      btn.title = featured ? 'Featured — click to unselect' : 'Not featured — click to mark as Featured';
+      const icon = btn.querySelector('.material-symbols-outlined');
+      if (icon) {
+        icon.className = `material-symbols-outlined transition-colors ${featured ? 'text-amber-500' : 'text-slate-300 hover:text-amber-400'}`;
+        icon.style.fontVariationSettings = featured ? "'FILL' 1" : "'FILL' 0";
+      }
+    };
+
+    targetBoat.is_featured = nextFeatured;
+    applyStarVisual(btnEl, nextFeatured);
+    if (btnEl) btnEl.disabled = true;
+
+    try {
+      await updateBoat(boatId, { is_featured: nextFeatured });
+      try { localStorage.setItem('yrsf_admin_fleet_cache', JSON.stringify(allAdminBoatsCache)); } catch (_) {}
+      showToast(
+        nextFeatured
+          ? `★ ${targetBoat.name} marked as Featured`
+          : `${targetBoat.name} removed from Featured`,
+        'success'
+      );
+    } catch (err) {
+      targetBoat.is_featured = prevFeatured;
+      applyStarVisual(btnEl, prevFeatured);
+      showToast('Failed to update featured status: ' + (err.message || err), 'error');
+    } finally {
+      if (btnEl) btnEl.disabled = false;
+    }
+  };
+
   async function loadFleet(forceRefresh = false) {
     // 1. Instant local storage cache check
     if (!allAdminBoatsCache && !forceRefresh) {
@@ -1814,7 +1854,18 @@ return; // Redirect in progress
             </span>
           </td>
           <td class="px-6 py-3.5 whitespace-nowrap">
-            ${boat.is_featured ? '<span class="material-symbols-outlined text-amber-500" style="font-variation-settings: \'FILL\' 1;">star</span>' : '<span class="material-symbols-outlined text-slate-300">star</span>'}
+            <button
+              type="button"
+              class="inline-flex items-center justify-center p-1.5 rounded-lg hover:bg-amber-50/70 transition-colors cursor-pointer disabled:opacity-60"
+              aria-label="Toggle featured for ${escapeHtml(boat.name)}"
+              aria-pressed="${boat.is_featured ? 'true' : 'false'}"
+              title="${boat.is_featured ? 'Featured — click to unselect' : 'Not featured — click to mark as Featured'}"
+              onclick="window.quickToggleBoatFeatured('${boat.id}', this)"
+            >
+              ${boat.is_featured
+                ? '<span class="material-symbols-outlined text-amber-500 transition-colors" style="font-variation-settings: \'FILL\' 1;">star</span>'
+                : '<span class="material-symbols-outlined text-slate-300 hover:text-amber-400 transition-colors">star</span>'}
+            </button>
           </td>
           <td class="px-6 py-3.5 whitespace-nowrap">
             ${boat.ical_feed_url
