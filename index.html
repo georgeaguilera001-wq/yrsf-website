@@ -70,8 +70,8 @@
 </script>
 <link rel="preload" href="/css/tailwind.css" as="style"/>
 <link rel="stylesheet" href="/css/tailwind.css"/>
-<link rel="stylesheet" href="/css/shared.css?v=20261223v1730"/>
-<link rel="modulepreload" href="/js/pages/home.js?v=20261223v1730"/>
+<link rel="stylesheet" href="/css/shared.css?v=20261223v2305"/>
+<link rel="modulepreload" href="/js/pages/home.js?v=20261223v2305"/>
 <link rel="modulepreload" href="/js/components/navbar.js"/>
 <link rel="modulepreload" href="/js/components/footer.js"/>
 <link rel="modulepreload" href="/js/services/fleet-bootstrap.js"/>
@@ -122,6 +122,137 @@
 <body class="bg-background text-on-surface">
 <div id="navbar-container"></div>
 <main class="pt-20">
+<!-- Our Best Sellers (Top Compact Fleet Explorer) -->
+<section id="home-best-sellers-section" class="home-bestsellers-top">
+  <div class="max-w-container-max mx-auto px-lg">
+    <div class="home-bestsellers-header">
+      <div>
+        <div class="home-bestsellers-title-wrap">
+          <h2 class="home-bestsellers-title">Our Best Sellers</h2>
+          <span id="home-results-badge" class="home-results-badge">Top Picks</span>
+        </div>
+        <p class="home-bestsellers-sub"><span id="dynamic-fleet-description-count">62</span> hand-picked Miami yachts — filter by tier, price, size, or instant booking.</p>
+      </div>
+      <div class="home-header-controls">
+        <div class="home-compact-search-wrap">
+          <span class="material-symbols-outlined home-compact-search-icon">search</span>
+          <input type="text" id="home-search-input" class="home-compact-search" placeholder="Search yacht, brand, marina..." autocomplete="off" aria-label="Search yachts"/>
+        </div>
+        <select id="home-sort-select" class="home-compact-select" aria-label="Sort yachts">
+          <option value="featured">Sort: Best Sellers</option>
+          <option value="price_asc">Price: Low to High</option>
+          <option value="price_desc">Price: High to Low</option>
+          <option value="size_asc">Size: Small to Large</option>
+          <option value="size_desc">Size: Large to Small</option>
+          <option value="capacity_desc">Guests: Most Capacity</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="home-filter-dock">
+      <div class="home-filter-row-top">
+        <div class="fleet-tier-pills" id="home-tier-pills" role="tablist" aria-label="Shop Fleet by Category">
+          <button type="button" class="fleet-tier-pill active" data-home-tier="">
+            <span class="material-symbols-outlined">star</span>
+            <span>Best Sellers</span>
+            <span class="home-tier-count" id="home-tier-count-featured"></span>
+          </button>
+          <button type="button" class="fleet-tier-pill" data-home-tier="all">
+            <span class="material-symbols-outlined">directions_boat</span>
+            <span>All Fleet</span>
+            <span class="home-tier-count" id="home-tier-count-all"></span>
+          </button>
+          <button type="button" class="fleet-tier-pill fleet-tier-pill-budget" data-home-tier="budget">
+            <span class="material-symbols-outlined">savings</span>
+            <span>Budget</span>
+            <span class="home-tier-count" id="home-tier-count-budget"></span>
+          </button>
+          <button type="button" class="fleet-tier-pill fleet-tier-pill-premium" data-home-tier="premium">
+            <span class="material-symbols-outlined">workspace_premium</span>
+            <span>Premium</span>
+            <span class="home-tier-count" id="home-tier-count-premium"></span>
+          </button>
+          <button type="button" class="fleet-tier-pill fleet-tier-pill-luxury" data-home-tier="luxury">
+            <span class="material-symbols-outlined">diamond</span>
+            <span>Luxury</span>
+            <span class="home-tier-count" id="home-tier-count-luxury"></span>
+          </button>
+        </div>
+
+        <div class="home-quick-filters">
+          <select id="home-guests-filter" class="home-mini-select" aria-label="Filter by guest count">
+            <option value="">Guests: Any</option>
+            <option value="min-6">6+ Guests</option>
+            <option value="min-10">10+ Guests</option>
+            <option value="min-13">13+ Guests</option>
+            <option value="max-11">Small Group (&le;11)</option>
+          </select>
+          <select id="home-marina-filter" class="home-mini-select" aria-label="Filter by departure marina">
+            <option value="">Marina: All</option>
+            <option value="river">Miami River / Downtown</option>
+            <option value="beach">Miami Beach</option>
+            <option value="grove">Coconut Grove / Bayshore</option>
+            <option value="north">North Miami / Haulover</option>
+          </select>
+          <button type="button" id="home-instant-toggle" class="home-instant-pill" aria-pressed="false" title="Show yachts available for instant online booking">
+            <span class="material-symbols-outlined">bolt</span>
+            <span>Instant Book</span>
+          </button>
+          <button type="button" id="home-reset-filters" class="home-reset-btn is-hidden" title="Reset all filters">
+            <span class="material-symbols-outlined" style="font-size:14px;">restart_alt</span>
+            <span>Reset</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="home-filter-sliders-grid">
+        <div class="home-slider-card">
+          <div class="home-slider-head">
+            <span class="home-slider-label"><span class="material-symbols-outlined">payments</span> Price Range</span>
+            <span id="home-price-range-label" class="home-slider-value">$200 – $5,000+</span>
+          </div>
+          <div class="yrsf-dual-range">
+            <div class="yrsf-dual-track">
+              <div id="home-price-fill" class="yrsf-dual-fill" style="left:0%;right:0%;"></div>
+            </div>
+            <input type="range" id="home-price-min" class="yrsf-dual-input" min="200" max="5000" step="50" value="200" aria-label="Minimum charter price"/>
+            <input type="range" id="home-price-max" class="yrsf-dual-input" min="200" max="5000" step="50" value="5000" aria-label="Maximum charter price"/>
+          </div>
+        </div>
+
+        <div class="home-slider-card">
+          <div class="home-slider-head">
+            <span class="home-slider-label"><span class="material-symbols-outlined">straighten</span> Yacht Size</span>
+            <span id="home-size-range-label" class="home-slider-value">25 FT – 120 FT</span>
+          </div>
+          <div class="yrsf-dual-range">
+            <div class="yrsf-dual-track">
+              <div id="home-size-fill" class="yrsf-dual-fill" style="left:0%;right:0%;"></div>
+            </div>
+            <input type="range" id="home-size-min" class="yrsf-dual-input" min="25" max="120" step="1" value="25" aria-label="Minimum yacht size in feet"/>
+            <input type="range" id="home-size-max" class="yrsf-dual-input" min="25" max="120" step="1" value="120" aria-label="Maximum yacht size in feet"/>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3.5" id="featured-boats">
+      <!-- Loading skeletons injected by JS -->
+    </div>
+
+    <div class="home-bestsellers-actions">
+      <button type="button" id="home-show-more-btn" class="home-show-more-btn is-hidden">
+        <span class="material-symbols-outlined" style="font-size:17px;">expand_more</span>
+        <span id="home-show-more-label">Show More Yachts</span>
+      </button>
+      <button type="button" id="home-view-fleet-btn" class="home-view-all-btn" onclick="window.location.href='/ourfleet'">
+        <span>View Our Full Fleet</span>
+        <span class="material-symbols-outlined" style="font-size:17px;">arrow_forward</span>
+      </button>
+    </div>
+  </div>
+</section>
+
 <!-- Hero Section -->
 <section class="relative min-h-[400px] h-[50vh] lg:min-h-[600px] lg:h-[600px] flex items-center overflow-hidden">
 <div class="absolute inset-0 z-0 bg-black">
@@ -258,81 +389,6 @@
 </div>
 <h4 class="font-label-md text-[11px] font-bold uppercase">10+ Years of Happy Customers</h4>
 </div>
-</div>
-</div>
-</section>
-
-<!-- Catalog Integration -->
-<section class="py-xl">
-<div class="max-w-container-max mx-auto px-lg">
-<div class="flex flex-col md:flex-row justify-between md:items-end gap-4 mb-6">
-<div>
-<h2 class="font-display-lg text-headline-lg text-secondary">Our Best Sellers !</h2>
-<p class="text-on-surface-variant font-body-md"><span id="dynamic-fleet-description-count">Our</span> hand-picked vessels, maintained to the highest standards.</p>
-</div>
-<div class="flex gap-md">
-<select id="home-sort-select" class="bg-white border border-outline-variant rounded-lg px-4 py-2 font-label-md focus:ring-secondary">
-<option value="featured">Sort by: Featured</option>
-<option value="price_asc">Price: Low to High</option>
-<option value="price_desc">Price: High to Low</option>
-<option value="size_desc">Size: Large to Small</option>
-</select>
-</div>
-</div>
-<div class="fleet-tier-pills mb-6" id="home-tier-pills" role="tablist" aria-label="Shop Fleet by Category">
-  <button type="button" class="fleet-tier-pill active" data-home-tier="">
-    <span class="material-symbols-outlined">star</span>
-    <span>Featured</span>
-  </button>
-  <button type="button" class="fleet-tier-pill fleet-tier-pill-budget" data-home-tier="budget">
-    <span class="material-symbols-outlined">savings</span>
-    <span>Budget</span>
-  </button>
-  <button type="button" class="fleet-tier-pill fleet-tier-pill-premium" data-home-tier="premium">
-    <span class="material-symbols-outlined">workspace_premium</span>
-    <span>Premium</span>
-  </button>
-  <button type="button" class="fleet-tier-pill fleet-tier-pill-luxury" data-home-tier="luxury">
-    <span class="material-symbols-outlined">diamond</span>
-    <span>Luxury</span>
-  </button>
-</div>
-<div class="grid grid-cols-1 lg:grid-cols-4 gap-lg">
-<!-- Filters Sidebar -->
-<aside class="hidden lg:block space-y-lg">
-<div class="p-md bg-white rounded-xl border border-outline-variant space-y-6">
-<div>
-<p class="font-label-md mb-3 flex items-center gap-2"><span class="material-symbols-outlined text-sm">payments</span> Price Range</p>
-<input id="home-price-range" class="w-full accent-secondary" type="range" min="0" max="10000" step="100" value="10000"/>
-<div class="flex justify-between text-xs font-body-md mt-1">
-<span>$0</span>
-<span id="home-price-label">$10,000+</span>
-</div>
-</div>
-<div class="space-y-2">
-<p class="font-label-md flex items-center gap-2"><span class="material-symbols-outlined text-sm">straighten</span> Fleet Size</p>
-<label class="flex items-center gap-2 font-body-md text-sm"><input id="home-size-under40" class="rounded text-secondary focus:ring-secondary" type="checkbox" value="under40"/> Under 40 ft</label>
-<label class="flex items-center gap-2 font-body-md text-sm"><input id="home-size-40-60" class="rounded text-secondary focus:ring-secondary" type="checkbox" value="40-60"/> 40 - 60 ft</label>
-<label class="flex items-center gap-2 font-body-md text-sm"><input id="home-size-60-80" class="rounded text-secondary focus:ring-secondary" type="checkbox" value="60-80"/> 60 - 80 ft</label>
-<label class="flex items-center gap-2 font-body-md text-sm"><input id="home-size-80-100" class="rounded text-secondary focus:ring-secondary" type="checkbox" value="80-100"/> 80 - 100 ft</label>
-<label class="flex items-center gap-2 font-body-md text-sm"><input id="home-size-100plus" class="rounded text-secondary focus:ring-secondary" type="checkbox" value="100plus"/> 100+ ft</label>
-</div>
-<div class="space-y-2">
-<p class="font-label-md flex items-center gap-2"><span class="material-symbols-outlined text-sm">pool</span> Add-Ons</p>
-<label class="flex items-center gap-2 font-body-md text-sm"><input class="rounded text-secondary focus:ring-secondary home-addon-check" type="checkbox" value="Jet Ski"/> Jet Ski</label>
-<label class="flex items-center gap-2 font-body-md text-sm"><input class="rounded text-secondary focus:ring-secondary home-addon-check" type="checkbox" value="Private Chef"/> Private Chef</label>
-<label class="flex items-center gap-2 font-body-md text-sm"><input class="rounded text-secondary focus:ring-secondary home-addon-check" type="checkbox" value="Professional DJ"/> Professional DJ</label>
-<label class="flex items-center gap-2 font-body-md text-sm"><input class="rounded text-secondary focus:ring-secondary home-addon-check" type="checkbox" value="Event Decorations"/> Event Decorations</label>
-</div>
-</div>
-</aside>
-<!-- Yacht Grid (Dynamic) -->
-<div class="lg:col-span-3 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3.5" id="featured-boats">
-<!-- Loading skeletons injected by JS -->
-</div>
-</div>
-<div class="mt-lg flex justify-center">
-<button id="home-view-fleet-btn" class="bg-transparent border-2 border-secondary text-secondary px-8 py-3 rounded-lg font-label-md hover:bg-secondary hover:text-white transition-all" onclick="window.location.href='/ourfleet'">View Our Full Fleet</button>
 </div>
 </div>
 </section>
@@ -538,7 +594,7 @@
 <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413Z"></path>
 </svg>
 </a>
-<script type="module" src="/js/pages/home.js?v=20261223v1730"></script>
+<script type="module" src="/js/pages/home.js?v=20261223v2305"></script>
 
 
 <!-- Public Review Modal -->

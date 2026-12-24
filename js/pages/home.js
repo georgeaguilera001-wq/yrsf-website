@@ -16,6 +16,51 @@ import { initMarinaMap } from '../components/map.js';
 import { ensureLeaflet } from '../utils/leaflet-loader.js';
 import { openModal } from '../components/modal.js';
 
+const PRICE_SLIDER_MIN = 200;
+const PRICE_SLIDER_MAX = 5000;
+const PRICE_SLIDER_STEP = 50;
+
+const SIZE_SLIDER_MIN = 25;
+const SIZE_SLIDER_MAX = 120;
+const INITIAL_VISIBLE_CARDS = 8;
+
+function getBoatStartingPrice(boat) {
+  const direct = Number(boat?.min_price);
+  if (Number.isFinite(direct) && direct > 0) return Math.round(direct);
+  const tiers = boat?.boat_prices || boat?.boat_pricing_tiers || [];
+  if (Array.isArray(tiers) && tiers.length > 0) {
+    const vals = [];
+    for (const t of tiers) {
+      const candidates = [t.price_mon, t.price_tue, t.price_wed, t.price_thu, t.price_fri, t.price_sat, t.price_sun, t.price]
+        .map(Number)
+        .filter(v => Number.isFinite(v) && v > 0);
+      if (candidates.length) vals.push(Math.min(...candidates));
+    }
+    if (vals.length) return Math.round(Math.min(...vals));
+  }
+  const dur = Number(boat?.minimum_charter_duration) || 4;
+  return Math.round((Number(boat?.boat_hourly_rate) || 0) * dur);
+}
+
+function matchesMarinaZone(locationStr, zone) {
+  if (!zone) return true;
+  const loc = String(locationStr || '').toLowerCase();
+  if (!loc) return false;
+  if (zone === 'river') {
+    return /river|brickell|nw\s*\d|northwest|bayside|sea\s*isle|1635\s*n\s*bayshore|downtown|epic|biscayne\s*blvd/i.test(loc);
+  }
+  if (zone === 'beach') {
+    return /miami\s*beach|alton|collins|venetian|purdy|sunset\s*harbou?r|fontainebleau|island\s*ave|macarthur|baywalk/i.test(loc);
+  }
+  if (zone === 'grove') {
+    return /grove|monty|2550|2640|south\s*bayshore|s\s*bayshore|pan\s*american|dinner\s*key|rickenbacker|crandon|key\s*biscayne/i.test(loc);
+  }
+  if (zone === 'north') {
+    return /haulover|10800|sunny\s*isles|aventura|north\s*miami|bal\s*harbour|lauderdale|hollywood/i.test(loc);
+  }
+  return true;
+}
+
 window.showBookingProcess = (e) => {
   if (e) e.preventDefault();
   openModal(`
@@ -57,12 +102,28 @@ window.showBookingProcess = (e) => {
 };
 
 async function initHomePage() {
-  // Initialize shared components immediately
   initNavbar('home');
   initFooter();
   initToastContainer();
 
   const grid = document.getElementById('featured-boats');
+
+  const populatePillCounts = (allList, featuredList) => {
+    const counts = { budget: 0, premium: 0, luxury: 0 };
+    for (const b of allList) {
+      const t = resolveBoatTier(b);
+      if (counts[t] !== undefined) counts[t]++;
+    }
+    const setCnt = (id, n) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = n > 0 ? `(${n})` : '';
+    };
+    setCnt('home-tier-count-featured', featuredList.length);
+    setCnt('home-tier-count-all', allList.length);
+    setCnt('home-tier-count-budget', counts.budget);
+    setCnt('home-tier-count-premium', counts.premium);
+    setCnt('home-tier-count-luxury', counts.luxury);
+  };
 
   // 1. Instant 0ms SWR Pre-render from localStorage / memory bundle
   const instantBundle = peekCachedFleetBundle();
@@ -76,10 +137,11 @@ async function initHomePage() {
     try {
       let cachedList = null;
       if (instantBundle && Array.isArray(instantBundle.boats) && instantBundle.boats.length > 0) {
-        cachedList = instantBundle.boats
+        const feat = instantBundle.boats
           .filter(b => b.is_featured || b.is_best_seller)
-          .sort((a, b) => (a.length_ft || 0) - (b.length_ft || 0))
-          .slice(0, 6);
+          .sort((a, b) => (a.length_ft || 0) - (b.length_ft || 0));
+        populatePillCounts(instantBundle.boats, feat.length ? feat : instantBundle.boats);
+        cachedList = (feat.length ? feat : instantBundle.boats).slice(0, INITIAL_VISIBLE_CARDS);
       } else {
         const cachedBoats = localStorage.getItem('yrsf_featured_boats');
         if (cachedBoats && cachedBoats !== 'undefined' && cachedBoats !== 'null') {
@@ -98,7 +160,7 @@ async function initHomePage() {
     }
   }
 
-  // 2. Load hero settings & boats concurrently (fetches ONLY public settings keys)
+  // 2. Load hero settings & boats concurrently
   const loadSettingsPromise = (async () => {
     try {
       const settings = await getPublicSettings();
@@ -109,7 +171,6 @@ async function initHomePage() {
         const bgContainer = imgEl ? imgEl.parentElement : null;
         
         if (urls.length > 1) {
-          // Slideshow mode
           if (videoEl) videoEl.style.setProperty('display', 'none', 'important');
           if (imgEl) imgEl.style.setProperty('display', 'none', 'important');
           
@@ -136,10 +197,9 @@ async function initHomePage() {
               currentSlide = (currentSlide + 1) % slides.length;
               slides[currentSlide].classList.remove('opacity-0');
               slides[currentSlide].classList.add('opacity-100');
-            }, 4500); // Change slide every 4.5 seconds
+            }, 4500);
           }
         } else {
-          // Single image or video
           if (window.heroSlideInterval) clearInterval(window.heroSlideInterval);
           const slideContainer = document.getElementById('hero-slides');
           if (slideContainer) slideContainer.remove();
@@ -196,7 +256,6 @@ async function initHomePage() {
               if (s.src.includes('elfsightcdn.com')) s.remove();
             });
             
-            // Dynamically load Elfsight after critical render (using idle callback for absolute lowest priority)
             if (!document.getElementById('elfsight-platform')) {
               const loadElfsight = () => {
                 const elfsightScript = document.createElement('script');
@@ -299,72 +358,250 @@ async function initHomePage() {
   const loadBoatsPromise = (async () => {
     try {
       const [featuredRes, fullFleetRes] = await Promise.all([
-        getFeaturedBoats(24),
-        getBoats({ limit: 60 })
+        getFeaturedBoats(60),
+        getBoats({ limit: 200 })
       ]);
-      let featuredBoats = Array.isArray(featuredRes) ? featuredRes : [];
-      let fullFleetBoats = Array.isArray(fullFleetRes?.data) ? fullFleetRes.data : featuredBoats;
-      let activeHomeTier = '';
+      const featuredBoats = Array.isArray(featuredRes) ? featuredRes : [];
+      const fullFleetBoats = Array.isArray(fullFleetRes?.data) && fullFleetRes.data.length > 0
+        ? fullFleetRes.data
+        : featuredBoats;
 
-      // Cache for SWR
-      try { localStorage.setItem('yrsf_featured_boats', JSON.stringify(featuredBoats.slice(0, 6))); } catch {}
+      populatePillCounts(fullFleetBoats, featuredBoats.length ? featuredBoats : fullFleetBoats);
+
+      try {
+        localStorage.setItem('yrsf_featured_boats', JSON.stringify(featuredBoats.slice(0, INITIAL_VISIBLE_CARDS)));
+      } catch {}
+
+      let activeHomeTier = ''; // '' = Best Sellers, 'all' = All Fleet, 'budget' | 'premium' | 'luxury'
+      let instantOnly = false;
+      let visibleLimit = INITIAL_VISIBLE_CARDS;
+
+      const searchEl = document.getElementById('home-search-input');
+      const sortEl = document.getElementById('home-sort-select');
+      const guestsEl = document.getElementById('home-guests-filter');
+      const marinaEl = document.getElementById('home-marina-filter');
+      const instantBtn = document.getElementById('home-instant-toggle');
+      const resetBtn = document.getElementById('home-reset-filters');
+      const resultsBadge = document.getElementById('home-results-badge');
+      const showMoreBtn = document.getElementById('home-show-more-btn');
+      const showMoreLabel = document.getElementById('home-show-more-label');
+      const viewFleetBtn = document.getElementById('home-view-fleet-btn');
+
+      const priceMinEl = document.getElementById('home-price-min');
+      const priceMaxEl = document.getElementById('home-price-max');
+      const priceFillEl = document.getElementById('home-price-fill');
+      const priceLabelEl = document.getElementById('home-price-range-label');
+
+      const sizeMinEl = document.getElementById('home-size-min');
+      const sizeMaxEl = document.getElementById('home-size-max');
+      const sizeFillEl = document.getElementById('home-size-fill');
+      const sizeLabelEl = document.getElementById('home-size-range-label');
+
+      const syncPriceSliderUI = (changedThumb = '') => {
+        if (!priceMinEl || !priceMaxEl) return;
+        let minV = parseInt(priceMinEl.value, 10) || PRICE_SLIDER_MIN;
+        let maxV = parseInt(priceMaxEl.value, 10) || PRICE_SLIDER_MAX;
+        if (minV > maxV - PRICE_SLIDER_STEP) {
+          if (changedThumb === 'min') {
+            minV = Math.max(PRICE_SLIDER_MIN, maxV - PRICE_SLIDER_STEP);
+            priceMinEl.value = String(minV);
+          } else {
+            maxV = Math.min(PRICE_SLIDER_MAX, minV + PRICE_SLIDER_STEP);
+            priceMaxEl.value = String(maxV);
+          }
+        }
+        // Keep whichever thumb is near the right edge accessible on top
+        priceMinEl.style.zIndex = minV > PRICE_SLIDER_MAX - 500 ? '4' : '2';
+        priceMaxEl.style.zIndex = '3';
+
+        const span = PRICE_SLIDER_MAX - PRICE_SLIDER_MIN;
+        const leftPct = ((minV - PRICE_SLIDER_MIN) / span) * 100;
+        const rightPct = 100 - ((maxV - PRICE_SLIDER_MIN) / span) * 100;
+        if (priceFillEl) {
+          priceFillEl.style.left = `${Math.max(0, leftPct)}%`;
+          priceFillEl.style.right = `${Math.max(0, rightPct)}%`;
+        }
+        if (priceLabelEl) {
+          const maxTxt = maxV >= PRICE_SLIDER_MAX ? `$${maxV.toLocaleString()}+` : `$${maxV.toLocaleString()}`;
+          priceLabelEl.textContent = `$${minV.toLocaleString()} – ${maxTxt}`;
+        }
+      };
+
+      const syncSizeSliderUI = (changedThumb = '') => {
+        if (!sizeMinEl || !sizeMaxEl) return;
+        let minFt = parseInt(sizeMinEl.value, 10) || SIZE_SLIDER_MIN;
+        let maxFt = parseInt(sizeMaxEl.value, 10) || SIZE_SLIDER_MAX;
+        if (minFt > maxFt) {
+          if (changedThumb === 'min') {
+            minFt = maxFt;
+            sizeMinEl.value = String(minFt);
+          } else {
+            maxFt = minFt;
+            sizeMaxEl.value = String(maxFt);
+          }
+        }
+        sizeMinEl.style.zIndex = minFt > SIZE_SLIDER_MAX - 10 ? '4' : '2';
+        sizeMaxEl.style.zIndex = '3';
+
+        const span = SIZE_SLIDER_MAX - SIZE_SLIDER_MIN;
+        const leftPct = ((minFt - SIZE_SLIDER_MIN) / span) * 100;
+        const rightPct = 100 - ((maxFt - SIZE_SLIDER_MIN) / span) * 100;
+        if (sizeFillEl) {
+          sizeFillEl.style.left = `${Math.max(0, leftPct)}%`;
+          sizeFillEl.style.right = `${Math.max(0, rightPct)}%`;
+        }
+        if (sizeLabelEl) {
+          const maxTxt = maxFt >= SIZE_SLIDER_MAX ? `${maxFt}+ FT` : `${maxFt} FT`;
+          sizeLabelEl.textContent = `${minFt} FT – ${maxTxt}`;
+        }
+      };
+
+      syncPriceSliderUI();
+      syncSizeSliderUI();
+
+      const hasCustomFiltersActive = () => {
+        const q = (searchEl?.value || '').trim();
+        const sortVal = sortEl?.value || 'featured';
+        const guestsVal = guestsEl?.value || '';
+        const marinaVal = marinaEl?.value || '';
+        const pMin = parseInt(priceMinEl?.value || String(PRICE_SLIDER_MIN), 10);
+        const pMax = parseInt(priceMaxEl?.value || String(PRICE_SLIDER_MAX), 10);
+        const sMin = parseInt(sizeMinEl?.value || String(SIZE_SLIDER_MIN), 10);
+        const sMax = parseInt(sizeMaxEl?.value || String(SIZE_SLIDER_MAX), 10);
+
+        return Boolean(
+          activeHomeTier ||
+          instantOnly ||
+          q ||
+          sortVal !== 'featured' ||
+          guestsVal ||
+          marinaVal ||
+          pMin > PRICE_SLIDER_MIN ||
+          pMax < PRICE_SLIDER_MAX ||
+          sMin > SIZE_SLIDER_MIN ||
+          sMax < SIZE_SLIDER_MAX
+        );
+      };
 
       const renderFiltered = () => {
         if (!grid) return;
 
-        const sortVal = document.getElementById('home-sort-select')?.value || 'featured';
-        const maxPrice = parseInt(document.getElementById('home-price-range')?.value || '10000');
-        const sizeChecks = [
-          { id: 'home-size-under40', min: 0, max: 39 },
-          { id: 'home-size-40-60', min: 40, max: 60 },
-          { id: 'home-size-60-80', min: 61, max: 80 },
-          { id: 'home-size-80-100', min: 81, max: 99 },
-          { id: 'home-size-100plus', min: 100, max: Infinity },
-        ];
-        const activeSizes = sizeChecks.filter(s => document.getElementById(s.id)?.checked);
+        const q = (searchEl?.value || '').trim().toLowerCase();
+        const sortVal = sortEl?.value || 'featured';
+        const guestsVal = guestsEl?.value || '';
+        const marinaVal = marinaEl?.value || '';
+        const pMin = parseInt(priceMinEl?.value || String(PRICE_SLIDER_MIN), 10);
+        const pMax = parseInt(priceMaxEl?.value || String(PRICE_SLIDER_MAX), 10);
+        const sMin = parseInt(sizeMinEl?.value || String(SIZE_SLIDER_MIN), 10);
+        const sMax = parseInt(sizeMaxEl?.value || String(SIZE_SLIDER_MAX), 10);
 
-        const sourcePool = activeHomeTier ? fullFleetBoats : featuredBoats;
+        const anyNonTierFilter = Boolean(
+          q ||
+          instantOnly ||
+          guestsVal ||
+          marinaVal ||
+          pMin > PRICE_SLIDER_MIN ||
+          pMax < PRICE_SLIDER_MAX ||
+          sMin > SIZE_SLIDER_MIN ||
+          sMax < SIZE_SLIDER_MAX ||
+          sortVal !== 'featured'
+        );
+
+        // Use featured pool only when on pure default Best Sellers tab without custom filters;
+        // otherwise search across the entire active fleet so no matching yacht is hidden!
+        const sourcePool = (!activeHomeTier && !anyNonTierFilter && featuredBoats.length > 0)
+          ? featuredBoats
+          : fullFleetBoats;
 
         let filtered = sourcePool.filter(boat => {
-          if (activeHomeTier && resolveBoatTier(boat) !== activeHomeTier) return false;
-
-          // Price filter (use computed min_price which respects day-of-week & hourly rates)
-          const minPrice = Number(boat.min_price) || (
-            boat.boat_prices?.length
-              ? Math.min(...boat.boat_prices.map(p => parseFloat(p.price || 0)).filter(p => p > 0))
-              : 0
-          ) || 0;
-          if (maxPrice < 10000 && minPrice > maxPrice) return false;
-
-          // Size filter (only if any checked)
-          if (activeSizes.length > 0) {
-            const len = boat.length_ft || 0;
-            if (!activeSizes.some(s => len >= s.min && len <= s.max)) return false;
+          if (activeHomeTier && activeHomeTier !== 'all' && resolveBoatTier(boat) !== activeHomeTier) {
+            return false;
           }
+
+          if (instantOnly) {
+            const canInstant = Boolean(boat.has_live_ical || (boat.ical_feed_url && String(boat.ical_feed_url).trim()));
+            if (!canInstant) return false;
+          }
+
+          if (q) {
+            const hay = `${boat.name || ''} ${boat.manufacturer || ''} ${boat.model || ''} ${boat.location || ''} ${boat.short_description || ''} ${resolveBoatTier(boat)}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+
+          const price = getBoatStartingPrice(boat);
+          if (pMin > PRICE_SLIDER_MIN && price < pMin) return false;
+          if (pMax < PRICE_SLIDER_MAX && price > pMax) return false;
+
+          const len = Number(boat.length_ft) || 0;
+          if (sMin > SIZE_SLIDER_MIN && len < sMin) return false;
+          if (sMax < SIZE_SLIDER_MAX && len > sMax) return false;
+
+          const cap = Number(boat.capacity) || 0;
+          if (guestsVal === 'min-6' && cap < 6) return false;
+          if (guestsVal === 'min-10' && cap < 10) return false;
+          if (guestsVal === 'min-13' && cap < 13) return false;
+          if (guestsVal === 'max-11' && cap > 11) return false;
+
+          if (marinaVal && !matchesMarinaZone(boat.location, marinaVal)) return false;
 
           return true;
         });
 
-        // Sort
+        filtered = [...filtered];
         if (sortVal === 'price_asc') {
-          filtered.sort((a, b) => (Number(a.min_price) || 0) - (Number(b.min_price) || 0));
+          filtered.sort((a, b) => getBoatStartingPrice(a) - getBoatStartingPrice(b));
         } else if (sortVal === 'price_desc') {
-          filtered.sort((a, b) => (Number(b.min_price) || 0) - (Number(a.min_price) || 0));
+          filtered.sort((a, b) => getBoatStartingPrice(b) - getBoatStartingPrice(a));
+        } else if (sortVal === 'size_asc') {
+          filtered.sort((a, b) => (Number(a.length_ft) || 0) - (Number(b.length_ft) || 0));
         } else if (sortVal === 'size_desc') {
-          filtered.sort((a, b) => (b.length_ft || 0) - (a.length_ft || 0));
+          filtered.sort((a, b) => (Number(b.length_ft) || 0) - (Number(a.length_ft) || 0));
+        } else if (sortVal === 'capacity_desc') {
+          filtered.sort((a, b) => (Number(b.capacity) || 0) - (Number(a.capacity) || 0) || (Number(b.length_ft) || 0) - (Number(a.length_ft) || 0));
+        } else {
+          // Featured / Best Sellers: prioritize featured/best-seller flags, then size ascending
+          filtered.sort((a, b) => {
+            const af = (a.is_best_seller || a.is_featured) ? 1 : 0;
+            const bf = (b.is_best_seller || b.is_featured) ? 1 : 0;
+            if (bf !== af) return bf - af;
+            return (Number(a.length_ft) || 0) - (Number(b.length_ft) || 0);
+          });
         }
 
-        // Show max 6 cards on Featured, or up to 8 cards when browsing a specific category
-        const toShow = filtered.slice(0, activeHomeTier ? 8 : 6);
+        const isCustom = hasCustomFiltersActive();
+        if (resetBtn) {
+          resetBtn.classList.toggle('is-hidden', !isCustom);
+        }
 
-        const viewFleetBtn = document.getElementById('home-view-fleet-btn');
+        const toShow = filtered.slice(0, visibleLimit);
+        const remainingCount = Math.max(0, filtered.length - toShow.length);
+
+        if (resultsBadge) {
+          if (!isCustom) {
+            resultsBadge.textContent = `Top Picks · ${filtered.length} Yachts`;
+          } else {
+            resultsBadge.textContent = `${filtered.length} ${filtered.length === 1 ? 'Yacht' : 'Yachts'} Matched`;
+          }
+        }
+
+        if (showMoreBtn && showMoreLabel) {
+          if (remainingCount > 0) {
+            showMoreBtn.classList.remove('is-hidden');
+            const stepAdd = Math.min(8, remainingCount);
+            showMoreLabel.textContent = `Show ${stepAdd} More (${remainingCount} remaining)`;
+          } else {
+            showMoreBtn.classList.add('is-hidden');
+          }
+        }
+
         if (viewFleetBtn) {
-          if (activeHomeTier && BOAT_TIER_META[activeHomeTier]) {
+          const spanEl = viewFleetBtn.querySelector('span:first-child') || viewFleetBtn;
+          if (activeHomeTier && activeHomeTier !== 'all' && BOAT_TIER_META[activeHomeTier]) {
             const meta = BOAT_TIER_META[activeHomeTier];
-            viewFleetBtn.textContent = `View All ${meta.label} Yachts (${filtered.length})`;
+            spanEl.textContent = `Open Full ${meta.label} Catalog`;
             viewFleetBtn.onclick = () => { window.location.href = `/ourfleet?tier=${encodeURIComponent(activeHomeTier)}`; };
           } else {
-            viewFleetBtn.textContent = 'View Our Full Fleet';
+            spanEl.textContent = `View Full Fleet (${fullFleetBoats.length})`;
             viewFleetBtn.onclick = () => { window.location.href = '/ourfleet'; };
           }
         }
@@ -375,13 +612,40 @@ async function initHomePage() {
           initLazyLoading();
         } else {
           grid.innerHTML = `
-            <div class="col-span-full text-center py-xl">
-              <span class="material-symbols-outlined text-[48px] text-outline-variant mb-4">search_off</span>
-              <p class="font-body-lg text-body-lg text-on-surface-variant">No boats match your filters. Try adjusting your selection.</p>
+            <div class="col-span-full text-center py-10 bg-white rounded-xl border border-outline-variant">
+              <span class="material-symbols-outlined text-[40px] text-outline-variant mb-2">search_off</span>
+              <p class="font-body-md text-on-surface font-bold mb-1">No yachts match those exact filters</p>
+              <p class="text-xs text-on-surface-variant mb-3">Try widening your price or size range, or reset filters.</p>
+              <button type="button" id="home-empty-reset-btn" class="home-view-all-btn" style="padding:6px 14px;font-size:12px;">Reset All Filters</button>
             </div>
           `;
+          document.getElementById('home-empty-reset-btn')?.addEventListener('click', resetAllHomeFilters);
         }
       };
+
+      function resetAllHomeFilters() {
+        activeHomeTier = '';
+        instantOnly = false;
+        visibleLimit = INITIAL_VISIBLE_CARDS;
+        if (searchEl) searchEl.value = '';
+        if (sortEl) sortEl.value = 'featured';
+        if (guestsEl) guestsEl.value = '';
+        if (marinaEl) marinaEl.value = '';
+        if (instantBtn) {
+          instantBtn.classList.remove('active');
+          instantBtn.setAttribute('aria-pressed', 'false');
+        }
+        if (priceMinEl) priceMinEl.value = String(PRICE_SLIDER_MIN);
+        if (priceMaxEl) priceMaxEl.value = String(PRICE_SLIDER_MAX);
+        if (sizeMinEl) sizeMinEl.value = String(SIZE_SLIDER_MIN);
+        if (sizeMaxEl) sizeMaxEl.value = String(SIZE_SLIDER_MAX);
+        document.querySelectorAll('[data-home-tier]').forEach(b => {
+          b.classList.toggle('active', (b.getAttribute('data-home-tier') || '') === '');
+        });
+        syncPriceSliderUI();
+        syncSizeSliderUI();
+        renderFiltered();
+      }
 
       if (featuredBoats.length > 0 || fullFleetBoats.length > 0) {
         renderFiltered();
@@ -398,6 +662,7 @@ async function initHomePage() {
       document.querySelectorAll('[data-home-tier]').forEach(btn => {
         btn.addEventListener('click', () => {
           activeHomeTier = btn.getAttribute('data-home-tier') || '';
+          visibleLimit = INITIAL_VISIBLE_CARDS;
           document.querySelectorAll('[data-home-tier]').forEach(b => {
             b.classList.toggle('active', (b.getAttribute('data-home-tier') || '') === activeHomeTier);
           });
@@ -405,19 +670,57 @@ async function initHomePage() {
         });
       });
 
-      // Wire up controls
-      const debouncedRenderFiltered = debounce(renderFiltered, 80);
-      document.getElementById('home-sort-select')?.addEventListener('change', renderFiltered);
-      document.getElementById('home-price-range')?.addEventListener('input', (e) => {
-        const val = parseInt(e.target.value, 10);
-        const label = document.getElementById('home-price-label');
-        if (label) label.textContent = val >= 10000 ? '$10,000+' : `$${val.toLocaleString()}`;
-        debouncedRenderFiltered();
+      const debouncedRender = debounce(() => {
+        visibleLimit = INITIAL_VISIBLE_CARDS;
+        renderFiltered();
+      }, 60);
+
+      searchEl?.addEventListener('input', debouncedRender);
+      sortEl?.addEventListener('change', () => {
+        visibleLimit = INITIAL_VISIBLE_CARDS;
+        renderFiltered();
       });
-      document.querySelectorAll('#home-size-under40, #home-size-40-60, #home-size-60-80, #home-size-80-100, #home-size-100plus')
-        .forEach(el => el.addEventListener('change', renderFiltered));
-      document.querySelectorAll('.home-addon-check')
-        .forEach(el => el.addEventListener('change', renderFiltered));
+      guestsEl?.addEventListener('change', () => {
+        visibleLimit = INITIAL_VISIBLE_CARDS;
+        renderFiltered();
+      });
+      marinaEl?.addEventListener('change', () => {
+        visibleLimit = INITIAL_VISIBLE_CARDS;
+        renderFiltered();
+      });
+
+      instantBtn?.addEventListener('click', () => {
+        instantOnly = !instantOnly;
+        visibleLimit = INITIAL_VISIBLE_CARDS;
+        instantBtn.classList.toggle('active', instantOnly);
+        instantBtn.setAttribute('aria-pressed', instantOnly ? 'true' : 'false');
+        renderFiltered();
+      });
+
+      resetBtn?.addEventListener('click', resetAllHomeFilters);
+
+      priceMinEl?.addEventListener('input', () => {
+        syncPriceSliderUI('min');
+        debouncedRender();
+      });
+      priceMaxEl?.addEventListener('input', () => {
+        syncPriceSliderUI('max');
+        debouncedRender();
+      });
+
+      sizeMinEl?.addEventListener('input', () => {
+        syncSizeSliderUI('min');
+        debouncedRender();
+      });
+      sizeMaxEl?.addEventListener('input', () => {
+        syncSizeSliderUI('max');
+        debouncedRender();
+      });
+
+      showMoreBtn?.addEventListener('click', () => {
+        visibleLimit += 8;
+        renderFiltered();
+      });
 
     } catch (error) {
       console.error('Error loading featured boats:', error);
@@ -483,4 +786,3 @@ if (document.readyState === 'loading') {
 } else {
   initHomePage();
 }
-
