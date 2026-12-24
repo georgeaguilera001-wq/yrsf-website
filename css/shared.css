@@ -870,9 +870,129 @@ img[data-src] {
   border: 1px solid #d97706;
 }
 
+/* --- Compact Why Miami Chooses YRSF Strip (Above Best Sellers) --- */
+.home-why-compact {
+  padding: 12px 0;
+  background: #ffffff;
+  border-bottom: 1px solid #d6e2f0;
+}
+
+.home-why-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin-bottom: 8px;
+}
+
+.home-why-title {
+  font-size: 16px;
+  line-height: 1.2;
+  font-weight: 800;
+  color: #1d4ed8;
+  letter-spacing: -0.015em;
+  margin: 0;
+}
+
+.home-why-sub {
+  font-size: 12px;
+  color: #64748b;
+  margin: 0;
+}
+
+.home-why-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.home-why-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 10px;
+  background: #f8fbff;
+  border: 1px solid #e2ecf7;
+  text-decoration: none;
+  color: inherit;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+  min-width: 0;
+}
+
+a.home-why-item:hover {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  transform: translateY(-1px);
+}
+
+.home-why-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: #dbeafe;
+  color: #1d4ed8;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.home-why-icon .material-symbols-outlined {
+  font-size: 16px;
+}
+
+.home-why-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.18;
+}
+
+.home-why-label {
+  font-size: 11px;
+  font-weight: 800;
+  color: #0f172a;
+  text-transform: uppercase;
+  letter-spacing: 0.015em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+a.home-why-item:hover .home-why-label {
+  color: #1d4ed8;
+}
+
+.home-why-meta {
+  font-size: 11px;
+  color: #64748b;
+  margin: 1px 0 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.home-why-link {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #1d4ed8;
+  margin-top: 1px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 1024px) {
+  .home-why-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
 /* --- Compact Top Homepage Best Sellers & Dual Range Filter Dock --- */
 .home-bestsellers-top {
-  padding: 24px 0 28px;
+  padding: 18px 0 28px;
   background: linear-gradient(180deg, #f8fbff 0%, #eef5fd 100%);
   border-bottom: 1px solid #d6e2f0;
 }
@@ -1294,6 +1414,38 @@ img[data-src] {
 }
 
 @media (max-width: 640px) {
+  .home-why-compact {
+    padding: 9px 0 10px;
+  }
+  .home-why-title {
+    font-size: 14.5px;
+  }
+  .home-why-sub {
+    font-size: 11px;
+  }
+  .home-why-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .home-why-item {
+    padding: 6px 8px;
+    gap: 6px;
+  }
+  .home-why-icon {
+    width: 24px;
+    height: 24px;
+    border-radius: 7px;
+  }
+  .home-why-icon .material-symbols-outlined {
+    font-size: 14px;
+  }
+  .home-why-label {
+    font-size: 10px;
+  }
+  .home-why-meta,
+  .home-why-link {
+    font-size: 10px;
+  }
   .home-bestsellers-top {
     padding: 14px 0 22px;
   }
