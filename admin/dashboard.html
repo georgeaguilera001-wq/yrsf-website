@@ -39,7 +39,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin/>
   <link rel="preconnect" href="https://udacadmmeyvykiiptsvb.supabase.co"/>
-  <link rel="modulepreload" href="/js/pages/admin-dashboard.js?v=20261223v2215"/>
+  <link rel="modulepreload" href="/js/pages/admin-dashboard.js?v=20261223v2348"/>
   <link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.1/+esm"/>
   <link rel="preload" href="/css/tailwind.css" as="style"/>
   <link rel="stylesheet" href="/css/tailwind.css"/>
@@ -2316,15 +2316,28 @@
             </div>
             <div class="flex flex-col gap-5">
               <div>
-                <label class="block font-label text-label-md text-on-surface-variant mb-1.5">Background Image / Video URL (or upload)</label>
-                <div class="text-xs text-on-surface-variant mb-2">Separate multiple image URLs with commas to create an automatic slideshow.</div>
-                <div class="flex gap-2">
-                  <input type="text" id="setting-hero-bg-image" class="admin-field flex-1 px-4 py-3 border border-outline-variant rounded-lg font-body text-body-md focus:ring-secondary focus:border-secondary" placeholder="e.g. image1.jpg, image2.jpg..."/>
-                  <input type="file" id="upload-hero-bg-image" accept="image/*,video/*" multiple class="hidden" />
-                  <button type="button" onclick="document.getElementById('upload-hero-bg-image').click()" class="bg-surface-container-high text-on-surface-variant px-4 rounded-lg font-label text-label-md hover:bg-surface-container transition-colors border border-outline-variant whitespace-nowrap cursor-pointer">
-                    <span class="material-symbols-outlined text-[18px] align-middle mr-1">upload</span> Upload
-                  </button>
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+                  <div>
+                    <label class="block font-label text-label-md text-on-surface-variant">Hero Banner Photos &amp; Videos</label>
+                    <div class="text-xs text-on-surface-variant">Upload multiple photos for an automatic slideshow, reorder slides, or delete any photo below.</div>
+                  </div>
+                  <div class="flex items-center gap-2">
+                    <input type="file" id="upload-hero-bg-image" accept="image/*,video/*" multiple class="hidden" />
+                    <button type="button" onclick="document.getElementById('upload-hero-bg-image').click()" class="bg-secondary text-on-secondary px-3.5 py-2 rounded-lg font-label text-xs font-bold hover:opacity-90 transition-all flex items-center gap-1.5 shadow-xs whitespace-nowrap cursor-pointer">
+                      <span class="material-symbols-outlined text-[16px]">add_photo_alternate</span> Add Photo / Video
+                    </button>
+                  </div>
                 </div>
+                <div id="hero-bg-media-preview-grid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 mb-3"></div>
+                <details class="group">
+                  <summary class="text-xs font-bold text-slate-500 hover:text-slate-800 cursor-pointer select-none inline-flex items-center gap-1">
+                    <span class="material-symbols-outlined text-[15px] transition-transform group-open:rotate-90">chevron_right</span>
+                    <span>Edit raw image/video URLs (advanced)</span>
+                  </summary>
+                  <div class="mt-2">
+                    <input type="text" id="setting-hero-bg-image" class="admin-field w-full px-4 py-2.5 border border-outline-variant rounded-lg font-body text-xs text-slate-600 focus:ring-secondary focus:border-secondary" placeholder="e.g. https://...image1.jpg, https://...image2.jpg"/>
+                  </div>
+                </details>
               </div>
               <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
                 <div>
@@ -4483,7 +4496,7 @@
   <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
   <script src="https://unpkg.com/html2pdf.js@0.10.1/dist/html2pdf.bundle.min.js"></script>
   <!-- Admin Module Setup -->
-  <script type="module" src="/js/pages/admin-dashboard.js?v=20261223v2215"></script>
+  <script type="module" src="/js/pages/admin-dashboard.js?v=20261223v2348"></script>
   <script>
     // -- Sidebar Drag-and-Drop Reordering -------------------------------------
     // -- Dynamic Sidebar Menu Editor ------------------------------------------

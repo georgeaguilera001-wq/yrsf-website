@@ -4843,6 +4843,94 @@ EXTRACTION RULES:
   const ACTIVE_SETTINGS_TAB_KEY = 'yrsf_active_settings_tab';
   let currentSettingsTab = sessionStorage.getItem(ACTIVE_SETTINGS_TAB_KEY) || 'business';
 
+  function parseHeroBgMediaUrls(rawVal) {
+    return String(rawVal || '')
+      .split(/(?<!;base64),(?=\s*(?:https?:\/\/|data:(?:image|video)\/|\/))/i)
+      .map(s => s.trim())
+      .filter(Boolean);
+  }
+
+  function renderHeroBgMediaGallery() {
+    const grid = document.getElementById('hero-bg-media-preview-grid');
+    const input = document.getElementById('setting-hero-bg-image');
+    if (!grid || !input) return;
+
+    const urls = parseHeroBgMediaUrls(input.value);
+    const esc = (s) => String(s || '')
+      .replace(/&/g, '&amp;')
+      .replace(/"/g, '&quot;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+
+    const cardsHtml = urls.map((url, idx) => {
+      const isVid = /\.(mp4|mov|webm|ogg)(\?|$)/i.test(url) || url.includes('video/') || url.startsWith('data:video/');
+      const badgeText = idx === 0 ? 'Slide 1 · Main' : `Slide ${idx + 1}`;
+      return `
+        <div class="group relative rounded-xl overflow-hidden border border-slate-200 bg-slate-900 aspect-[16/10] shadow-xs">
+          ${isVid
+            ? `<video src="${esc(url)}" muted playsinline preload="metadata" class="w-full h-full object-cover"></video>
+               <span class="absolute bottom-2 left-2 px-1.5 py-0.5 rounded bg-black/75 text-white text-[10px] font-bold tracking-wide">VIDEO</span>`
+            : `<img src="${esc(url)}" alt="Hero slide ${idx + 1}" loading="lazy" class="w-full h-full object-cover" onerror="this.onerror=null;this.src='https://placehold.co/400x250/0f172a/94a3b8?text=Preview+Unavailable';"/>`
+          }
+          <div class="absolute inset-x-0 top-0 p-1.5 flex items-center justify-between bg-gradient-to-b from-black/70 via-black/30 to-transparent">
+            <span class="px-2 py-0.5 rounded-md bg-black/70 text-white text-[10px] font-bold">${badgeText}</span>
+            <div class="flex items-center gap-1">
+              ${urls.length > 1 && idx > 0
+                ? `<button type="button" data-hero-move="${idx}" data-dir="-1" title="Move left" class="w-6 h-6 rounded-md bg-black/70 hover:bg-black text-white flex items-center justify-center cursor-pointer transition-colors"><span class="material-symbols-outlined text-[14px]">chevron_left</span></button>`
+                : ''
+              }
+              ${urls.length > 1 && idx < urls.length - 1
+                ? `<button type="button" data-hero-move="${idx}" data-dir="1" title="Move right" class="w-6 h-6 rounded-md bg-black/70 hover:bg-black text-white flex items-center justify-center cursor-pointer transition-colors"><span class="material-symbols-outlined text-[14px]">chevron_right</span></button>`
+                : ''
+              }
+              <button type="button" data-hero-remove="${idx}" title="Remove photo" class="w-6 h-6 rounded-md bg-red-600/90 hover:bg-red-600 text-white flex items-center justify-center cursor-pointer transition-colors shadow-xs">
+                <span class="material-symbols-outlined text-[14px]">delete</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    const addTileHtml = `
+      <button type="button" id="hero-bg-add-tile-btn" class="rounded-xl border-2 border-dashed border-slate-300 hover:border-secondary hover:bg-blue-50/50 bg-slate-50 aspect-[16/10] flex flex-col items-center justify-center gap-1 text-slate-500 hover:text-secondary transition-colors cursor-pointer p-3">
+        <span class="material-symbols-outlined text-2xl">add_photo_alternate</span>
+        <span class="text-xs font-bold">Add Photo / Video</span>
+      </button>
+    `;
+
+    grid.innerHTML = cardsHtml + addTileHtml;
+
+    grid.querySelector('#hero-bg-add-tile-btn')?.addEventListener('click', () => {
+      document.getElementById('upload-hero-bg-image')?.click();
+    });
+
+    grid.querySelectorAll('[data-hero-remove]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const removeIdx = parseInt(btn.getAttribute('data-hero-remove'), 10);
+        const nextUrls = parseHeroBgMediaUrls(input.value).filter((_, i) => i !== removeIdx);
+        input.value = nextUrls.join(', ');
+        renderHeroBgMediaGallery();
+        showToast('Removed from hero banner — click Save Settings to apply.', 'info');
+      });
+    });
+
+    grid.querySelectorAll('[data-hero-move]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const fromIdx = parseInt(btn.getAttribute('data-hero-move'), 10);
+        const dir = parseInt(btn.getAttribute('data-dir'), 10);
+        const list = parseHeroBgMediaUrls(input.value);
+        const toIdx = fromIdx + dir;
+        if (toIdx < 0 || toIdx >= list.length) return;
+        const [item] = list.splice(fromIdx, 1);
+        list.splice(toIdx, 0, item);
+        input.value = list.join(', ');
+        renderHeroBgMediaGallery();
+        showToast('Hero slide order updated — click Save Settings to apply.', 'info');
+      });
+    });
+  }
+
   function refreshSettingsLogoPreviews() {
     const deskUrl = (document.getElementById('setting-logo-desktop')?.value || '').trim();
     const mobUrl = (document.getElementById('setting-logo-mobile')?.value || '').trim();
@@ -4850,6 +4938,7 @@ EXTRACTION RULES:
     const mobImg = document.getElementById('preview-logo-mobile');
     if (deskImg) deskImg.src = deskUrl || '/img/logo-wide.png';
     if (mobImg) mobImg.src = mobUrl || deskUrl || '/img/logo-wide.png';
+    renderHeroBgMediaGallery();
   }
 
   function updateQuoStatusPill() {
@@ -4931,6 +5020,7 @@ EXTRACTION RULES:
   window.switchSettingsTab(currentSettingsTab);
   document.getElementById('setting-logo-desktop')?.addEventListener('input', refreshSettingsLogoPreviews);
   document.getElementById('setting-logo-mobile')?.addEventListener('input', refreshSettingsLogoPreviews);
+  document.getElementById('setting-hero-bg-image')?.addEventListener('input', renderHeroBgMediaGallery);
   document.getElementById('setting-quo-api-key')?.addEventListener('input', updateQuoStatusPill);
   document.getElementById('setting-quo-phone')?.addEventListener('input', updateQuoStatusPill);
 
