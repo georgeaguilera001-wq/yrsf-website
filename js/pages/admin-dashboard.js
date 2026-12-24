@@ -12585,7 +12585,30 @@ EXTRACTION RULES:
                       }
                     }
                   }
+                  const fmtJsonTimeWindowObj = (rawStart, rawEnd, rawDur) => {
+                    const s = String(rawStart || '').trim();
+                    if (!s || /all\s*day/i.test(s) || s.includes(' - ')) return s || 'All Day';
+                    const m = s.match(/^(\d{1,2}):(\d{2})$/);
+                    if (!m) return s;
+                    const sMins = parseInt(m[1], 10) * 60 + parseInt(m[2], 10);
+                    const to12 = (mins) => {
+                      const nm = ((mins % 1440) + 1440) % 1440;
+                      const h24 = Math.floor(nm / 60);
+                      const mm = nm % 60;
+                      return `${h24 % 12 || 12}:${String(mm).padStart(2, '0')} ${h24 >= 12 ? 'PM' : 'AM'}`;
+                    };
+                    const em = String(rawEnd || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+                    if (em) {
+                      let eMins = parseInt(em[1], 10) * 60 + parseInt(em[2], 10);
+                      if (eMins <= sMins) eMins += 1440;
+                      return `${to12(sMins)} - ${to12(eMins)}`;
+                    }
+                    const durH = Number(rawDur) || 0;
+                    if (durH > 0) return `${to12(sMins)} - ${to12(sMins + Math.round(durH * 60))}`;
+                    return to12(sMins);
+                  };
                   for (const ev of evList) {
+                    if (ev && ev.status && /^cancel/i.test(String(ev.status))) continue;
                     totalParsedCount++;
                     const dt = ev.date || ev.startDate || ev.start_date || (ev.start ? String(ev.start).split('T')[0] : null) || ev.booking_date;
                     if (!dt || dt < cutoffDateStr) continue;
@@ -12593,16 +12616,20 @@ EXTRACTION RULES:
                     if (ev.start && String(ev.start).includes('T')) {
                       tm = String(ev.start).split('T')[1].substring(0, 5);
                     }
-                    const cust = ev.summary || ev.title || ev.name || ev.customer || ev.customer_name || boat.ical_feed_label || 'External Booking';
+                    tm = fmtJsonTimeWindowObj(tm, ev.endTime || ev.end_time, ev.durationHours || ev.duration_hours);
+                    const cust = ev.summary || ev.title || ev.name || ev.firstName || ev.customer || ev.customer_name || boat.ical_feed_label || 'External Booking';
                     parsedEventsForBoat.push({
                       id: 'ics_' + Math.random().toString(36).substr(2, 9),
                       boat_id: boat.id,
                       boat_name: boat.name,
+                      external_id: ev.id || ev.uid || `json_${boat.id}_${dt}_${tm}_${cust}`,
+                      notified: true,
                       booking_date: dt,
                       start_time: tm,
+                      duration_hours: Number(ev.durationHours || ev.duration_hours) || undefined,
                       status: 'external',
                       customer_name: cust,
-                      source_label: boat.ical_feed_label || 'Render Sync'
+                      source_label: boat.ical_feed_label || 'External Calendar'
                     });
                     addedCount++;
                   }
@@ -12611,8 +12638,9 @@ EXTRACTION RULES:
               } else if (Array.isArray(parsed)) {
                 const fmtJsonTimeWindow = (rawStart, rawEnd, rawDur) => {
                   const s = String(rawStart || '').trim();
+                  if (!s || /all\s*day/i.test(s) || s.includes(' - ')) return s || 'All Day';
                   const m = s.match(/^(\d{1,2}):(\d{2})$/);
-                  if (!m) return s || 'All Day';
+                  if (!m) return s;
                   const sMins = parseInt(m[1], 10) * 60 + parseInt(m[2], 10);
                   const to12 = (mins) => {
                     const nm = ((mins % 1440) + 1440) % 1440;
@@ -12620,14 +12648,14 @@ EXTRACTION RULES:
                     const mm = nm % 60;
                     return `${h24 % 12 || 12}:${String(mm).padStart(2, '0')} ${h24 >= 12 ? 'PM' : 'AM'}`;
                   };
-                  const durH = Number(rawDur) || 0;
-                  if (durH > 0) return `${to12(sMins)} - ${to12(sMins + Math.round(durH * 60))}`;
                   const em = String(rawEnd || '').trim().match(/^(\d{1,2}):(\d{2})$/);
                   if (em) {
                     let eMins = parseInt(em[1], 10) * 60 + parseInt(em[2], 10);
                     if (eMins <= sMins) eMins += 1440;
                     return `${to12(sMins)} - ${to12(eMins)}`;
                   }
+                  const durH = Number(rawDur) || 0;
+                  if (durH > 0) return `${to12(sMins)} - ${to12(sMins + Math.round(durH * 60))}`;
                   return to12(sMins);
                 };
                 for (const ev of parsed) {
@@ -12645,6 +12673,8 @@ EXTRACTION RULES:
                     id: 'ics_' + Math.random().toString(36).substr(2, 9),
                     boat_id: boat.id,
                     boat_name: boat.name,
+                    external_id: ev.id || ev.uid || `json_${boat.id}_${dt}_${tm}_${cust}`,
+                    notified: true,
                     booking_date: dt,
                     start_time: tm,
                     duration_hours: Number(ev.durationHours || ev.duration_hours) || undefined,
@@ -12838,13 +12868,21 @@ EXTRACTION RULES:
     if (!timeStr || timeStr.toLowerCase().includes('all day')) return 0;
     const firstPart = timeStr.split('-')[0].trim();
     const match = firstPart.match(/(\d+):?(\d*)\s*(AM|PM)/i);
-    if (!match) return 9999;
-    let h = parseInt(match[1], 10);
-    const m = match[2] ? parseInt(match[2], 10) : 0;
-    const ampm = match[3].toUpperCase();
-    if (ampm === 'PM' && h !== 12) h += 12;
-    if (ampm === 'AM' && h === 12) h = 0;
-    return h * 60 + m;
+    if (match) {
+      let h = parseInt(match[1], 10);
+      const m = match[2] ? parseInt(match[2], 10) : 0;
+      const ampm = match[3].toUpperCase();
+      if (ampm === 'PM' && h !== 12) h += 12;
+      if (ampm === 'AM' && h === 12) h = 0;
+      return h * 60 + m;
+    }
+    const h24Match = firstPart.match(/^(\d{1,2}):(\d{2})$/);
+    if (h24Match) {
+      const h = parseInt(h24Match[1], 10);
+      const m = parseInt(h24Match[2], 10);
+      if (h >= 0 && h <= 23 && m >= 0 && m <= 59) return h * 60 + m;
+    }
+    return 9999;
   };
 
   function renderCalendar() {
@@ -13053,6 +13091,16 @@ EXTRACTION RULES:
     const clean = str.replace(/\s*(AM|PM)\s*/gi, m => m.trim()).trim();
     const m = clean.match(/(\d{1,2})(?::(\d{2}))?\s*(AM|PM)/i);
     if (!m) {
+      const h24 = clean.match(/^(\d{1,2}):(\d{2})$/);
+      if (h24) {
+        const hh = parseInt(h24[1], 10);
+        const mm = parseInt(h24[2], 10);
+        if (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59) {
+          let tot = hh * 60 + mm;
+          if (tot < 3 * 60) tot += 24 * 60;
+          return { totalMins: tot, isAllDay: false };
+        }
+      }
       if (typeof window.extractTimeRangeFromTitle === 'function') {
         const range = window.extractTimeRangeFromTitle(str);
         if (range) {
@@ -13699,17 +13747,23 @@ Write a friendly 1-2 sentence recommendation directly addressing the user.`;
     if (startStr.includes(' - ')) return startStr;
 
     const startMins = timeStringToMinutes(startStr);
-    if (startMins === null || isNaN(startMins)) return startStr;
+    if (startMins === null || isNaN(startMins) || startMins >= 9999) return startStr;
 
-    const endMins = startMins + (durationHrs || 4) * 60;
-    const normalMins = endMins % (24 * 60);
-    const h24 = Math.floor(normalMins / 60);
-    const m = normalMins % 60;
-    const suffix = h24 >= 12 ? 'PM' : 'AM';
-    const h12 = h24 % 12 || 12;
-    const computedEndTime = `${h12}:${String(m).padStart(2, '0')} ${suffix}`;
+    const fmt12 = (mins) => {
+      const normalMins = ((mins % (24 * 60)) + (24 * 60)) % (24 * 60);
+      const h24 = Math.floor(normalMins / 60);
+      const m = normalMins % 60;
+      const suffix = h24 >= 12 ? 'PM' : 'AM';
+      const h12 = h24 % 12 || 12;
+      return `${h12}:${String(m).padStart(2, '0')} ${suffix}`;
+    };
 
-    return `${startStr} - ${computedEndTime}`;
+    const normalizedStartLabel = /^\d{1,2}:\d{2}$/.test(String(startStr).trim())
+      ? fmt12(startMins)
+      : startStr;
+    const computedEndTime = fmt12(startMins + (durationHrs || 4) * 60);
+
+    return `${normalizedStartLabel} - ${computedEndTime}`;
   };
 
   // ─── Day Events Modal ────────────────────────────────────────────────────────
