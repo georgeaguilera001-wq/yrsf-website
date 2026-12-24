@@ -872,7 +872,7 @@ img[data-src] {
 
 /* --- Compact Top Homepage Best Sellers & Dual Range Filter Dock --- */
 .home-bestsellers-top {
-  padding: 18px 0 28px;
+  padding: 24px 0 28px;
   background: linear-gradient(180deg, #f8fbff 0%, #eef5fd 100%);
   border-bottom: 1px solid #d6e2f0;
 }
