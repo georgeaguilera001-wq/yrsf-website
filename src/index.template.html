@@ -68,7 +68,7 @@
 </script>
 <link rel="preload" href="/css/tailwind.css" as="style"/>
 <link rel="stylesheet" href="/css/tailwind.css"/>
-<link rel="stylesheet" href="/css/shared.css?v=20261223v2335"/>
+<link rel="stylesheet" href="/css/shared.css?v=20261223v2340"/>
 <link rel="modulepreload" href="/js/pages/home.js?v=20261223v2335"/>
 <link rel="modulepreload" href="/js/components/navbar.js"/>
 <link rel="modulepreload" href="/js/components/footer.js"/>
@@ -189,58 +189,56 @@
 </div>
 </section>
 
-<!-- Why Choose Us Section (Compact Trust Strip) -->
-<section id="home-why-choose-section" class="home-why-compact">
-  <div class="max-w-container-max mx-auto px-lg">
-    <div class="home-why-head">
-      <h2 class="home-why-title">Why Miami Chooses YRSF</h2>
-      <p class="home-why-sub">Professionalism, reliability, and the local touch in every charter.</p>
-    </div>
-    <div class="home-why-grid">
-      <a href="/ourfleet" class="home-why-item">
-        <span class="home-why-icon"><span class="material-symbols-outlined">directions_boat</span></span>
-        <span class="home-why-text">
-          <span class="home-why-label">Largest Selection</span>
-          <span id="dynamic-fleet-size" class="home-why-meta">62+ Yachts</span>
-        </span>
-      </a>
-      <a href="/ourfleet?sort=price_asc" class="home-why-item">
-        <span class="home-why-icon"><span class="material-symbols-outlined">payments</span></span>
-        <span class="home-why-text">
-          <span class="home-why-label">Affordable to Luxury</span>
-          <span class="home-why-meta">Starting @ $300!</span>
-        </span>
-      </a>
-      <a href="#" onclick="window.showBookingProcess(event)" class="home-why-item">
-        <span class="home-why-icon"><span class="material-symbols-outlined">touch_app</span></span>
-        <span class="home-why-text">
-          <span class="home-why-label">Easy Booking</span>
-          <span class="home-why-link">Learn how to book</span>
-        </span>
-      </a>
-      <a href="tel:3059902192" class="home-why-item">
-        <span class="home-why-icon"><span class="material-symbols-outlined">chat_bubble</span></span>
-        <span class="home-why-text">
-          <span class="home-why-label">Fast Response</span>
-          <span class="home-why-meta">Call 305-990-2192</span>
-        </span>
-      </a>
-      <div class="home-why-item">
-        <span class="home-why-icon"><span class="material-symbols-outlined">verified_user</span></span>
-        <span class="home-why-text">
-          <span class="home-why-label">Licensed Captains</span>
-          <span class="home-why-meta">USCG Certified</span>
-        </span>
-      </div>
-      <div class="home-why-item">
-        <span class="home-why-icon"><span class="material-symbols-outlined">sentiment_satisfied</span></span>
-        <span class="home-why-text">
-          <span class="home-why-label">10+ Years</span>
-          <span class="home-why-meta">Happy Customers</span>
-        </span>
-      </div>
-    </div>
-  </div>
+<!-- Why Choose Us Section -->
+<section id="home-why-choose-section" class="py-10 bg-white border-y border-outline-variant">
+<div class="max-w-container-max mx-auto px-lg">
+<div class="text-center mb-8">
+<h2 class="font-display-lg text-headline-md md:text-headline-lg text-secondary">Why Miami Chooses YRSF</h2>
+<p class="text-on-surface-variant font-body-md mt-1">Professionalism, reliability, and the local touch in every charter.</p>
+</div>
+<div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 md:gap-6">
+<a href="/ourfleet" class="flex flex-col items-center text-center p-2 group hover:bg-surface-container-lowest rounded-xl transition-colors cursor-pointer block">
+<div class="w-10 h-10 bg-surface-container rounded-full flex items-center justify-center text-secondary mb-2 group-hover:bg-surface-container-high transition-colors">
+<span class="material-symbols-outlined text-[20px]">directions_boat</span>
+</div>
+<h4 class="font-label-md text-xs font-bold uppercase group-hover:text-primary transition-colors">Largest Selection</h4>
+<p id="dynamic-fleet-size" class="text-on-surface-variant text-xs mt-1 min-h-[16px]"></p>
+</a>
+<a href="/ourfleet?sort=price_asc" class="flex flex-col items-center text-center p-2 group hover:bg-surface-container-lowest rounded-xl transition-colors cursor-pointer block">
+<div class="w-10 h-10 bg-surface-container rounded-full flex items-center justify-center text-secondary mb-2 group-hover:bg-surface-container-high transition-colors">
+<span class="material-symbols-outlined text-[20px]">payments</span>
+</div>
+<h4 class="font-label-md text-xs font-bold uppercase group-hover:text-primary transition-colors">Affordable to Luxury</h4>
+<p class="text-on-surface-variant text-xs mt-1 min-h-[16px]">Starting @ $300!</p>
+</a>
+<a href="#" onclick="window.showBookingProcess(event)" class="flex flex-col items-center text-center p-2 group hover:bg-surface-container-lowest rounded-xl transition-colors cursor-pointer block">
+<div class="w-10 h-10 bg-surface-container rounded-full flex items-center justify-center text-secondary mb-2 group-hover:bg-surface-container-high transition-colors">
+<span class="material-symbols-outlined text-[20px]">touch_app</span>
+</div>
+<h4 class="font-label-md text-xs font-bold uppercase group-hover:text-primary transition-colors">Easy Booking Process</h4>
+<span class="text-primary text-[11px] mt-1 group-hover:underline font-bold">Learn how to book</span>
+</a>
+<a href="tel:3059902192" class="flex flex-col items-center text-center p-2 group hover:bg-surface-container-lowest rounded-xl transition-colors cursor-pointer block">
+<div class="w-10 h-10 bg-surface-container rounded-full flex items-center justify-center text-secondary mb-2 group-hover:bg-surface-container-high transition-colors">
+<span class="material-symbols-outlined text-[20px]">chat_bubble</span>
+</div>
+<h4 class="font-label-md text-xs font-bold uppercase group-hover:text-primary transition-colors">Fast Response</h4>
+<span class="text-on-surface-variant text-xs mt-1 group-hover:text-primary transition-colors min-h-[16px]">Call 305-990-2192</span>
+</a>
+<div class="flex flex-col items-center text-center p-2">
+<div class="w-10 h-10 bg-surface-container rounded-full flex items-center justify-center text-secondary mb-2">
+<span class="material-symbols-outlined text-[20px]">verified_user</span>
+</div>
+<h4 class="font-label-md text-xs font-bold uppercase">Licensed Captains</h4>
+</div>
+<div class="flex flex-col items-center text-center p-2">
+<div class="w-10 h-10 bg-surface-container rounded-full flex items-center justify-center text-secondary mb-2">
+<span class="material-symbols-outlined text-[20px]">sentiment_satisfied</span>
+</div>
+<h4 class="font-label-md text-[11px] font-bold uppercase">10+ Years of Happy Customers</h4>
+</div>
+</div>
+</div>
 </section>
 
 <!-- Our Best Sellers (Compact Fleet Explorer) -->
