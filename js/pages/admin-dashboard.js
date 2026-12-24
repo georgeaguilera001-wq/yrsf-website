@@ -12609,7 +12609,29 @@ EXTRACTION RULES:
                   return;
                 }
               } else if (Array.isArray(parsed)) {
+                const fmtJsonTimeWindow = (rawStart, rawEnd, rawDur) => {
+                  const s = String(rawStart || '').trim();
+                  const m = s.match(/^(\d{1,2}):(\d{2})$/);
+                  if (!m) return s || 'All Day';
+                  const sMins = parseInt(m[1], 10) * 60 + parseInt(m[2], 10);
+                  const to12 = (mins) => {
+                    const nm = ((mins % 1440) + 1440) % 1440;
+                    const h24 = Math.floor(nm / 60);
+                    const mm = nm % 60;
+                    return `${h24 % 12 || 12}:${String(mm).padStart(2, '0')} ${h24 >= 12 ? 'PM' : 'AM'}`;
+                  };
+                  const durH = Number(rawDur) || 0;
+                  if (durH > 0) return `${to12(sMins)} - ${to12(sMins + Math.round(durH * 60))}`;
+                  const em = String(rawEnd || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+                  if (em) {
+                    let eMins = parseInt(em[1], 10) * 60 + parseInt(em[2], 10);
+                    if (eMins <= sMins) eMins += 1440;
+                    return `${to12(sMins)} - ${to12(eMins)}`;
+                  }
+                  return to12(sMins);
+                };
                 for (const ev of parsed) {
+                  if (ev && ev.status && /^cancel/i.test(String(ev.status))) continue;
                   totalParsedCount++;
                   const dt = ev.date || ev.startDate || ev.start_date || (ev.start ? String(ev.start).split('T')[0] : null) || ev.booking_date;
                   if (!dt || dt < cutoffDateStr) continue;
@@ -12617,16 +12639,18 @@ EXTRACTION RULES:
                   if (ev.start && String(ev.start).includes('T')) {
                     tm = String(ev.start).split('T')[1].substring(0, 5);
                   }
-                  const cust = ev.summary || ev.title || ev.name || ev.customer || ev.customer_name || boat.ical_feed_label || 'External Booking';
+                  tm = fmtJsonTimeWindow(tm, ev.endTime || ev.end_time, ev.durationHours || ev.duration_hours);
+                  const cust = ev.summary || ev.title || ev.name || ev.firstName || ev.customer || ev.customer_name || boat.ical_feed_label || 'External Booking';
                   parsedEventsForBoat.push({
                     id: 'ics_' + Math.random().toString(36).substr(2, 9),
                     boat_id: boat.id,
                     boat_name: boat.name,
                     booking_date: dt,
                     start_time: tm,
+                    duration_hours: Number(ev.durationHours || ev.duration_hours) || undefined,
                     status: 'external',
                     customer_name: cust,
-                    source_label: boat.ical_feed_label || 'Render Sync'
+                    source_label: boat.ical_feed_label || 'External Calendar'
                   });
                   addedCount++;
                 }

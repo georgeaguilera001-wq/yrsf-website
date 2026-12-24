@@ -1,6 +1,7 @@
 const { createClient } = require('@supabase/supabase-js');
 const boatImageHandler = require('../lib/boat-image-handler.js');
 const { BOAT_TIER_SETTINGS_KEY, extractTierMapFromSetting, resolveBoatTier } = require('../lib/boat-tiers.js');
+const { ensurePartnerCatalogBoatsSeeded } = require('../lib/clientyachtlink-seed.js');
 
 const PUBLIC_SETTING_KEYS = [
   'logo_desktop',
@@ -94,7 +95,12 @@ module.exports = async (req, res) => {
     'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVkYWNhZG1tZXl2eWtpaXB0c3ZiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODI3MzY1MzAsImV4cCI6MjA5ODMxMjUzMH0.8cPpGjkEZ7WgChuwwovbK9rhjHRClnIElyygYABycR8';
 
   try {
+    const hasServiceRole = Boolean(process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY);
     const supabase = createClient(supabaseUrl, supabaseKey);
+
+    if (isFresh && hasServiceRole) {
+      await ensurePartnerCatalogBoatsSeeded(supabase, true);
+    }
 
     const [boatsRes, settingsRes] = await Promise.all([
       supabase

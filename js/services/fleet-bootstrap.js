@@ -6,7 +6,7 @@
  * multi-megabyte inline base64 strings) with instant localStorage SWR caching.
  */
 
-const BUNDLE_STORAGE_KEY = 'yrsf_fleet_bundle_v2';
+const BUNDLE_STORAGE_KEY = 'yrsf_fleet_bundle_v3';
 const BUNDLE_TTL_MS = 60 * 1000; // 60s fresh in memory, SWR in background after
 
 let memoryBundle = null;
